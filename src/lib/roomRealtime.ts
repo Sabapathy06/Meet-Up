@@ -105,11 +105,37 @@ export async function joinRoomPresence(input: {
   isScreenSharing?: boolean;
 }) {
   const path = `rooms/${input.roomId}/presence/${input.userId}`;
+  const ref = doc(db, 'rooms', input.roomId, 'presence', input.userId);
+  const safeDisplayName = (input.displayName.trim() || 'Participant').slice(0, 80);
+
   try {
+    const existingSnap = await getDoc(ref);
+    if (existingSnap.exists()) {
+      const existingData = existingSnap.data() as Partial<RoomPresence>;
+      if (existingData.kicked) {
+        throw new Error('You were removed from this meeting by the host.');
+      }
+      // Preserve immutable fields (joinedAt, role, kicked) so Firestore update rules always pass on rejoin
+      const updatePayload: Record<string, unknown> = {
+        displayName: safeDisplayName,
+        isMuted: input.isMuted,
+        cameraEnabled: input.cameraEnabled,
+        isScreenSharing: Boolean(input.isScreenSharing),
+        handRaised: false,
+        muteRequested: false,
+        updatedAt: serverTimestamp(),
+      };
+      if (input.avatarUrl) {
+        updatePayload.avatarUrl = input.avatarUrl.slice(0, 500);
+      }
+      await updateDoc(ref, updatePayload);
+      return;
+    }
+
     const payload: Record<string, unknown> = {
       roomId: input.roomId,
       userId: input.userId,
-      displayName: input.displayName.slice(0, 80),
+      displayName: safeDisplayName,
       role: input.role,
       isMuted: input.isMuted,
       cameraEnabled: input.cameraEnabled,
@@ -123,9 +149,9 @@ export async function joinRoomPresence(input: {
     if (input.avatarUrl) {
       payload.avatarUrl = input.avatarUrl.slice(0, 500);
     }
-    await setDoc(doc(db, 'rooms', input.roomId, 'presence', input.userId), payload);
+    await setDoc(ref, payload);
   } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
@@ -174,12 +200,30 @@ export async function hostUpdateParticipant(
   }
 }
 
+export async function heartbeatOwnPresence(roomId: string, userId: string) {
+  try {
+    await updateDoc(doc(db, 'rooms', roomId, 'presence', userId), {
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Best-effort heartbeat; main session heartbeat also runs on backend
+  }
+}
+
 export async function leaveRoomPresence(roomId: string, userId: string) {
   const path = `rooms/${roomId}/presence/${userId}`;
   try {
     await deleteDoc(doc(db, 'rooms', roomId, 'presence', userId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function removeOrphanedPresence(roomId: string, targetUserId: string) {
+  try {
+    await deleteDoc(doc(db, 'rooms', roomId, 'presence', targetUserId));
+  } catch {
+    // Only host/co-host or self can delete presence per firestore.rules; ignore permission errors on non-hosts
   }
 }
 

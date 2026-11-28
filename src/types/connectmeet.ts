@@ -150,6 +150,10 @@ export interface NotificationRecord {
 
 export type BackgroundEffect = 'none' | 'blur' | 'office' | 'skyline' | 'studio';
 
+export type PresenterMode = 'slides' | 'video';
+
+export type ConnectionQualityLevel = 'excellent' | 'good' | 'poor' | 'reconnecting';
+
 export interface LobbyJoinConfig {
   meeting: MeetingRecord;
   displayName: string;
@@ -160,6 +164,8 @@ export interface LobbyJoinConfig {
   speakerDeviceId: string;
   backgroundEffect: BackgroundEffect;
   startWithScreenShare: boolean;
+  initialScreenStream?: MediaStream | null;
+  initialPresenterMode?: PresenterMode;
   passcode?: string;
   historyId?: number;
   role: 'host' | 'co_host' | 'participant';
@@ -200,6 +206,8 @@ export interface RoomPresence {
   breakoutRoom?: string;
   kicked: boolean;
   muteRequested: boolean;
+  joinedAt?: unknown;
+  updatedAt?: unknown;
 }
 
 export interface RoomChatMessage {

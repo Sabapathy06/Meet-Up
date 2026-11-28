@@ -13,10 +13,12 @@ import {
   deleteScheduledMeeting,
   getMeetingByCode,
   getMeetingById,
+  getMeetingByRoomName,
   getOrCreateProfile,
   getProfileWithSettings,
   getRecordingByEgressId,
   isUserMeetingMember,
+  listActiveMeetingParticipants,
   listMeetingInvitations,
   listMeetingMessages,
   listScheduledMeetings,
@@ -25,6 +27,7 @@ import {
   listUserRecentMeetings,
   listUserRecordings,
   markAllNotificationsRead,
+  markParticipantLeftByRoomName,
   recordParticipantJoin,
   recordParticipantLeave,
   saveMeetingFeedback,
@@ -45,21 +48,154 @@ import {
   checkRateLimit,
   getIntegrationsStatus,
   hashPasscode,
+  listLiveKitParticipantDetails,
+  listLiveKitParticipants,
   mintLiveKitToken,
   removeLiveKitParticipant,
   sendMeetingInvitationEmail,
   startLiveKitRecording,
   stopLiveKitRecording,
+  verifyLiveKitWebhook,
   verifyPasscode,
 } from './src/server/integrations.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
 
+interface ActiveSessionRecord {
+  meetingId: string;
+  roomName: string;
+  userId: string;
+  displayName: string;
+  role: 'host' | 'co_host' | 'participant';
+  isMuted: boolean;
+  cameraEnabled: boolean;
+  isScreenSharing: boolean;
+  historyId?: number;
+  joinedAt: number;
+  lastHeartbeatAt: number;
+}
+
+const activeSessions = new Map<string, ActiveSessionRecord>();
+const STALE_SESSION_TIMEOUT_MS = 45_000;
+
+function sessionKey(meetingId: string, userId: string): string {
+  return `${meetingId}:${userId}`;
+}
+
+async function sweepStaleSessions() {
+  const now = Date.now();
+  const candidates: Array<[string, ActiveSessionRecord]> = [];
+  for (const [key, session] of activeSessions.entries()) {
+    if (now - session.lastHeartbeatAt > STALE_SESSION_TIMEOUT_MS) {
+      candidates.push([key, session]);
+    }
+  }
+  if (candidates.length === 0) return;
+
+  // Batch LiveKit active participant checks per room so live SFU peers aren't falsely expired
+  const roomParticipantsCache = new Map<string, Set<string> | null>();
+  for (const [key, session] of candidates) {
+    if (!roomParticipantsCache.has(session.roomName)) {
+      const liveIds = await listLiveKitParticipants(session.roomName);
+      roomParticipantsCache.set(session.roomName, liveIds ? new Set(liveIds) : null);
+    }
+    const liveSet = roomParticipantsCache.get(session.roomName);
+    if (liveSet && liveSet.has(session.userId)) {
+      session.lastHeartbeatAt = now;
+      continue;
+    }
+
+    activeSessions.delete(key);
+    const durationSeconds = Math.max(0, Math.floor((now - session.joinedAt) / 1000));
+    await recordParticipantLeave({
+      meetingId: session.meetingId,
+      userId: session.userId,
+      historyId: session.historyId,
+      durationSeconds,
+    }).catch(() => {});
+  }
+}
+
 async function bootstrap() {
   const app = express();
   app.set('trust proxy', 1);
+
+  // Authoritative signed LiveKit webhook — MUST be mounted before express.json() so raw body hash validates
+  app.post(
+    '/api/webhooks/livekit',
+    express.raw({ type: ['application/webhook+json', 'application/json', 'text/plain'], limit: '1mb' }),
+    async (req, res) => {
+      try {
+        const rawBody = Buffer.isBuffer(req.body)
+          ? req.body.toString('utf8')
+          : typeof req.body === 'string'
+            ? req.body
+            : '';
+        const authHeader = req.get('authorization') || req.get('authorize') || undefined;
+
+        const verification = await verifyLiveKitWebhook(rawBody, authHeader);
+        if (!verification.configured) {
+          res.status(503).json({ error: 'LiveKit webhook verification is not configured.' });
+          return;
+        }
+
+        const event = verification.event;
+        const roomName = event.room?.name;
+        const identity = event.participant?.identity;
+
+        if (
+          roomName &&
+          identity &&
+          (event.event === 'participant_left' || event.event === 'participant_connection_aborted')
+        ) {
+          const meeting = await markParticipantLeftByRoomName(roomName, identity);
+          if (meeting) {
+            activeSessions.delete(sessionKey(meeting.id, identity));
+          }
+        } else if (roomName && event.event === 'room_finished') {
+          const meeting = await getMeetingByRoomName(roomName);
+          if (meeting) {
+            for (const [key, session] of activeSessions.entries()) {
+              if (session.meetingId === meeting.id) {
+                activeSessions.delete(key);
+                const durationSeconds = Math.max(0, Math.floor((Date.now() - session.joinedAt) / 1000));
+                await recordParticipantLeave({
+                  meetingId: meeting.id,
+                  userId: session.userId,
+                  historyId: session.historyId,
+                  durationSeconds,
+                }).catch(() => {});
+              }
+            }
+          }
+        } else if (roomName && identity && event.event === 'participant_joined') {
+          const meeting = await getMeetingByRoomName(roomName);
+          if (meeting) {
+            const existing = activeSessions.get(sessionKey(meeting.id, identity));
+            if (existing) {
+              existing.lastHeartbeatAt = Date.now();
+            }
+          }
+        }
+
+        res.json({ received: true, event: event.event });
+      } catch (error) {
+        console.warn(
+          'Rejected LiveKit webhook request:',
+          error instanceof Error ? error.message : 'invalid signature'
+        );
+        res.status(401).json({ error: 'Invalid LiveKit webhook signature.' });
+      }
+    }
+  );
+
   app.use(express.json({ limit: '2mb' }));
+
+  const sweeperInterval = setInterval(() => {
+    sweepStaleSessions().catch(() => {});
+  }, 15_000);
+  sweeperInterval.unref?.();
 
   const httpServer = http.createServer(app);
   attachGeminiLiveBridge(httpServer);
@@ -267,6 +403,21 @@ async function bootstrap() {
         isHostOrCoHost: isHost,
       });
 
+      const now = Date.now();
+      activeSessions.set(sessionKey(meeting.id, uid), {
+        meetingId: meeting.id,
+        roomName: meeting.roomName,
+        userId: uid,
+        displayName: safeDisplayName,
+        role: isHost ? 'host' : 'participant',
+        isMuted: Boolean(isMuted),
+        cameraEnabled: cameraEnabled !== false,
+        isScreenSharing: false,
+        historyId: joinRecord.historyId,
+        joinedAt: now,
+        lastHeartbeatAt: now,
+      });
+
       res.json({
         meeting: {
           id: meeting.id,
@@ -291,18 +442,200 @@ async function bootstrap() {
     }
   });
 
+  app.post('/api/meetings/:id/heartbeat', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const meetingId = req.params.id;
+      const allowed = await isUserMeetingMember(meetingId, uid);
+      if (!allowed) {
+        res.status(403).json({ error: 'Not an active member of this meeting.' });
+        return;
+      }
+
+      const { displayName, isMuted, cameraEnabled, isScreenSharing } = (req.body || {}) as {
+        displayName?: string;
+        isMuted?: boolean;
+        cameraEnabled?: boolean;
+        isScreenSharing?: boolean;
+      };
+
+      const key = sessionKey(meetingId, uid);
+      const existing = activeSessions.get(key);
+      const now = Date.now();
+      if (existing) {
+        existing.lastHeartbeatAt = now;
+        if (typeof displayName === 'string' && displayName.trim()) {
+          existing.displayName = displayName.trim().slice(0, 80);
+        }
+        if (typeof isMuted === 'boolean') existing.isMuted = isMuted;
+        if (typeof cameraEnabled === 'boolean') existing.cameraEnabled = cameraEnabled;
+        if (typeof isScreenSharing === 'boolean') existing.isScreenSharing = isScreenSharing;
+      } else {
+        const meeting = await getMeetingById(meetingId);
+        if (!meeting || meeting.status === 'ended') {
+          res.status(410).json({ error: 'This meeting has already ended.' });
+          return;
+        }
+        activeSessions.set(key, {
+          meetingId: meeting.id,
+          roomName: meeting.roomName,
+          userId: uid,
+          displayName: (displayName || req.user!.name || 'Participant').trim().slice(0, 80),
+          role: meeting.hostId === uid ? 'host' : 'participant',
+          isMuted: Boolean(isMuted),
+          cameraEnabled: cameraEnabled !== false,
+          isScreenSharing: Boolean(isScreenSharing),
+          joinedAt: now,
+          lastHeartbeatAt: now,
+        });
+      }
+
+      res.json({ ok: true, serverTime: now });
+    } catch (error: unknown) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Heartbeat failed' });
+    }
+  });
+
+  app.get('/api/meetings/:id/active-sessions', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const meetingId = req.params.id;
+      const allowed = await isUserMeetingMember(meetingId, uid);
+      if (!allowed) {
+        res.status(403).json({ error: 'Access denied to meeting roster.' });
+        return;
+      }
+      const meeting = await getMeetingById(meetingId);
+      if (!meeting) {
+        res.status(404).json({ error: 'Meeting not found.' });
+        return;
+      }
+
+      const now = Date.now();
+      const participantsMap = new Map<
+        string,
+        {
+          userId: string;
+          displayName: string;
+          role: 'host' | 'co_host' | 'participant';
+          isMuted: boolean;
+          cameraEnabled: boolean;
+          isScreenSharing: boolean;
+        }
+      >();
+
+      // 1. LiveKit SFU authoritative room membership (if configured)
+      const livekitDetails = await listLiveKitParticipantDetails(meeting.roomName);
+      if (livekitDetails) {
+        const livekitIdSet = new Set(livekitDetails.map((lk) => lk.identity));
+
+        // Include LiveKit-connected participants enriched with heartbeat session metadata
+        for (const lk of livekitDetails) {
+          const session = activeSessions.get(sessionKey(meetingId, lk.identity));
+          participantsMap.set(lk.identity, {
+            userId: lk.identity,
+            displayName:
+              (session?.displayName && session.displayName !== 'Participant'
+                ? session.displayName
+                : lk.name) || 'Participant',
+            role: lk.identity === meeting.hostId ? 'host' : session?.role || 'participant',
+            isMuted: session ? session.isMuted : false,
+            cameraEnabled: session ? session.cameraEnabled : true,
+            isScreenSharing: session ? session.isScreenSharing : false,
+          });
+        }
+
+        // Also include very recently joined sessions (<12s grace window while LiveKit connects)
+        for (const session of activeSessions.values()) {
+          if (
+            session.meetingId === meetingId &&
+            !livekitIdSet.has(session.userId) &&
+            now - session.joinedAt <= 12_000
+          ) {
+            participantsMap.set(session.userId, {
+              userId: session.userId,
+              displayName: session.displayName,
+              role: session.userId === meeting.hostId ? 'host' : session.role,
+              isMuted: session.isMuted,
+              cameraEnabled: session.cameraEnabled,
+              isScreenSharing: session.isScreenSharing,
+            });
+          }
+        }
+      } else {
+        // 2. WebRTC fallback mode: fresh in-memory heartbeat sessions
+        for (const session of activeSessions.values()) {
+          if (
+            session.meetingId === meetingId &&
+            now - session.lastHeartbeatAt <= STALE_SESSION_TIMEOUT_MS
+          ) {
+            participantsMap.set(session.userId, {
+              userId: session.userId,
+              displayName: session.displayName,
+              role: session.userId === meeting.hostId ? 'host' : session.role,
+              isMuted: session.isMuted,
+              cameraEnabled: session.cameraEnabled,
+              isScreenSharing: session.isScreenSharing,
+            });
+          }
+        }
+
+        // 3. Fallback to recently active PostgreSQL rows (recovers roster across server restarts)
+        const dbActive = await listActiveMeetingParticipants(meetingId);
+        const recentWindowMs = 120_000;
+        for (const row of dbActive) {
+          if (!participantsMap.has(row.userId) && now - row.joinedAt.getTime() <= recentWindowMs) {
+            participantsMap.set(row.userId, {
+              userId: row.userId,
+              displayName: row.displayName,
+              role: row.userId === meeting.hostId ? 'host' : row.role,
+              isMuted: row.isMuted,
+              cameraEnabled: row.cameraEnabled,
+              isScreenSharing: false,
+            });
+          }
+        }
+      }
+
+      const activeParticipants = Array.from(participantsMap.values());
+      const activeUserIds = activeParticipants.map((p) => p.userId);
+
+      res.json({
+        activeUserIds,
+        livekitParticipantIds: livekitDetails ? livekitDetails.map((p) => p.identity) : null,
+        participants: activeParticipants,
+        source: livekitDetails ? ('livekit' as const) : ('heartbeat' as const),
+      });
+    } catch (error: unknown) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to inspect active sessions' });
+    }
+  });
+
   app.post('/api/meetings/:id/leave', requireAuth, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
-      const { historyId, durationSeconds } = req.body as {
+      const meetingId = req.params.id;
+      const { historyId, durationSeconds } = (req.body || {}) as {
         historyId?: number;
         durationSeconds?: number;
       };
+
+      const key = sessionKey(meetingId, uid);
+      const existing = activeSessions.get(key);
+      activeSessions.delete(key);
+
+      const resolvedDuration =
+        durationSeconds !== undefined
+          ? durationSeconds
+          : existing
+            ? Math.max(0, Math.floor((Date.now() - existing.joinedAt) / 1000))
+            : undefined;
+
       await recordParticipantLeave({
-        meetingId: req.params.id,
+        meetingId,
         userId: uid,
-        historyId,
-        durationSeconds,
+        historyId: historyId ?? existing?.historyId,
+        durationSeconds: resolvedDuration,
       });
       res.json({ ok: true });
     } catch (error: unknown) {

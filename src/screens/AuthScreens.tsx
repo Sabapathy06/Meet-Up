@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, Mail, User } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, Mail, Moon, Sun, User } from 'lucide-react';
 import { ConnectMeetLogo } from '../components/BrandLogo';
 import { useApp } from '../context/AppContext';
 import type { AppScreen } from '../types/connectmeet';
@@ -11,8 +11,15 @@ interface AuthScreenProps {
 }
 
 export function AuthScreens({ mode, onNavigate, onAuthenticated }: AuthScreenProps) {
-  const { signInWithGoogle, signInWithEmail, registerWithEmail, requestPasswordReset, pushToast } =
-    useApp();
+  const {
+    theme,
+    toggleTheme,
+    signInWithGoogle,
+    signInWithEmail,
+    registerWithEmail,
+    requestPasswordReset,
+    pushToast,
+  } = useApp();
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -108,7 +115,7 @@ export function AuthScreens({ mode, onNavigate, onAuthenticated }: AuthScreenPro
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#0b1326] text-slate-900 dark:text-[#dae2fd] flex flex-col">
+    <div className="min-h-screen meetup-canvas text-[#0f2350] dark:text-[#dae2fd] flex flex-col">
       <header className="mx-auto flex w-full max-w-6xl items-center justify-between px-6 py-5">
         <button
           type="button"
@@ -117,20 +124,33 @@ export function AuthScreens({ mode, onNavigate, onAuthenticated }: AuthScreenPro
         >
           <ConnectMeetLogo />
         </button>
-        <button
-          type="button"
-          onClick={() => onNavigate('landing')}
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition-colors cursor-pointer"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back to home
-        </button>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-[#0f2350]/10 dark:border-white/10 bg-white dark:bg-[#131b2e] text-slate-700 dark:text-slate-200 shadow-2xs dark:shadow-none hover:bg-[#edf2f9] dark:hover:bg-[#1e2942] transition-colors cursor-pointer"
+          >
+            {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-[#0f2350]" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('landing')}
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-[#0f2350] dark:hover:text-white transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back to home
+          </button>
+        </div>
       </header>
 
       <main className="flex-1 flex items-center justify-center px-6 py-8">
-        <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#131b2e] p-8">
+        <div className="w-full max-w-md rounded-2xl surface-card p-8">
           <div className="mb-6">
-            <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white mb-1.5">
+            <div className="mb-4">
+              <ConnectMeetLogo size="md" showTagline />
+            </div>
+            <h1 className="font-display text-2xl font-bold text-[#0f2350] dark:text-white mb-1.5">
               {forgotMode
                 ? 'Reset your password'
                 : mode === 'login'
@@ -152,7 +172,7 @@ export function AuthScreens({ mode, onNavigate, onAuthenticated }: AuthScreenPro
                 type="button"
                 disabled={loading}
                 onClick={handleGoogle}
-                className="w-full flex items-center justify-center gap-3 rounded-full border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#171f33] px-5 py-3 text-sm font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#222a3d] transition-colors disabled:opacity-60 cursor-pointer"
+                className="w-full flex items-center justify-center gap-3 rounded-full border border-[#0f2350]/12 dark:border-white/15 bg-white dark:bg-[#171f33] px-5 py-3 text-sm font-semibold text-[#0f2350] dark:text-white shadow-2xs dark:shadow-none hover:bg-[#f4f7fb] dark:hover:bg-[#222a3d] transition-colors disabled:opacity-60 cursor-pointer"
               >
                 <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
                   <path
@@ -210,7 +230,7 @@ export function AuthScreens({ mode, onNavigate, onAuthenticated }: AuthScreenPro
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="Alex Rivera"
-                    className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 pl-10 pr-4 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/30"
+                    className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 pl-10 pr-4 py-2.5 text-sm text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
                   />
                 </div>
               </div>
@@ -228,7 +248,7 @@ export function AuthScreens({ mode, onNavigate, onAuthenticated }: AuthScreenPro
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@company.com"
-                  className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 pl-10 pr-4 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/30"
+                  className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 pl-10 pr-4 py-2.5 text-sm text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
                 />
               </div>
             </div>
@@ -246,7 +266,7 @@ export function AuthScreens({ mode, onNavigate, onAuthenticated }: AuthScreenPro
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 pl-10 pr-10 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/30"
+                    className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 pl-10 pr-10 py-2.5 text-sm text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
                   />
                   <button
                     type="button"
@@ -271,7 +291,7 @@ export function AuthScreens({ mode, onNavigate, onAuthenticated }: AuthScreenPro
                   value={confirmPassword}
                   onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-4 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/30"
+                  className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-4 py-2.5 text-sm text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
                 />
               </div>
             )}

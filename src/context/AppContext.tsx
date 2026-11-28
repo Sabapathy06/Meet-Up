@@ -58,7 +58,15 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [settings, setSettings] = useState<UserSettings | null>(null);
   const [integrations, setIntegrations] = useState<IntegrationsStatus | null>(null);
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
-  const [theme, setThemeState] = useState<'dark' | 'light'>('dark');
+  const [theme, setThemeState] = useState<'dark' | 'light'>(() => {
+    try {
+      const saved = localStorage.getItem('meetup_theme');
+      if (saved === 'light' || saved === 'dark') return saved;
+    } catch {
+      // Ignore storage access errors
+    }
+    return 'dark';
+  });
   const [toasts, setToasts] = useState<ToastItem[]>([]);
 
   const pushToast = useCallback(
@@ -82,6 +90,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
+    }
+    try {
+      localStorage.setItem('meetup_theme', next);
+    } catch {
+      // Ignore storage write errors
     }
   }, []);
 

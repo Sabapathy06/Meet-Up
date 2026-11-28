@@ -70,10 +70,10 @@ export function WorkspaceLayout({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#0b1326] text-slate-900 dark:text-[#dae2fd] flex">
+    <div className="min-h-screen meetup-canvas text-[#0f2350] dark:text-[#dae2fd] flex">
       {/* Desktop Left Sidebar */}
-      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-slate-200 dark:border-white/8 bg-white dark:bg-[#0e162a]">
-        <div className="flex items-center h-16 px-6 border-b border-slate-200 dark:border-white/8">
+      <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 border-r border-[#0f2350]/8 dark:border-white/8 bg-white/95 dark:bg-[#0e162a] shadow-[1px_0_24px_-16px_rgba(15,35,80,0.12)] dark:shadow-none">
+        <div className="flex items-center h-16 px-6 border-b border-[#0f2350]/8 dark:border-white/8">
           <button
             type="button"
             onClick={() => handleNav('dashboard')}
@@ -91,39 +91,39 @@ export function WorkspaceLayout({
                 key={screen}
                 type="button"
                 onClick={() => handleNav(screen)}
-                className={`w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                className={`w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-all whitespace-nowrap cursor-pointer ${
                   active
-                    ? 'bg-[#2563eb]/12 text-[#2563eb] dark:bg-[#2563eb]/20 dark:text-[#b4c5ff]'
-                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-white'
+                    ? 'bg-blue-50/95 text-[#1d4ed8] font-semibold ring-1 ring-blue-600/15 shadow-2xs dark:bg-[#2563eb]/20 dark:text-[#b4c5ff] dark:ring-0 dark:shadow-none'
+                    : 'font-medium text-slate-600 dark:text-slate-300 hover:bg-[#f1f5fb] dark:hover:bg-white/5 hover:text-[#0f2350] dark:hover:text-white'
                 }`}
               >
-                <Icon className="h-4 w-4 shrink-0" />
+                <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-[#2563eb] dark:text-[#b4c5ff]' : 'text-slate-400 dark:text-slate-400'}`} />
                 <span>{label}</span>
               </button>
             );
           })}
         </nav>
 
-        <div className="border-t border-slate-200 dark:border-white/8 p-4">
+        <div className="border-t border-[#0f2350]/8 dark:border-white/8 p-4">
           <button
             type="button"
             onClick={() => handleNav('settings')}
-            className="w-full flex items-center gap-3 rounded-xl p-2 text-left hover:bg-slate-100 dark:hover:bg-white/5 transition-colors cursor-pointer"
+            className="w-full flex items-center gap-3 rounded-xl p-2 text-left hover:bg-[#f1f5fb] dark:hover:bg-white/5 transition-colors cursor-pointer"
           >
             {profile?.avatarUrl ? (
               <img
                 src={profile.avatarUrl}
                 alt={displayName}
                 referrerPolicy="no-referrer"
-                className="h-9 w-9 rounded-full object-cover shrink-0"
+                className="h-9 w-9 rounded-full object-cover ring-1 ring-[#0f2350]/10 dark:ring-white/15 shrink-0"
               />
             ) : (
-              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-[#2563eb] to-[#7c3aed] text-xs font-bold text-white shrink-0">
+              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-[#2563eb] to-[#0891b2] text-xs font-bold text-white shadow-xs shrink-0">
                 {initials}
               </div>
             )}
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+              <p className="text-sm font-semibold text-[#0f2350] dark:text-white truncate">
                 {displayName}
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{email}</p>
@@ -132,7 +132,7 @@ export function WorkspaceLayout({
           <button
             type="button"
             onClick={() => logout().then(() => onNavigate('landing'))}
-            className="mt-2 w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-500 dark:text-slate-400 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
+            className="mt-2 w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
           >
             <LogOut className="h-3.5 w-3.5" />
             Sign out
@@ -144,16 +144,16 @@ export function WorkspaceLayout({
       {mobileMenuOpen && (
         <div className="fixed inset-0 z-50 lg:hidden flex">
           <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-sm"
+            className="fixed inset-0 bg-[#0f2350]/35 dark:bg-black/60 backdrop-blur-sm"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <div className="relative z-10 w-72 max-w-[85vw] bg-white dark:bg-[#0e162a] border-r border-slate-200 dark:border-white/10 flex flex-col h-full">
-            <div className="flex items-center justify-between h-16 px-5 border-b border-slate-200 dark:border-white/8">
+          <div className="relative z-10 w-72 max-w-[85vw] bg-white dark:bg-[#0e162a] border-r border-[#0f2350]/10 dark:border-white/10 shadow-2xl flex flex-col h-full">
+            <div className="flex items-center justify-between h-16 px-5 border-b border-[#0f2350]/8 dark:border-white/8">
               <ConnectMeetLogo />
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
-                className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                className="p-2 rounded-lg text-slate-500 hover:text-[#0f2350] dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -166,10 +166,10 @@ export function WorkspaceLayout({
                     key={screen}
                     type="button"
                     onClick={() => handleNav(screen)}
-                    className={`w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition-colors cursor-pointer ${
+                    className={`w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm transition-colors cursor-pointer ${
                       active
-                        ? 'bg-[#2563eb]/12 text-[#2563eb] dark:bg-[#2563eb]/20 dark:text-[#b4c5ff]'
-                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5'
+                        ? 'bg-blue-50 text-[#1d4ed8] font-semibold ring-1 ring-blue-600/15 dark:bg-[#2563eb]/20 dark:text-[#b4c5ff] dark:ring-0'
+                        : 'font-medium text-slate-600 dark:text-slate-300 hover:bg-[#f1f5fb] dark:hover:bg-white/5'
                     }`}
                   >
                     <Icon className="h-4 w-4 shrink-0" />
@@ -184,29 +184,30 @@ export function WorkspaceLayout({
 
       {/* Main Column */}
       <div className="flex-1 lg:pl-64 flex flex-col min-w-0">
-        <header className="sticky top-0 z-30 h-16 border-b border-slate-200 dark:border-white/8 bg-white/85 dark:bg-[#0b1326]/85 backdrop-blur-xl px-5 lg:px-8 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-30 h-16 border-b border-[#0f2350]/8 dark:border-white/8 bg-white/80 dark:bg-[#0b1326]/85 backdrop-blur-xl px-5 lg:px-8 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open navigation"
-              className="lg:hidden p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer"
+              className="lg:hidden p-2 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-[#f1f5fb] dark:hover:bg-white/5 cursor-pointer"
             >
               <Menu className="h-5 w-5" />
             </button>
-            <h1 className="font-display text-lg font-semibold text-slate-900 dark:text-white truncate">
+            <h1 className="font-display text-lg font-bold text-[#0f2350] dark:text-white truncate">
               {title}
             </h1>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
               onClick={toggleTheme}
+              title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
               aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-              className="flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-[#131b2e] text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-[#1e2942] transition-colors cursor-pointer"
+              className="flex h-9 w-9 items-center justify-center rounded-full border border-[#0f2350]/10 dark:border-white/10 bg-white dark:bg-[#131b2e] text-slate-700 dark:text-slate-200 shadow-2xs dark:shadow-none hover:bg-[#f1f5fb] dark:hover:bg-[#1e2942] transition-colors cursor-pointer"
             >
-              {theme === 'dark' ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+              {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-[#0f2350]" />}
             </button>
 
             <div className="relative">
@@ -214,7 +215,7 @@ export function WorkspaceLayout({
                 type="button"
                 onClick={() => setNotifOpen((o) => !o)}
                 aria-label="Notifications"
-                className="relative flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 dark:border-white/10 bg-slate-100 dark:bg-[#131b2e] text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-[#1e2942] transition-colors cursor-pointer"
+                className="relative flex h-9 w-9 items-center justify-center rounded-full border border-[#0f2350]/10 dark:border-white/10 bg-white dark:bg-[#131b2e] text-slate-700 dark:text-slate-200 shadow-2xs dark:shadow-none hover:bg-[#f1f5fb] dark:hover:bg-[#1e2942] transition-colors cursor-pointer"
               >
                 <Bell className="h-4 w-4" />
                 {unreadCount > 0 && (
@@ -227,16 +228,16 @@ export function WorkspaceLayout({
               {notifOpen && (
                 <>
                   <div className="fixed inset-0 z-10" onClick={() => setNotifOpen(false)} />
-                  <div className="absolute right-0 mt-2 z-20 w-80 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#131b2e] shadow-xl overflow-hidden">
-                    <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-white/8">
-                      <span className="text-sm font-semibold text-slate-900 dark:text-white">
+                  <div className="absolute right-0 mt-2 z-20 w-80 rounded-2xl border border-[#0f2350]/10 dark:border-white/10 bg-white dark:bg-[#131b2e] shadow-xl shadow-slate-900/10 dark:shadow-black/40 overflow-hidden">
+                    <div className="flex items-center justify-between px-4 py-3 border-b border-[#0f2350]/8 dark:border-white/8">
+                      <span className="text-sm font-semibold text-[#0f2350] dark:text-white">
                         Notifications
                       </span>
                       {unreadCount > 0 && (
                         <button
                           type="button"
                           onClick={() => markAllNotificationsRead()}
-                          className="text-xs font-medium text-[#2563eb] dark:text-[#b4c5ff] hover:underline cursor-pointer"
+                          className="text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff] hover:underline cursor-pointer"
                         >
                           Mark all read
                         </button>
@@ -251,9 +252,9 @@ export function WorkspaceLayout({
                         notifications.map((n) => (
                           <div
                             key={n.id}
-                            className={`px-4 py-3 ${n.isRead ? 'opacity-70' : 'bg-[#2563eb]/5'}`}
+                            className={`px-4 py-3 ${n.isRead ? 'opacity-70' : 'bg-blue-50/60 dark:bg-[#2563eb]/10'}`}
                           >
-                            <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                            <p className="text-xs font-semibold text-[#0f2350] dark:text-white">
                               {n.title}
                             </p>
                             <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
@@ -271,7 +272,7 @@ export function WorkspaceLayout({
             <button
               type="button"
               onClick={() => handleNav('new-meeting')}
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-[#2563eb] px-4 py-2 text-xs font-semibold text-white hover:bg-blue-600 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-[#2563eb] px-4 py-2 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-[#1d4ed8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <PlusCircle className="h-3.5 w-3.5" />
               New Meeting

@@ -45,7 +45,7 @@ export function NewMeetingScreen({ onNavigate, onEnterLobby }: NewMeetingScreenP
         passcode: passcode.trim() || undefined,
         status: 'active',
       });
-      await ensureFirestoreRoom(res.meeting);
+      await ensureFirestoreRoom(res.meeting).catch(() => {});
       onEnterLobby(res.meeting);
     } catch (err) {
       pushToast('Failed to start instant meeting', 'error', err instanceof Error ? err.message : undefined);
@@ -64,7 +64,7 @@ export function NewMeetingScreen({ onNavigate, onEnterLobby }: NewMeetingScreenP
         passcode: passcode.trim() || undefined,
         status: 'active',
       });
-      await ensureFirestoreRoom(res.meeting);
+      await ensureFirestoreRoom(res.meeting).catch(() => {});
       setCreatedForLater(res.meeting);
       pushToast('Shareable meeting link generated', 'success');
     } catch (err) {
@@ -100,7 +100,7 @@ export function NewMeetingScreen({ onNavigate, onEnterLobby }: NewMeetingScreenP
   return (
     <div className="max-w-4xl space-y-8">
       <div>
-        <h2 className="font-display text-2xl font-bold text-slate-900 dark:text-white mb-1">
+        <h2 className="font-display text-2xl font-bold text-[#0f2350] dark:text-white mb-1">
           Start or Prepare a Meeting
         </h2>
         <p className="text-sm text-slate-600 dark:text-slate-400">
@@ -110,7 +110,7 @@ export function NewMeetingScreen({ onNavigate, onEnterLobby }: NewMeetingScreenP
       </div>
 
       {/* Shared Room Configuration */}
-      <div className="rounded-2xl border border-slate-200 dark:border-white/8 bg-white dark:bg-[#131b2e] p-6 space-y-4">
+      <div className="rounded-2xl surface-card p-6 space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
@@ -121,7 +121,7 @@ export function NewMeetingScreen({ onNavigate, onEnterLobby }: NewMeetingScreenP
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="Q4 Product Architecture Review"
-              className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-4 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+              className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-4 py-2.5 text-sm text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
             />
           </div>
           <div>
@@ -133,7 +133,7 @@ export function NewMeetingScreen({ onNavigate, onEnterLobby }: NewMeetingScreenP
               value={passcode}
               onChange={(e) => setPasscode(e.target.value)}
               placeholder="Leave blank for open link access"
-              className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-4 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+              className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-4 py-2.5 text-sm text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
             />
           </div>
         </div>
@@ -147,7 +147,7 @@ export function NewMeetingScreen({ onNavigate, onEnterLobby }: NewMeetingScreenP
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="Topics, deliverables, or links to review during the call"
-            className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-4 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+            className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-4 py-2.5 text-sm text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
           />
         </div>
 
@@ -165,15 +165,15 @@ export function NewMeetingScreen({ onNavigate, onEnterLobby }: NewMeetingScreenP
 
       {/* Three Meeting Options */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-        <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#131b2e] p-6 flex flex-col justify-between">
+        <div className="rounded-2xl surface-card surface-card-interactive p-6 flex flex-col justify-between">
           <div>
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#2563eb]/15 text-[#2563eb] dark:text-[#b4c5ff] mb-4">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 dark:bg-[#2563eb]/15 text-[#2563eb] dark:text-[#b4c5ff] mb-4">
               <Video className="h-5 w-5" />
             </div>
-            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white mb-1.5">
+            <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white mb-1.5">
               1. Create an instant meeting
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed mb-6">
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed mb-6">
               Generate a live room immediately and proceed straight to the camera & audio lobby.
             </p>
           </div>
@@ -181,21 +181,21 @@ export function NewMeetingScreen({ onNavigate, onEnterLobby }: NewMeetingScreenP
             type="button"
             disabled={submitting}
             onClick={createInstant}
-            className="w-full rounded-full bg-[#2563eb] px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-600 transition-colors disabled:opacity-60 cursor-pointer"
+            className="w-full rounded-full bg-[#2563eb] px-4 py-2.5 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-[#1d4ed8] transition-colors disabled:opacity-60 cursor-pointer"
           >
             {submitting ? 'Creating...' : 'Start Instant Meeting'}
           </button>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#131b2e] p-6 flex flex-col justify-between">
+        <div className="rounded-2xl surface-card surface-card-interactive p-6 flex flex-col justify-between">
           <div>
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#7c3aed]/15 text-[#7c3aed] dark:text-[#d2bbff] mb-4">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-cyan-50 dark:bg-[#7c3aed]/15 text-[#0891b2] dark:text-[#d2bbff] mb-4">
               <Link2 className="h-5 w-5" />
             </div>
-            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white mb-1.5">
+            <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white mb-1.5">
               2. Create a meeting for later
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed mb-6">
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed mb-6">
               Reserve a unique meeting ID and shareable join link you can send to attendees now.
             </p>
           </div>
@@ -203,28 +203,28 @@ export function NewMeetingScreen({ onNavigate, onEnterLobby }: NewMeetingScreenP
             type="button"
             disabled={submitting}
             onClick={createForLater}
-            className="w-full rounded-full border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#171f33] px-4 py-2.5 text-xs font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#222a3d] transition-colors disabled:opacity-60 cursor-pointer"
+            className="w-full rounded-full border border-[#0f2350]/12 dark:border-white/15 bg-white dark:bg-[#171f33] px-4 py-2.5 text-xs font-semibold text-[#0f2350] dark:text-white hover:bg-[#f1f5fb] dark:hover:bg-[#222a3d] transition-colors disabled:opacity-60 cursor-pointer"
           >
             Generate Link
           </button>
         </div>
 
-        <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#131b2e] p-6 flex flex-col justify-between">
+        <div className="rounded-2xl surface-card surface-card-interactive p-6 flex flex-col justify-between">
           <div>
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-[#4edea3] mb-4">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-[#4edea3] mb-4">
               <Calendar className="h-5 w-5" />
             </div>
-            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white mb-1.5">
+            <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white mb-1.5">
               3. Schedule in calendar
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed mb-6">
+            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed mb-6">
               Pick a future date, duration, timezone, recurrence rule, and batch email invites.
             </p>
           </div>
           <button
             type="button"
             onClick={() => onNavigate('schedule')}
-            className="w-full inline-flex items-center justify-center gap-1.5 rounded-full border border-slate-300 dark:border-white/15 bg-slate-50 dark:bg-[#171f33] px-4 py-2.5 text-xs font-semibold text-slate-900 dark:text-white hover:bg-slate-100 dark:hover:bg-[#222a3d] transition-colors cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-1.5 rounded-full border border-[#0f2350]/12 dark:border-white/15 bg-white dark:bg-[#171f33] px-4 py-2.5 text-xs font-semibold text-[#0f2350] dark:text-white hover:bg-[#f1f5fb] dark:hover:bg-[#222a3d] transition-colors cursor-pointer"
           >
             Open Scheduler
             <ArrowRight className="h-3.5 w-3.5" />
@@ -369,7 +369,7 @@ export function JoinMeetingScreen({ initialCode = '', onEnterLobby }: JoinMeetin
   return (
     <div className="max-w-2xl space-y-6">
       <div>
-        <h2 className="font-display text-2xl font-bold text-slate-900 dark:text-white mb-1">
+        <h2 className="font-display text-2xl font-bold text-[#0f2350] dark:text-white mb-1">
           Join a Meeting
         </h2>
         <p className="text-sm text-slate-600 dark:text-slate-400">
@@ -380,7 +380,7 @@ export function JoinMeetingScreen({ initialCode = '', onEnterLobby }: JoinMeetin
 
       <form
         onSubmit={handleSubmit}
-        className="rounded-2xl border border-slate-200 dark:border-white/8 bg-white dark:bg-[#131b2e] p-6 space-y-4"
+        className="rounded-2xl surface-card p-6 space-y-4"
       >
         <div>
           <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
@@ -392,12 +392,12 @@ export function JoinMeetingScreen({ initialCode = '', onEnterLobby }: JoinMeetin
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="abc-defg-hij or https://..."
-              className="flex-1 rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-4 py-2.5 text-sm font-mono text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+              className="flex-1 rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-4 py-2.5 text-sm font-mono text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
             />
             <button
               type="submit"
               disabled={validating}
-              className="rounded-full bg-[#2563eb] px-6 py-2.5 text-sm font-semibold text-white hover:bg-blue-600 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+              className="rounded-full bg-[#2563eb] px-6 py-2.5 text-sm font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-[#1d4ed8] transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
             >
               {validating ? 'Checking...' : 'Validate Meeting'}
             </button>
@@ -412,13 +412,13 @@ export function JoinMeetingScreen({ initialCode = '', onEnterLobby }: JoinMeetin
       </form>
 
       {meeting && (
-        <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#131b2e] p-6 space-y-4">
+        <div className="rounded-2xl surface-card p-6 space-y-4">
           <div className="flex items-start justify-between gap-4">
             <div>
-              <p className="text-xs font-medium text-[#2563eb] dark:text-[#b4c5ff] mb-1">
+              <p className="text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff] mb-1">
                 Verified Meeting · <span className="font-mono">{meeting.meetingCode}</span>
               </p>
-              <h3 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
+              <h3 className="font-display text-xl font-semibold text-[#0f2350] dark:text-white">
                 {meeting.title}
               </h3>
               {meeting.description && (

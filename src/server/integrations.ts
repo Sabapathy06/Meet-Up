@@ -5,6 +5,8 @@ import {
   EncodedFileOutput,
   EncodedFileType,
   RoomServiceClient,
+  WebhookReceiver,
+  type WebhookEvent,
 } from 'livekit-server-sdk';
 import { Resend } from 'resend';
 
@@ -123,6 +125,55 @@ export async function removeLiveKitParticipant(roomName: string, identity: strin
   const client = new RoomServiceClient(httpUrl, apiKey, apiSecret);
   await client.removeParticipant(roomName, identity);
   return true;
+}
+
+export interface LiveKitServerParticipantDetail {
+  identity: string;
+  name: string;
+  joinedAt?: number;
+}
+
+export async function listLiveKitParticipantDetails(
+  roomName: string
+): Promise<LiveKitServerParticipantDetail[] | null> {
+  const httpUrl = getLiveKitHttpUrl();
+  const apiKey = process.env.LIVEKIT_API_KEY;
+  const apiSecret = process.env.LIVEKIT_API_SECRET;
+  if (!httpUrl || !apiKey || !apiSecret) return null;
+
+  try {
+    const client = new RoomServiceClient(httpUrl, apiKey, apiSecret);
+    const list = await client.listParticipants(roomName);
+    return list
+      .filter((p) => Boolean(p.identity))
+      .map((p) => ({
+        identity: p.identity,
+        name: (p.name || '').trim() || 'Participant',
+        joinedAt: p.joinedAt ? Number(p.joinedAt) * 1000 : undefined,
+      }));
+  } catch {
+    return null;
+  }
+}
+
+export async function listLiveKitParticipants(roomName: string): Promise<string[] | null> {
+  const details = await listLiveKitParticipantDetails(roomName);
+  if (!details) return null;
+  return details.map((p) => p.identity);
+}
+
+export async function verifyLiveKitWebhook(
+  rawBody: string,
+  authHeader?: string
+): Promise<{ configured: false } | { configured: true; event: WebhookEvent }> {
+  const apiKey = process.env.LIVEKIT_API_KEY;
+  const apiSecret = process.env.LIVEKIT_API_SECRET;
+  if (!apiKey || !apiSecret) {
+    return { configured: false };
+  }
+  const receiver = new WebhookReceiver(apiKey, apiSecret);
+  const event = await receiver.receive(rawBody, authHeader);
+  return { configured: true, event };
 }
 
 export async function startLiveKitRecording(roomName: string) {

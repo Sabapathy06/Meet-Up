@@ -1,3 +1,4 @@
+import { onIdTokenChanged } from 'firebase/auth';
 import { auth } from './firebase';
 import type {
   IntegrationsStatus,
@@ -11,12 +12,35 @@ import type {
   UserSettings,
 } from '../types/connectmeet';
 
+let cachedIdToken: string | null = null;
+
+// Keep an in-memory ID token warm so synchronous pagehide keepalive requests can authenticate
+onIdTokenChanged(auth, (user) => {
+  if (!user) {
+    cachedIdToken = null;
+    return;
+  }
+  user
+    .getIdToken()
+    .then((token) => {
+      cachedIdToken = token;
+    })
+    .catch(() => {
+      cachedIdToken = null;
+    });
+});
+
+export function getCachedIdToken(): string | null {
+  return cachedIdToken;
+}
+
 async function getAuthHeaders(): Promise<Record<string, string>> {
   const user = auth.currentUser;
   if (!user) {
     throw new Error('Please sign in to continue.');
   }
   const token = await user.getIdToken();
+  cachedIdToken = token;
   return {
     'Content-Type': 'application/json',
     Authorization: `Bearer ${token}`,
@@ -109,6 +133,56 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  leaveMeetingKeepalive: (
+    meetingId: string,
+    body: { historyId?: number; durationSeconds?: number }
+  ) => {
+    const token = cachedIdToken;
+    if (!token) return;
+    try {
+      void fetch(`/api/meetings/${encodeURIComponent(meetingId)}/leave`, {
+        method: 'POST',
+        keepalive: true,
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(body),
+      });
+    } catch {
+      // Best-effort exit request
+    }
+  },
+
+  sendHeartbeat: (
+    meetingId: string,
+    state?: {
+      displayName?: string;
+      isMuted?: boolean;
+      cameraEnabled?: boolean;
+      isScreenSharing?: boolean;
+    }
+  ) =>
+    requestJson<{ ok: boolean; serverTime: number }>(
+      `/api/meetings/${encodeURIComponent(meetingId)}/heartbeat`,
+      { method: 'POST', body: JSON.stringify(state || {}) }
+    ),
+
+  getActiveSessions: (meetingId: string) =>
+    requestJson<{
+      activeUserIds: string[];
+      livekitParticipantIds: string[] | null;
+      participants: Array<{
+        userId: string;
+        displayName: string;
+        role: 'host' | 'co_host' | 'participant';
+        isMuted: boolean;
+        cameraEnabled: boolean;
+        isScreenSharing: boolean;
+      }>;
+      source: 'livekit' | 'heartbeat';
+    }>(`/api/meetings/${encodeURIComponent(meetingId)}/active-sessions`),
 
   updateMeeting: (
     meetingId: string,

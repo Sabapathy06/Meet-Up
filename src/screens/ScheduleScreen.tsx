@@ -176,17 +176,17 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
       {/* Schedule Form */}
       <form
         onSubmit={handleSubmit}
-        className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-white/8 bg-white dark:bg-[#131b2e] p-6 space-y-4"
+        className="lg:col-span-6 rounded-2xl surface-card p-6 space-y-4"
       >
         <div className="flex items-center justify-between">
-          <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+          <h2 className="font-display text-lg font-semibold text-[#0f2350] dark:text-white">
             {editingId ? 'Edit Scheduled Meeting' : 'Schedule a Meeting'}
           </h2>
           {editingId && (
             <button
               type="button"
               onClick={resetForm}
-              className="text-xs font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+              className="text-xs font-medium text-slate-500 hover:text-[#0f2350] dark:hover:text-white cursor-pointer"
             >
               Cancel edit
             </button>
@@ -203,7 +203,7 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Weekly Engineering Sync"
-            className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-4 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+            className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-4 py-2.5 text-sm text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
           />
         </div>
 
@@ -348,7 +348,7 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
         <button
           type="submit"
           disabled={saving}
-          className="w-full rounded-full bg-[#2563eb] px-5 py-3 text-sm font-semibold text-white hover:bg-blue-600 transition-colors disabled:opacity-60 cursor-pointer"
+          className="w-full rounded-full bg-[#2563eb] px-5 py-3 text-sm font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-[#1d4ed8] transition-colors disabled:opacity-60 cursor-pointer"
         >
           {saving
             ? 'Saving...'
@@ -359,9 +359,9 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
       </form>
 
       {/* Scheduled List */}
-      <div className="lg:col-span-6 rounded-2xl border border-slate-200 dark:border-white/8 bg-white dark:bg-[#131b2e] overflow-hidden">
-        <div className="px-6 py-4 border-b border-slate-200 dark:border-white/8 flex items-center justify-between">
-          <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+      <div className="lg:col-span-6 rounded-2xl surface-card overflow-hidden">
+        <div className="px-6 py-4 border-b border-[#0f2350]/8 dark:border-white/8 flex items-center justify-between">
+          <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
             Your Calendar
           </h3>
           <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">

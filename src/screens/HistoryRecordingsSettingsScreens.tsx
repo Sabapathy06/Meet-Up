@@ -16,7 +16,7 @@ import {
   Trash2,
   Volume2,
 } from 'lucide-react';
-import { formatDuration } from '../components/BrandLogo';
+import { ConnectMeetLogo, formatDuration } from '../components/BrandLogo';
 import { useApp } from '../context/AppContext';
 import { api } from '../lib/api';
 import { enumerateMediaDevices, type MediaDevicesSnapshot } from '../lib/mediaEngine';
@@ -150,11 +150,11 @@ export function HistoryScreen({
             value={queryText}
             onChange={(e) => setQueryText(e.target.value)}
             placeholder="Search by title, meeting code, or host..."
-            className="w-full rounded-full border border-slate-300 dark:border-white/12 bg-white dark:bg-[#131b2e] pl-10 pr-4 py-2 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+            className="w-full rounded-full border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] pl-10 pr-4 py-2 text-sm text-[#0f2350] dark:text-white shadow-2xs dark:shadow-none focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
           />
         </div>
 
-        <div className="inline-flex items-center gap-1 rounded-xl bg-slate-200/70 dark:bg-[#131b2e] p-1 border border-slate-200 dark:border-white/8">
+        <div className="inline-flex items-center gap-1 rounded-xl bg-[#e9eff8] dark:bg-[#131b2e] p-1 border border-[#0f2350]/8 dark:border-white/8">
           {(['all', 'active', 'ended'] as const).map((tab) => (
             <button
               key={tab}
@@ -162,8 +162,8 @@ export function HistoryScreen({
               onClick={() => setStatusFilter(tab)}
               className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold capitalize transition-colors cursor-pointer ${
                 statusFilter === tab
-                  ? 'bg-white dark:bg-[#2563eb] text-slate-900 dark:text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  ? 'bg-white dark:bg-[#2563eb] text-[#0f2350] dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-[#0f2350] dark:hover:text-white'
               }`}
             >
               {tab}
@@ -173,7 +173,7 @@ export function HistoryScreen({
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-7 rounded-2xl border border-slate-200 dark:border-white/8 bg-white dark:bg-[#131b2e] overflow-hidden">
+        <div className="lg:col-span-7 rounded-2xl surface-card overflow-hidden">
           {loading ? (
             <div className="p-6 space-y-3">
               {[1, 2, 3, 4].map((i) => (
@@ -231,7 +231,7 @@ export function HistoryScreen({
         </div>
 
         {/* Detail & AI Recap Panel */}
-        <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-white/8 bg-white dark:bg-[#131b2e] p-6 space-y-5">
+        <div className="lg:col-span-5 rounded-2xl surface-card p-6 space-y-5">
           {!selected ? (
             <div className="py-12 text-center">
               <Sparkles className="h-7 w-7 mx-auto text-slate-400 mb-2" />
@@ -473,7 +473,7 @@ export function RecordingsScreen() {
         </div>
       )}
 
-      <div className="rounded-2xl border border-slate-200 dark:border-white/8 bg-white dark:bg-[#131b2e] overflow-hidden">
+      <div className="rounded-2xl surface-card overflow-hidden">
         {loading ? (
           <div className="p-6 space-y-3">
             {[1, 2, 3].map((i) => (
@@ -661,8 +661,8 @@ export function SettingsScreen() {
   return (
     <form onSubmit={handleSave} className="max-w-3xl space-y-6">
       {/* Profile */}
-      <section className="rounded-2xl border border-slate-200 dark:border-white/8 bg-white dark:bg-[#131b2e] p-6 space-y-4">
-        <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+      <section className="rounded-2xl surface-card p-6 space-y-4">
+        <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
           Profile Information
         </h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -674,7 +674,7 @@ export function SettingsScreen() {
               type="text"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-4 py-2 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+              className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-4 py-2 text-sm text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
             />
           </div>
           <div>
@@ -685,7 +685,7 @@ export function SettingsScreen() {
               type="email"
               disabled
               value={profile?.email || firebaseUser?.email || ''}
-              className="w-full rounded-xl border border-slate-200 dark:border-white/8 bg-slate-100 dark:bg-[#0b1326]/40 px-4 py-2 text-sm text-slate-500"
+              className="w-full rounded-xl border border-[#0f2350]/8 dark:border-white/8 bg-[#edf2f9] dark:bg-[#0b1326]/40 px-4 py-2 text-sm text-slate-500"
             />
           </div>
         </div>
@@ -698,14 +698,14 @@ export function SettingsScreen() {
             value={avatarUrl}
             onChange={(e) => setAvatarUrl(e.target.value)}
             placeholder="https://..."
-            className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-4 py-2 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+            className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-4 py-2 text-sm text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
           />
         </div>
       </section>
 
       {/* Appearance & Language */}
-      <section className="rounded-2xl border border-slate-200 dark:border-white/8 bg-white dark:bg-[#131b2e] p-6 space-y-4">
-        <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
+      <section className="rounded-2xl surface-card p-6 space-y-4">
+        <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
           Appearance & Language
         </h3>
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -713,14 +713,14 @@ export function SettingsScreen() {
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-2">
               Theme
             </label>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
                 onClick={() => setTheme('dark')}
-                className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+                className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-all cursor-pointer ${
                   theme === 'dark'
-                    ? 'border-[#2563eb] bg-[#2563eb]/15 text-[#2563eb] dark:text-[#b4c5ff]'
-                    : 'border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300'
+                    ? 'border-[#2563eb] bg-[#2563eb]/15 text-[#2563eb] dark:text-[#b4c5ff] ring-2 ring-[#2563eb]/20'
+                    : 'border-[#0f2350]/12 dark:border-white/10 bg-[#f8fafd] dark:bg-transparent text-slate-700 dark:text-slate-300 hover:bg-[#edf2f9] dark:hover:bg-white/5'
                 }`}
               >
                 <Moon className="h-4 w-4" />
@@ -729,14 +729,14 @@ export function SettingsScreen() {
               <button
                 type="button"
                 onClick={() => setTheme('light')}
-                className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-colors cursor-pointer ${
+                className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-all cursor-pointer ${
                   theme === 'light'
-                    ? 'border-[#2563eb] bg-[#2563eb]/15 text-[#2563eb]'
-                    : 'border-slate-200 dark:border-white/10 text-slate-600 dark:text-slate-300'
+                    ? 'border-[#2563eb] bg-blue-50 text-[#1d4ed8] ring-2 ring-[#2563eb]/20'
+                    : 'border-[#0f2350]/12 dark:border-white/10 bg-[#f8fafd] dark:bg-transparent text-slate-700 dark:text-slate-300 hover:bg-[#edf2f9] dark:hover:bg-white/5'
                 }`}
               >
-                <Sun className="h-4 w-4" />
-                Light Mode
+                <Sun className="h-4 w-4 text-amber-500" />
+                Daylight Light
               </button>
             </div>
           </div>
@@ -748,7 +748,7 @@ export function SettingsScreen() {
             <select
               value={language}
               onChange={(e) => setLanguage(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+              className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-3.5 py-2.5 text-sm text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none"
             >
               <option value="en">English (US)</option>
               <option value="es">Español</option>
@@ -761,7 +761,7 @@ export function SettingsScreen() {
       </section>
 
       {/* Audio & Video Hardware */}
-      <section className="rounded-2xl border border-slate-200 dark:border-white/8 bg-white dark:bg-[#131b2e] p-6 space-y-4">
+      <section className="rounded-2xl surface-card p-6 space-y-4">
         <div className="flex items-center justify-between">
           <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
             Audio, Video & Connected Devices
@@ -831,7 +831,7 @@ export function SettingsScreen() {
       </section>
 
       {/* Notifications, Privacy & Security */}
-      <section className="rounded-2xl border border-slate-200 dark:border-white/8 bg-white dark:bg-[#131b2e] p-6 space-y-5">
+      <section className="rounded-2xl surface-card p-6 space-y-5">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
           <div className="space-y-3">
             <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
@@ -993,13 +993,16 @@ export function MeetingEndedScreen({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#0b1326] text-slate-900 dark:text-[#dae2fd] flex items-center justify-center p-6">
-      <div className="w-full max-w-xl rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#131b2e] p-8 space-y-6">
+    <div className="min-h-screen meetup-canvas text-[#0f2350] dark:text-[#dae2fd] flex items-center justify-center p-6">
+      <div className="w-full max-w-xl rounded-2xl surface-card p-8 space-y-6">
+        <div className="flex justify-center">
+          <ConnectMeetLogo size="sm" />
+        </div>
         <div className="text-center space-y-2">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/15 text-emerald-500">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400">
             <CheckCircle2 className="h-6 w-6" />
           </div>
-          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+          <h1 className="font-display text-2xl font-bold text-[#0f2350] dark:text-white">
             {ended.endedByHost ? 'Meeting ended for everyone' : 'You left the meeting'}
           </h1>
           <p className="text-sm text-slate-600 dark:text-slate-300">

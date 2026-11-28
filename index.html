@@ -4,6 +4,9 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>MeetUp — Video Conferencing & Real-Time Collaboration</title>
+    <link rel="icon" type="image/png" href="/meetup-favicon.png" />
+    <link rel="shortcut icon" href="/favicon.ico" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta
       name="description"
       content="Full-stack video conferencing and real-time collaboration platform with HD meetings, screen sharing, host controls, scheduling, and Gemini AI voice assistance."
@@ -15,6 +18,18 @@
     />
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary_large_image" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('meetup_theme');
+          if (saved === 'light') {
+            document.documentElement.classList.remove('dark');
+          } else if (saved === 'dark') {
+            document.documentElement.classList.add('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -22,7 +37,7 @@
       rel="stylesheet"
     />
   </head>
-  <body class="bg-slate-50 text-slate-900 dark:bg-[#0b1326] dark:text-[#dae2fd] antialiased selection:bg-[#2563eb]/30 selection:text-white">
+  <body class="bg-[#f4f7fb] text-[#0f1f3d] dark:bg-[#0b1326] dark:text-[#dae2fd] antialiased selection:bg-[#2563eb]/25 selection:text-[#0f2350] dark:selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

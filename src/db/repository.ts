@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, isNull, or, sql } from 'drizzle-orm';
 import crypto from 'node:crypto';
 import { db } from './index.ts';
 import {
@@ -235,6 +235,20 @@ export async function getMeetingById(id: string) {
   }
 }
 
+export async function getMeetingByRoomName(roomName: string) {
+  try {
+    const [row] = await db
+      .select()
+      .from(meetings)
+      .where(eq(meetings.roomName, roomName))
+      .limit(1);
+    return row || null;
+  } catch (error) {
+    console.error('Database query failed (getMeetingByRoomName):', error);
+    throw new Error('Failed to resolve meeting by room name.', { cause: error });
+  }
+}
+
 export async function updateMeeting(
   meetingId: string,
   updates: {
@@ -329,7 +343,13 @@ export async function recordParticipantLeave(input: {
     await db
       .update(participants)
       .set({ leftAt: now })
-      .where(and(eq(participants.meetingId, input.meetingId), eq(participants.userId, input.userId)));
+      .where(
+        and(
+          eq(participants.meetingId, input.meetingId),
+          eq(participants.userId, input.userId),
+          isNull(participants.leftAt)
+        )
+      );
 
     if (input.historyId) {
       await db
@@ -338,11 +358,93 @@ export async function recordParticipantLeave(input: {
           leftAt: now,
           duration: Math.max(0, Math.floor(input.durationSeconds || 0)),
         })
-        .where(and(eq(meetingHistory.id, input.historyId), eq(meetingHistory.userId, input.userId)));
+        .where(
+          and(
+            eq(meetingHistory.id, input.historyId),
+            eq(meetingHistory.userId, input.userId),
+            isNull(meetingHistory.leftAt)
+          )
+        );
+    } else {
+      const [openHistory] = await db
+        .select()
+        .from(meetingHistory)
+        .where(
+          and(
+            eq(meetingHistory.meetingId, input.meetingId),
+            eq(meetingHistory.userId, input.userId),
+            isNull(meetingHistory.leftAt)
+          )
+        )
+        .orderBy(desc(meetingHistory.joinedAt))
+        .limit(1);
+
+      if (openHistory) {
+        const computedDuration =
+          input.durationSeconds !== undefined
+            ? Math.max(0, Math.floor(input.durationSeconds))
+            : Math.max(0, Math.floor((now.getTime() - openHistory.joinedAt.getTime()) / 1000));
+        await db
+          .update(meetingHistory)
+          .set({ leftAt: now, duration: computedDuration })
+          .where(eq(meetingHistory.id, openHistory.id));
+      }
     }
   } catch (error) {
     console.error('Database query failed (recordParticipantLeave):', error);
     throw new Error('Failed to update leave timestamp.', { cause: error });
+  }
+}
+
+export async function markParticipantLeftByRoomName(roomName: string, userId: string) {
+  const meeting = await getMeetingByRoomName(roomName);
+  if (!meeting) return null;
+  await recordParticipantLeave({
+    meetingId: meeting.id,
+    userId,
+  });
+  return meeting;
+}
+
+export async function listActiveMeetingParticipants(meetingId: string) {
+  try {
+    const rows = await db
+      .select()
+      .from(participants)
+      .where(and(eq(participants.meetingId, meetingId), isNull(participants.leftAt)))
+      .orderBy(desc(participants.joinedAt));
+
+    const deduped = new Map<
+      string,
+      {
+        userId: string;
+        displayName: string;
+        role: 'host' | 'co_host' | 'participant';
+        isMuted: boolean;
+        cameraEnabled: boolean;
+        joinedAt: Date;
+      }
+    >();
+
+    for (const row of rows) {
+      if (!deduped.has(row.userId)) {
+        const normalizedRole: 'host' | 'co_host' | 'participant' =
+          row.role === 'host' || row.role === 'co_host' ? row.role : 'participant';
+        deduped.set(row.userId, {
+          userId: row.userId,
+          displayName: row.displayName || 'Participant',
+          role: normalizedRole,
+          isMuted: Boolean(row.isMuted),
+          cameraEnabled: row.cameraEnabled !== false,
+          joinedAt: row.joinedAt,
+        });
+      }
+    }
+
+    return Array.from(deduped.values());
+  } catch (error) {
+    console.error('Database query failed (listActiveMeetingParticipants):', error);
+    return [];
   }
 }
 

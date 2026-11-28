@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   CameraOff,
@@ -29,6 +29,10 @@ import {
   Unlock,
   UserMinus,
   Users,
+  Volume2,
+  VolumeX,
+  Wifi,
+  WifiOff,
   X,
 } from 'lucide-react';
 import type { Room as LiveKitRoom } from 'livekit-client';
@@ -38,17 +42,29 @@ import { useApp } from '../context/AppContext';
 import { api } from '../lib/api';
 import {
   acquireLocalMedia,
+  acquireScreenShareStream,
+  applyScreenShareMode,
+  buildLiveKitLocalStream,
   connectLiveKitRoom,
   createAudioLevelMonitor,
   enumerateMediaDevices,
+  publishLiveKitScreenShare,
+  switchLiveKitDevice,
+  unpublishLiveKitScreenShare,
   WebRtcMeshManager,
+  type LiveKitRemoteParticipant,
   type MediaDevicesSnapshot,
+  type PublishedScreenShareHandle,
+  type RemoteScreenAudioEntry,
   type RemoteStreamEntry,
 } from '../lib/mediaEngine';
 import {
+  ensureFirestoreRoom,
+  heartbeatOwnPresence,
   hostUpdateParticipant,
   joinRoomPresence,
   leaveRoomPresence,
+  removeOrphanedPresence,
   resolveWaitingRoomRequest,
   sendRoomChat,
   subscribePresence,
@@ -60,8 +76,10 @@ import {
 } from '../lib/roomRealtime';
 import type {
   BackgroundEffect,
+  ConnectionQualityLevel,
   EndedMeetingSummary,
   LobbyJoinConfig,
+  PresenterMode,
   RoomChatMessage,
   RoomDoc,
   RoomPresence,
@@ -75,13 +93,110 @@ interface ActiveMeetingScreenProps {
 
 type SidebarTab = 'chat' | 'participants' | 'info' | 'activities' | null;
 
+interface ServerSessionParticipant {
+  userId: string;
+  displayName: string;
+  role: 'host' | 'co_host' | 'participant';
+  isMuted: boolean;
+  cameraEnabled: boolean;
+  isScreenSharing: boolean;
+}
+
+function getFirestoreTimestampMs(value: unknown): number | null {
+  if (!value) return null;
+  if (typeof value === 'number') return value;
+  if (typeof value === 'object') {
+    const maybe = value as { toMillis?: () => number; seconds?: number };
+    if (typeof maybe.toMillis === 'function') return maybe.toMillis();
+    if (typeof maybe.seconds === 'number') return maybe.seconds * 1000;
+  }
+  return null;
+}
+
 const REACTIONS = ['👍', '👏', '🎉', '❤️', '😂', '🔥'];
 const CHAT_EMOJIS = ['👍', '🙌', '🚀', '✅', '💡', '👏', '😄', '❤️'];
 
-function StreamVideoTile({
+const QUALITY_LABELS: Record<ConnectionQualityLevel, string> = {
+  excellent: 'Excellent',
+  good: 'Good',
+  poor: 'Poor',
+  reconnecting: 'Reconnecting',
+};
+
+const QUALITY_DOT_COLORS: Record<ConnectionQualityLevel, string> = {
+  excellent: 'bg-[#10b981]',
+  good: 'bg-[#38bdf8]',
+  poor: 'bg-amber-400',
+  reconnecting: 'bg-rose-400 animate-pulse',
+};
+
+// Isolated timer component so 1-second ticks never re-render the video grid or stage
+const MeetingTimer = React.memo(function MeetingTimer({ joinedAt }: { joinedAt: number }) {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setElapsed(Math.max(0, Math.floor((Date.now() - joinedAt) / 1000)));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [joinedAt]);
+  return (
+    <span className="font-mono text-xs text-slate-300 tabular-nums">
+      {formatDuration(elapsed)}
+    </span>
+  );
+});
+
+// Dedicated remote screen-share audio player (strictly remote tracks — never echoes to local presenter)
+const RemoteScreenAudioItem = React.memo(function RemoteScreenAudioItem({
+  entry,
+  muted,
+  speakerDeviceId,
+  onAutoplayBlocked,
+}: {
+  entry: RemoteScreenAudioEntry;
+  muted: boolean;
+  speakerDeviceId?: string;
+  onAutoplayBlocked: () => void;
+}) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el) return;
+    if (el.srcObject !== entry.stream) {
+      el.srcObject = entry.stream;
+    }
+    el.muted = muted;
+    if (
+      speakerDeviceId &&
+      speakerDeviceId !== 'default' &&
+      'setSinkId' in el &&
+      typeof (el as HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }).setSinkId ===
+        'function'
+    ) {
+      (el as HTMLAudioElement & { setSinkId: (id: string) => Promise<void> })
+        .setSinkId(speakerDeviceId)
+        .catch(() => {});
+    }
+    if (!muted) {
+      el.play().catch((err: unknown) => {
+        const name = (err as { name?: string })?.name;
+        if (name === 'NotAllowedError') {
+          onAutoplayBlocked();
+        }
+      });
+    }
+  }, [entry.stream, muted, speakerDeviceId, onAutoplayBlocked]);
+
+  return <audio ref={audioRef} autoPlay playsInline muted={muted} className="hidden" />;
+});
+
+const StreamVideoTile = React.memo(function StreamVideoTile({
+  tileId,
   stream,
   muted,
   mirror,
+  speakerDeviceId,
   displayName,
   role,
   isMuted,
@@ -94,9 +209,11 @@ function StreamVideoTile({
   backgroundEffect,
   onTogglePin,
 }: {
+  tileId: string;
   stream: MediaStream | null;
   muted?: boolean;
   mirror?: boolean;
+  speakerDeviceId?: string;
   displayName: string;
   role?: string;
   isMuted: boolean;
@@ -107,24 +224,69 @@ function StreamVideoTile({
   isScreenShare?: boolean;
   reaction?: string;
   backgroundEffect?: BackgroundEffect;
-  onTogglePin: () => void;
+  onTogglePin?: (tileId: string) => void;
 }) {
   const videoElRef = useRef<HTMLVideoElement | null>(null);
+  const audioElRef = useRef<HTMLAudioElement | null>(null);
 
-  useEffect(() => {
-    if (videoElRef.current) {
-      videoElRef.current.srcObject = stream;
-    }
-  }, [stream]);
-
-  const hasVideo = Boolean(stream && stream.getVideoTracks().length > 0 && (cameraEnabled || isScreenShare));
+  const hasVideo = Boolean(
+    stream &&
+      stream.getVideoTracks().some((t) => t.readyState === 'live') &&
+      (cameraEnabled || isScreenShare)
+  );
   const virtualBg = !isScreenShare
     ? VIRTUAL_BACKGROUNDS.find((b) => b.id === backgroundEffect)
     : undefined;
 
+  useEffect(() => {
+    const el = videoElRef.current;
+    if (!el) return;
+    if (el.srcObject !== stream) {
+      el.srcObject = stream;
+    }
+    if (
+      !muted &&
+      speakerDeviceId &&
+      speakerDeviceId !== 'default' &&
+      'setSinkId' in el &&
+      typeof (el as HTMLVideoElement & { setSinkId?: (id: string) => Promise<void> }).setSinkId ===
+        'function'
+    ) {
+      (el as HTMLVideoElement & { setSinkId: (id: string) => Promise<void> })
+        .setSinkId(speakerDeviceId)
+        .catch(() => {});
+    }
+    if (stream) {
+      el.play().catch(() => {});
+    }
+  }, [stream, hasVideo, muted, speakerDeviceId]);
+
+  useEffect(() => {
+    const el = audioElRef.current;
+    if (!el || hasVideo) return;
+    if (el.srcObject !== stream) {
+      el.srcObject = stream;
+    }
+    if (
+      !muted &&
+      speakerDeviceId &&
+      speakerDeviceId !== 'default' &&
+      'setSinkId' in el &&
+      typeof (el as HTMLAudioElement & { setSinkId?: (id: string) => Promise<void> }).setSinkId ===
+        'function'
+    ) {
+      (el as HTMLAudioElement & { setSinkId: (id: string) => Promise<void> })
+        .setSinkId(speakerDeviceId)
+        .catch(() => {});
+    }
+    if (stream && !muted) {
+      el.play().catch(() => {});
+    }
+  }, [stream, hasVideo, muted, speakerDeviceId]);
+
   return (
     <div
-      className={`group relative overflow-hidden rounded-2xl bg-[#131b2e] border transition-all duration-150 ${
+      className={`group relative h-full w-full overflow-hidden rounded-2xl bg-[#131b2e] border transition-all duration-150 ${
         isActiveSpeaker
           ? 'border-[#10b981] active-speaker-ring'
           : 'border-white/10'
@@ -157,13 +319,7 @@ function StreamVideoTile({
             {displayName.slice(0, 2).toUpperCase()}
           </div>
           {stream && stream.getAudioTracks().length > 0 && (
-            <audio
-              ref={(el) => {
-                if (el && el.srcObject !== stream) el.srcObject = stream;
-              }}
-              autoPlay
-              muted={muted}
-            />
+            <audio ref={audioElRef} autoPlay playsInline muted={muted} />
           )}
         </div>
       )}
@@ -185,18 +341,20 @@ function StreamVideoTile({
             <Hand className="h-4 w-4" />
           </span>
         )}
-        <button
-          type="button"
-          onClick={onTogglePin}
-          aria-label={isPinned ? 'Unpin participant' : 'Pin participant'}
-          className={`flex h-8 w-8 items-center justify-center rounded-full backdrop-blur-md border border-white/15 transition-opacity cursor-pointer ${
-            isPinned
-              ? 'bg-[#2563eb] text-white opacity-100'
-              : 'bg-slate-900/65 text-white opacity-0 group-hover:opacity-100 focus:opacity-100'
-          }`}
-        >
-          {isPinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
-        </button>
+        {onTogglePin && !isScreenShare && (
+          <button
+            type="button"
+            onClick={() => onTogglePin(tileId)}
+            aria-label={isPinned ? 'Unpin participant' : 'Pin participant'}
+            className={`flex h-8 w-8 items-center justify-center rounded-full backdrop-blur-md border border-white/15 transition-opacity cursor-pointer ${
+              isPinned
+                ? 'bg-[#2563eb] text-white opacity-100'
+                : 'bg-slate-900/65 text-white opacity-0 group-hover:opacity-100 focus:opacity-100'
+            }`}
+          >
+            {isPinned ? <PinOff className="h-3.5 w-3.5" /> : <Pin className="h-3.5 w-3.5" />}
+          </button>
+        )}
       </div>
 
       {/* Measured contrast scrim + participant badge */}
@@ -215,7 +373,7 @@ function StreamVideoTile({
       </div>
     </div>
   );
-}
+});
 
 export function ActiveMeetingScreen({
   joinConfig,
@@ -228,19 +386,48 @@ export function ActiveMeetingScreen({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const joinedAtRef = useRef<number>(Date.now());
   const localStreamRef = useRef<MediaStream | null>(null);
-  const screenStreamRef = useRef<MediaStream | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(joinConfig.initialScreenStream || null);
+  const publishedScreenHandleRef = useRef<PublishedScreenShareHandle | null>(null);
   const liveKitRoomRef = useRef<LiveKitRoom | null>(null);
   const meshRef = useRef<WebRtcMeshManager | null>(null);
   const speechRecRef = useRef<{ stop: () => void } | null>(null);
 
+  // Lifecycle & departure deduplication refs
+  const leaveExecutedRef = useRef(false);
+  const knownPeersRef = useRef<Map<string, string>>(new Map());
+  const notifiedLeftRef = useRef<Set<string>>(new Set());
+  const presenceListRef = useRef<RoomPresence[]>([]);
+  const roomDocRef = useRef<RoomDoc | null>(null);
+  const sidebarTabRef = useRef<SidebarTab>(null);
+  const micEnabledRef = useRef(joinConfig.micEnabled);
+  const cameraEnabledRef = useRef(joinConfig.cameraEnabled);
+  const presenterModeRef = useRef<PresenterMode>(joinConfig.initialPresenterMode || 'slides');
+
   const [roomDoc, setRoomDoc] = useState<RoomDoc | null>(null);
   const [presenceList, setPresenceList] = useState<RoomPresence[]>([]);
+  const [liveKitParticipants, setLiveKitParticipants] = useState<LiveKitRemoteParticipant[]>([]);
+  const [serverParticipants, setServerParticipants] = useState<ServerSessionParticipant[]>([]);
   const [messages, setMessages] = useState<RoomChatMessage[]>([]);
   const [waitingRequests, setWaitingRequests] = useState<WaitingRoomRequest[]>([]);
 
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
-  const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
+  const [screenStream, setScreenStream] = useState<MediaStream | null>(
+    joinConfig.initialScreenStream || null
+  );
+  const [screenAudioAvailable, setScreenAudioAvailable] = useState<boolean>(() =>
+    Boolean(joinConfig.initialScreenStream?.getAudioTracks().some((t) => t.readyState === 'live'))
+  );
+  const [presenterMode, setPresenterMode] = useState<PresenterMode>(
+    joinConfig.initialPresenterMode || 'slides'
+  );
   const [remoteStreams, setRemoteStreams] = useState<RemoteStreamEntry[]>([]);
+  const [remoteScreenAudio, setRemoteScreenAudio] = useState<RemoteScreenAudioEntry[]>([]);
+  const [screenAudioMutedLocally, setScreenAudioMutedLocally] = useState(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [connectionQuality, setConnectionQuality] = useState<ConnectionQualityLevel | null>(null);
+  const [isOffline, setIsOffline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
 
   const [micEnabled, setMicEnabled] = useState(joinConfig.micEnabled);
   const [cameraEnabled, setCameraEnabled] = useState(joinConfig.cameraEnabled);
@@ -264,7 +451,6 @@ export function ActiveMeetingScreen({
   const [reactionsOpen, setReactionsOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [leaveMenuOpen, setLeaveMenuOpen] = useState(false);
-  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [currentBreakout, setCurrentBreakout] = useState('main');
   const [activeRecordingEgressId, setActiveRecordingEgressId] = useState<string | null>(null);
 
@@ -283,63 +469,408 @@ export function ActiveMeetingScreen({
   const isCoHost = Boolean(roomDoc?.coHostIds?.includes(userId));
   const isHostOrCoHost = isHost || isCoHost;
 
-  const finishAndExit = async (endedByHost: boolean) => {
-    const durationSeconds = Math.floor((Date.now() - joinedAtRef.current) / 1000);
-    // Clean up media & realtime
+  useEffect(() => {
+    sidebarTabRef.current = sidebarTab;
+  }, [sidebarTab]);
+
+  useEffect(() => {
+    micEnabledRef.current = micEnabled;
+  }, [micEnabled]);
+
+  useEffect(() => {
+    cameraEnabledRef.current = cameraEnabled;
+  }, [cameraEnabled]);
+
+  useEffect(() => {
+    presenterModeRef.current = presenterMode;
+  }, [presenterMode]);
+
+  useEffect(() => {
+    roomDocRef.current = roomDoc;
+  }, [roomDoc]);
+
+  const stopAllLocalMediaAndConnections = useCallback(() => {
     try {
       speechRecRef.current?.stop();
-    } catch {}
-    liveKitRoomRef.current?.disconnect();
-    meshRef.current?.destroy();
-    localStreamRef.current?.getTracks().forEach((t) => t.stop());
-    screenStreamRef.current?.getTracks().forEach((t) => t.stop());
+    } catch {
+      // Ignore speech cleanup errors
+    }
+    speechRecRef.current = null;
 
-    await leaveRoomPresence(roomId, userId).catch(() => {});
-    await api
-      .leaveMeeting(joinConfig.meeting.id, {
-        historyId: joinConfig.historyId,
-        durationSeconds,
-      })
-      .catch(() => {});
+    if (screenStreamRef.current) {
+      screenStreamRef.current.getTracks().forEach((t) => {
+        t.onended = null;
+        t.stop();
+      });
+      screenStreamRef.current = null;
+    }
+    publishedScreenHandleRef.current = null;
 
-    onMeetingEnded({
-      meeting: joinConfig.meeting,
-      durationSeconds,
-      historyId: joinConfig.historyId,
-      endedByHost,
-      transcriptText: transcriptLines.join('\n'),
-      chatMessages: messages.map((m) => ({ senderName: m.senderName, message: m.body })),
-    });
-  };
+    if (localStreamRef.current) {
+      localStreamRef.current.getTracks().forEach((t) => {
+        t.onended = null;
+        t.stop();
+      });
+      localStreamRef.current = null;
+    }
 
-  // Timer tick
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      setElapsedSeconds(Math.floor((Date.now() - joinedAtRef.current) / 1000));
-    }, 1000);
-    return () => window.clearInterval(id);
+    if (liveKitRoomRef.current) {
+      try {
+        liveKitRoomRef.current.disconnect(true);
+      } catch {
+        // Ignore disconnect error on teardown
+      }
+      liveKitRoomRef.current = null;
+    }
+
+    if (meshRef.current) {
+      meshRef.current.destroy();
+      meshRef.current = null;
+    }
   }, []);
 
-  // Initialize media + LiveKit OR WebRTC fallback + Firestore presence
+  const finishAndExit = useCallback(
+    async (endedByHost: boolean) => {
+      if (leaveExecutedRef.current) return;
+      leaveExecutedRef.current = true;
+
+      const durationSeconds = Math.max(0, Math.floor((Date.now() - joinedAtRef.current) / 1000));
+      stopAllLocalMediaAndConnections();
+
+      await Promise.allSettled([
+        leaveRoomPresence(roomId, userId),
+        api.leaveMeeting(joinConfig.meeting.id, {
+          historyId: joinConfig.historyId,
+          durationSeconds,
+        }),
+      ]);
+
+      onMeetingEnded({
+        meeting: joinConfig.meeting,
+        durationSeconds,
+        historyId: joinConfig.historyId,
+        endedByHost,
+        transcriptText: transcriptLines.join('\n'),
+        chatMessages: messages.map((m) => ({ senderName: m.senderName, message: m.body })),
+      });
+    },
+    [
+      joinConfig.historyId,
+      joinConfig.meeting,
+      messages,
+      onMeetingEnded,
+      roomId,
+      stopAllLocalMediaAndConnections,
+      transcriptLines,
+      userId,
+    ]
+  );
+
+  // Deduplicated handler when a remote peer leaves, refreshes, closes tab, or expires
+  const handlePeerDeparted = useCallback(
+    (departedUserId: string, fallbackName?: string) => {
+      if (!departedUserId || departedUserId === userId || leaveExecutedRef.current) return;
+      if (notifiedLeftRef.current.has(departedUserId)) return;
+      notifiedLeftRef.current.add(departedUserId);
+
+      const displayName =
+        knownPeersRef.current.get(departedUserId) || fallbackName || 'A participant';
+      knownPeersRef.current.delete(departedUserId);
+
+      // Immediately remove departed user's media tiles & presence from UI
+      setRemoteStreams((prev) => prev.filter((r) => r.userId !== departedUserId));
+      setRemoteScreenAudio((prev) => prev.filter((r) => r.userId !== departedUserId));
+      setPresenceList((prev) => prev.filter((p) => p.userId !== departedUserId));
+      setLiveKitParticipants((prev) => prev.filter((p) => p.userId !== departedUserId));
+      setServerParticipants((prev) => prev.filter((p) => p.userId !== departedUserId));
+
+      pushToast(`${displayName} left the meeting`, 'info');
+
+      // Deterministic single-writer election so only ONE remaining participant posts the system chat notice
+      const remainingSet = new Set<string>(
+        presenceListRef.current.map((p) => p.userId).filter((id) => id !== departedUserId)
+      );
+      liveKitRoomRef.current?.remoteParticipants.forEach((p) => {
+        if (p.identity && p.identity !== departedUserId) remainingSet.add(p.identity);
+      });
+      remainingSet.add(userId);
+      const remainingIds = Array.from(remainingSet).sort();
+
+      const hostPresent = remainingIds.includes(joinConfig.meeting.hostId);
+      const isDesignatedWriter = hostPresent
+        ? userId === joinConfig.meeting.hostId
+        : remainingIds[0] === userId;
+
+      if (isDesignatedWriter) {
+        sendRoomChat(roomId, userId, 'MeetUp', `${displayName} left the meeting`, 'system').catch(
+          () => {}
+        );
+      }
+
+      // Host or co-host immediately cleans up any orphaned Firestore presence doc left by tab close/refresh
+      const currentCoHost = Boolean(roomDocRef.current?.coHostIds?.includes(userId));
+      if (isHost || currentCoHost) {
+        removeOrphanedPresence(roomId, departedUserId).catch(() => {});
+      }
+    },
+    [isHost, joinConfig.meeting.hostId, pushToast, roomId, userId]
+  );
+
+  const attachScreenTrackListeners = useCallback(
+    (stream: MediaStream, onVideoEnded: () => void) => {
+      const videoTrack = stream.getVideoTracks()[0];
+      if (videoTrack) {
+        videoTrack.onended = onVideoEnded;
+      }
+      const audioTracks = stream.getAudioTracks();
+      const liveAudio = audioTracks.some((t) => t.readyState === 'live');
+      setScreenAudioAvailable(liveAudio);
+      audioTracks.forEach((audioTrack) => {
+        audioTrack.onended = () => {
+          const anyLeft = stream.getAudioTracks().some((t) => t.readyState === 'live');
+          setScreenAudioAvailable(anyLeft);
+        };
+      });
+    },
+    []
+  );
+
+  const stopScreenShare = useCallback(() => {
+    const activeStream = screenStreamRef.current;
+    const publishedHandle = publishedScreenHandleRef.current;
+    screenStreamRef.current = null;
+    publishedScreenHandleRef.current = null;
+    setScreenStream(null);
+    setScreenAudioAvailable(false);
+
+    if (liveKitRoomRef.current) {
+      unpublishLiveKitScreenShare(liveKitRoomRef.current, publishedHandle).catch(() => {});
+    }
+    meshRef.current?.setScreenShareStream(null);
+
+    if (activeStream) {
+      activeStream.getTracks().forEach((t) => {
+        t.onended = null;
+        t.stop();
+      });
+    }
+    updateOwnPresence(roomId, userId, { isScreenSharing: false }).catch(() => {});
+    api
+      .sendHeartbeat(joinConfig.meeting.id, {
+        displayName: joinConfig.displayName,
+        isMuted: !micEnabledRef.current,
+        cameraEnabled: cameraEnabledRef.current,
+        isScreenSharing: false,
+      })
+      .catch(() => {});
+  }, [joinConfig.displayName, joinConfig.meeting.id, roomId, userId]);
+
+  const handlePresenterModeChange = useCallback(
+    async (nextMode: PresenterMode) => {
+      setPresenterMode(nextMode);
+      presenterModeRef.current = nextMode;
+      const degraded = connectionQuality === 'poor';
+      await applyScreenShareMode(screenStreamRef.current, liveKitRoomRef.current, nextMode, degraded);
+    },
+    [connectionQuality]
+  );
+
+  // Dynamically degrade/recover screen share encoding when LiveKit connection quality shifts
+  useEffect(() => {
+    if (!screenStreamRef.current || !connectionQuality || connectionQuality === 'reconnecting') {
+      return;
+    }
+    const degraded = connectionQuality === 'poor';
+    applyScreenShareMode(
+      screenStreamRef.current,
+      liveKitRoomRef.current,
+      presenterModeRef.current,
+      degraded
+    ).catch(() => {});
+  }, [connectionQuality]);
+
+  // Browser online/offline status listener for graceful temporary network drop feedback
+  useEffect(() => {
+    const onOffline = () => {
+      setIsOffline(true);
+      setConnectionQuality('reconnecting');
+      pushToast('Network connection lost', 'error', 'Attempting to reconnect automatically...');
+    };
+    const onOnline = () => {
+      setIsOffline(false);
+      pushToast('Network restored', 'success', 'Re-establishing media connection...');
+    };
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [pushToast]);
+
+  // Automatic leave on page refresh, tab close, or browser navigation away via pagehide (not beforeunload-only)
+  useEffect(() => {
+    const handlePageHide = () => {
+      if (leaveExecutedRef.current) return;
+      leaveExecutedRef.current = true;
+
+      const durationSeconds = Math.max(0, Math.floor((Date.now() - joinedAtRef.current) / 1000));
+      try {
+        sessionStorage.setItem(
+          'meetup_refresh_leave',
+          JSON.stringify({ title: joinConfig.meeting.title, at: Date.now() })
+        );
+      } catch {
+        // Ignore storage restrictions
+      }
+
+      // Synchronously stop camera, microphone, screen video, screen audio & send LiveKit disconnect
+      stopAllLocalMediaAndConnections();
+
+      // Authenticated keepalive POST survives page unload/refresh to update backend & PostgreSQL
+      api.leaveMeetingKeepalive(joinConfig.meeting.id, {
+        historyId: joinConfig.historyId,
+        durationSeconds,
+      });
+
+      // Best-effort Firestore presence delete (also backed up by LiveKit ParticipantDisconnected + host cleanup)
+      leaveRoomPresence(roomId, userId).catch(() => {});
+    };
+
+    window.addEventListener('pagehide', handlePageHide);
+    return () => {
+      window.removeEventListener('pagehide', handlePageHide);
+    };
+  }, [
+    joinConfig.historyId,
+    joinConfig.meeting.id,
+    joinConfig.meeting.title,
+    roomId,
+    stopAllLocalMediaAndConnections,
+    userId,
+  ]);
+
+  // Authenticated 15s session heartbeat + 8s active roster sync + safe stale-peer reconciliation
+  useEffect(() => {
+    const sendPulse = () => {
+      if (leaveExecutedRef.current || !navigator.onLine) return;
+      api
+        .sendHeartbeat(joinConfig.meeting.id, {
+          displayName: joinConfig.displayName,
+          isMuted: !micEnabledRef.current,
+          cameraEnabled: cameraEnabledRef.current,
+          isScreenSharing: Boolean(screenStreamRef.current),
+        })
+        .catch(() => {});
+
+      const hasOwnPresence = presenceListRef.current.some((p) => p.userId === userId);
+      if (!hasOwnPresence && roomDocRef.current?.status === 'active') {
+        joinRoomPresence({
+          roomId,
+          userId,
+          displayName: joinConfig.displayName,
+          avatarUrl: profile?.avatarUrl || null,
+          role: isHost ? 'host' : 'participant',
+          isMuted: !micEnabledRef.current,
+          cameraEnabled: cameraEnabledRef.current,
+          isScreenSharing: Boolean(screenStreamRef.current),
+        }).catch(() => {});
+      } else {
+        heartbeatOwnPresence(roomId, userId).catch(() => {});
+      }
+    };
+
+    const syncRoster = () => {
+      if (leaveExecutedRef.current || !navigator.onLine) return;
+      api
+        .getActiveSessions(joinConfig.meeting.id)
+        .then((res) => {
+          if (leaveExecutedRef.current) return;
+          const serverList = Array.isArray(res.participants) ? res.participants : [];
+          setServerParticipants(serverList);
+          serverList.forEach((p) => {
+            if (p.userId !== userId) {
+              knownPeersRef.current.set(p.userId, p.displayName);
+              notifiedLeftRef.current.delete(p.userId);
+            }
+          });
+
+          const activeSet = new Set(res.activeUserIds);
+          const lkRoom = liveKitRoomRef.current;
+          const now = Date.now();
+          const inCallForMs = now - joinedAtRef.current;
+
+          // Only evict a Firestore presence peer if they are absent from BOTH backend sessions AND LiveKit,
+          // AND their Firestore heartbeat timestamp is genuinely stale (>45s old) so live peers are never dropped.
+          presenceListRef.current.forEach((peer) => {
+            if (peer.userId === userId) return;
+            const inLiveKit = lkRoom ? lkRoom.remoteParticipants.has(peer.userId) : false;
+            if (activeSet.has(peer.userId) || inLiveKit) return;
+
+            const updatedAtMs = getFirestoreTimestampMs(peer.updatedAt);
+            const isStale = updatedAtMs !== null ? now - updatedAtMs > 45_000 : inCallForMs > 45_000;
+            if (isStale) {
+              handlePeerDeparted(peer.userId, peer.displayName);
+            }
+          });
+        })
+        .catch(() => {});
+    };
+
+    sendPulse();
+    const initialRosterTimeout = window.setTimeout(syncRoster, 1_200);
+    const hbId = window.setInterval(sendPulse, 15_000);
+    const rosterId = window.setInterval(syncRoster, 8_000);
+
+    return () => {
+      window.clearTimeout(initialRosterTimeout);
+      window.clearInterval(hbId);
+      window.clearInterval(rosterId);
+    };
+  }, [
+    handlePeerDeparted,
+    isHost,
+    joinConfig.displayName,
+    joinConfig.meeting.id,
+    profile?.avatarUrl,
+    roomId,
+    userId,
+  ]);
+
+  // Initialize LiveKit (single hardware capture!) OR WebRTC fallback + Firestore presence
   useEffect(() => {
     let cancelled = false;
 
-    const init = async () => {
+    const startFallbackWebRtc = async (initialScreen: MediaStream | null) => {
       const { stream } = await acquireLocalMedia({
         video: joinConfig.cameraEnabled,
         audio: joinConfig.micEnabled,
         cameraDeviceId: joinConfig.cameraDeviceId,
         micDeviceId: joinConfig.micDeviceId,
       });
-
       if (cancelled) {
         stream?.getTracks().forEach((t) => t.stop());
         return;
       }
-
       localStreamRef.current = stream;
       setLocalStream(stream);
       enumerateMediaDevices().then(setDevices).catch(() => {});
+
+      const mesh = new WebRtcMeshManager(roomId, userId, setRemoteStreams, setConnectionQuality);
+      mesh.start(stream);
+      if (initialScreen) {
+        mesh.setScreenShareStream(initialScreen);
+      }
+      meshRef.current = mesh;
+      setConnectionQuality('good');
+    };
+
+    const init = async () => {
+      const initialScreen = screenStreamRef.current;
+
+      if (isHost) {
+        await ensureFirestoreRoom(joinConfig.meeting).catch(() => {});
+      }
 
       await joinRoomPresence({
         roomId,
@@ -349,10 +880,13 @@ export function ActiveMeetingScreen({
         role: isHost ? 'host' : 'participant',
         isMuted: !joinConfig.micEnabled,
         cameraEnabled: joinConfig.cameraEnabled,
-        isScreenSharing: false,
+        isScreenSharing: Boolean(initialScreen),
       }).catch(() => {});
 
-      // Connect LiveKit if configured, else Firestore-signaled WebRTC mesh
+      if (initialScreen) {
+        attachScreenTrackListeners(initialScreen, stopScreenShare);
+      }
+
       if (joinConfig.livekit?.configured && joinConfig.livekit.url && joinConfig.livekit.token) {
         try {
           const lkRoom = await connectLiveKitRoom({
@@ -360,29 +894,74 @@ export function ActiveMeetingScreen({
             token: joinConfig.livekit.token,
             cameraEnabled: joinConfig.cameraEnabled,
             micEnabled: joinConfig.micEnabled,
+            cameraDeviceId: joinConfig.cameraDeviceId,
+            micDeviceId: joinConfig.micDeviceId,
+            onLocalStreamChange: (lkLocalStream) => {
+              if (cancelled) return;
+              localStreamRef.current = lkLocalStream;
+              setLocalStream(lkLocalStream);
+            },
             onRemoteStreamsChange: setRemoteStreams,
+            onRemoteParticipantsChange: setLiveKitParticipants,
+            onRemoteScreenAudioChange: (entries) => {
+              setRemoteScreenAudio(entries);
+              if (entries.length === 0) setAutoplayBlocked(false);
+            },
             onActiveSpeakersChange: setActiveSpeakers,
+            onConnectionQualityChange: setConnectionQuality,
             onConnectionStateChange: () => {},
+            onParticipantConnected: (identity, name) => {
+              if (identity !== userId) {
+                if (name) knownPeersRef.current.set(identity, name);
+                notifiedLeftRef.current.delete(identity);
+              }
+            },
+            onParticipantDisconnected: (identity, name) => {
+              handlePeerDeparted(identity, name);
+            },
+            onReconnecting: () => {
+              pushToast('Connection interrupted', 'info', 'Reconnecting to the meeting...');
+            },
+            onReconnected: () => {
+              pushToast('Connection restored', 'success');
+            },
           });
+
+          if (cancelled) {
+            lkRoom.disconnect(true);
+            return;
+          }
+
           liveKitRoomRef.current = lkRoom;
+          enumerateMediaDevices().then(setDevices).catch(() => {});
+
+          if (initialScreen) {
+            const handle = await publishLiveKitScreenShare(
+              lkRoom,
+              initialScreen,
+              presenterModeRef.current
+            ).catch(() => null);
+            publishedScreenHandleRef.current = handle;
+          }
         } catch (err) {
+          if (cancelled) return;
           pushToast(
             'LiveKit fallback active',
             'info',
             err instanceof Error ? err.message : 'Switched to direct WebRTC.'
           );
-          const mesh = new WebRtcMeshManager(roomId, userId, setRemoteStreams);
-          mesh.start(stream);
-          meshRef.current = mesh;
+          await startFallbackWebRtc(initialScreen);
         }
       } else {
-        const mesh = new WebRtcMeshManager(roomId, userId, setRemoteStreams);
-        mesh.start(stream);
-        meshRef.current = mesh;
+        await startFallbackWebRtc(initialScreen);
       }
 
-      if (joinConfig.startWithScreenShare) {
-        toggleScreenShare();
+      if (!initialScreen && joinConfig.startWithScreenShare) {
+        pushToast(
+          'Ready to present',
+          'info',
+          'Click the Share Screen button in the bottom bar to choose a tab, window, or screen.'
+        );
       }
     };
 
@@ -390,14 +969,16 @@ export function ActiveMeetingScreen({
 
     return () => {
       cancelled = true;
-      try {
-        speechRecRef.current?.stop();
-      } catch {}
-      liveKitRoomRef.current?.disconnect();
-      meshRef.current?.destroy();
-      localStreamRef.current?.getTracks().forEach((t) => t.stop());
-      screenStreamRef.current?.getTracks().forEach((t) => t.stop());
-      leaveRoomPresence(roomId, userId).catch(() => {});
+      if (!leaveExecutedRef.current) {
+        leaveExecutedRef.current = true;
+        const durationSeconds = Math.max(0, Math.floor((Date.now() - joinedAtRef.current) / 1000));
+        stopAllLocalMediaAndConnections();
+        api.leaveMeetingKeepalive(joinConfig.meeting.id, {
+          historyId: joinConfig.historyId,
+          durationSeconds,
+        });
+        leaveRoomPresence(roomId, userId).catch(() => {});
+      }
     };
   }, []);
 
@@ -419,19 +1000,40 @@ export function ActiveMeetingScreen({
     });
 
     const unsubPresence = subscribePresence(roomId, (list) => {
+      const prevList = presenceListRef.current;
+      presenceListRef.current = list;
       setPresenceList(list);
+
+      const currentIds = new Set(list.map((p) => p.userId));
+      list.forEach((p) => {
+        if (p.userId !== userId) {
+          knownPeersRef.current.set(p.userId, p.displayName);
+          notifiedLeftRef.current.delete(p.userId);
+        }
+      });
+
+      // Detect peers removed cleanly from Firestore presence (deduplicated with LiveKit ParticipantDisconnected)
+      prevList.forEach((prevPeer) => {
+        if (prevPeer.userId !== userId && !currentIds.has(prevPeer.userId)) {
+          handlePeerDeparted(prevPeer.userId, prevPeer.displayName);
+        }
+      });
+
       const mine = list.find((p) => p.userId === userId);
       if (mine?.kicked) {
         pushToast('You were removed from the meeting by the host', 'error');
         finishAndExit(false);
         return;
       }
-      if (mine?.muteRequested && micEnabled) {
+      if (mine?.muteRequested && micEnabledRef.current) {
         setMicEnabled(false);
-        localStreamRef.current?.getAudioTracks().forEach((t) => {
-          t.enabled = false;
-        });
-        liveKitRoomRef.current?.localParticipant.setMicrophoneEnabled(false).catch(() => {});
+        if (liveKitRoomRef.current) {
+          liveKitRoomRef.current.localParticipant.setMicrophoneEnabled(false).catch(() => {});
+        } else {
+          localStreamRef.current?.getAudioTracks().forEach((t) => {
+            t.enabled = false;
+          });
+        }
         updateOwnPresence(roomId, userId, { isMuted: true, muteRequested: false }).catch(() => {});
         pushToast('Host muted your microphone', 'info');
       }
@@ -439,7 +1041,7 @@ export function ActiveMeetingScreen({
 
     const unsubChat = subscribeRoomMessages(roomId, (msgs) => {
       setMessages((prev) => {
-        if (sidebarTab !== 'chat' && msgs.length > prev.length && prev.length > 0) {
+        if (sidebarTabRef.current !== 'chat' && msgs.length > prev.length && prev.length > 0) {
           setUnreadChat((c) => c + (msgs.length - prev.length));
         }
         return msgs;
@@ -458,23 +1060,32 @@ export function ActiveMeetingScreen({
       unsubChat();
       unsubWaiting();
     };
-  }, [roomId, userId, isHost, sidebarTab]);
+  }, [finishAndExit, handlePeerDeparted, isHost, pushToast, roomId, userId]);
 
-  // Keep WebRTC mesh peers synchronized with active presence
+  // Auto-register own Firestore presence once room becomes active (handles guests joining before host)
   useEffect(() => {
-    if (!meshRef.current) return;
-    const sameBreakoutIds = presenceList
-      .filter((p) => (p.breakoutRoom || 'main') === currentBreakout)
-      .map((p) => p.userId);
-    meshRef.current.syncPeers(sameBreakoutIds);
-  }, [presenceList, currentBreakout]);
+    if (leaveExecutedRef.current || roomDoc?.status !== 'active') return;
+    if (presenceListRef.current.some((p) => p.userId === userId)) return;
+    joinRoomPresence({
+      roomId,
+      userId,
+      displayName: joinConfig.displayName,
+      avatarUrl: profile?.avatarUrl || null,
+      role: isHost ? 'host' : 'participant',
+      isMuted: !micEnabledRef.current,
+      cameraEnabled: cameraEnabledRef.current,
+      isScreenSharing: Boolean(screenStreamRef.current),
+    }).catch(() => {});
+  }, [isHost, joinConfig.displayName, profile?.avatarUrl, roomDoc?.status, roomId, userId]);
 
   // Live Captions via Web Speech API
   useEffect(() => {
     if (!captionsEnabled) {
       try {
         speechRecRef.current?.stop();
-      } catch {}
+      } catch {
+        // Ignore
+      }
       speechRecRef.current = null;
       setCaptionLine('');
       return;
@@ -522,13 +1133,31 @@ export function ActiveMeetingScreen({
     return () => {
       try {
         rec.stop();
-      } catch {}
+      } catch {
+        // Ignore
+      }
     };
   }, [captionsEnabled, joinConfig.displayName, pushToast]);
 
   const toggleMic = async () => {
     const next = !micEnabled;
-    if (next && (!localStreamRef.current || localStreamRef.current.getAudioTracks().length === 0)) {
+    if (liveKitRoomRef.current) {
+      try {
+        const opts =
+          next && micDeviceId && micDeviceId !== 'default' ? { deviceId: micDeviceId } : undefined;
+        await liveKitRoomRef.current.localParticipant.setMicrophoneEnabled(next, opts);
+        const updatedStream = buildLiveKitLocalStream(liveKitRoomRef.current);
+        localStreamRef.current = updatedStream;
+        setLocalStream(updatedStream);
+      } catch (err) {
+        pushToast(
+          'Microphone unavailable',
+          'error',
+          err instanceof Error ? err.message : 'Unable to change microphone state.'
+        );
+        return;
+      }
+    } else if (next && (!localStreamRef.current || localStreamRef.current.getAudioTracks().length === 0)) {
       const { stream, error } = await acquireLocalMedia({
         video: cameraEnabled,
         audio: true,
@@ -549,13 +1178,38 @@ export function ActiveMeetingScreen({
       });
     }
     setMicEnabled(next);
-    liveKitRoomRef.current?.localParticipant.setMicrophoneEnabled(next).catch(() => {});
     updateOwnPresence(roomId, userId, { isMuted: !next }).catch(() => {});
+    api
+      .sendHeartbeat(joinConfig.meeting.id, {
+        displayName: joinConfig.displayName,
+        isMuted: !next,
+        cameraEnabled: cameraEnabledRef.current,
+        isScreenSharing: Boolean(screenStreamRef.current),
+      })
+      .catch(() => {});
   };
 
   const toggleCamera = async () => {
     const next = !cameraEnabled;
-    if (next && (!localStreamRef.current || localStreamRef.current.getVideoTracks().length === 0)) {
+    if (liveKitRoomRef.current) {
+      try {
+        const opts =
+          next && cameraDeviceId && cameraDeviceId !== 'default'
+            ? { deviceId: cameraDeviceId }
+            : undefined;
+        await liveKitRoomRef.current.localParticipant.setCameraEnabled(next, opts);
+        const updatedStream = buildLiveKitLocalStream(liveKitRoomRef.current);
+        localStreamRef.current = updatedStream;
+        setLocalStream(updatedStream);
+      } catch (err) {
+        pushToast(
+          'Camera unavailable',
+          'error',
+          err instanceof Error ? err.message : 'Unable to change camera state.'
+        );
+        return;
+      }
+    } else if (next && (!localStreamRef.current || localStreamRef.current.getVideoTracks().length === 0)) {
       const { stream, error } = await acquireLocalMedia({
         video: true,
         audio: micEnabled,
@@ -576,13 +1230,34 @@ export function ActiveMeetingScreen({
       });
     }
     setCameraEnabled(next);
-    liveKitRoomRef.current?.localParticipant.setCameraEnabled(next).catch(() => {});
     updateOwnPresence(roomId, userId, { cameraEnabled: next }).catch(() => {});
+    api
+      .sendHeartbeat(joinConfig.meeting.id, {
+        displayName: joinConfig.displayName,
+        isMuted: !micEnabledRef.current,
+        cameraEnabled: next,
+        isScreenSharing: Boolean(screenStreamRef.current),
+      })
+      .catch(() => {});
   };
 
   const switchHardware = async (nextCam: string, nextMic: string) => {
     setCameraDeviceId(nextCam);
     setMicDeviceId(nextMic);
+    if (liveKitRoomRef.current) {
+      if (nextCam !== cameraDeviceId) {
+        await switchLiveKitDevice(liveKitRoomRef.current, 'videoinput', nextCam);
+      }
+      if (nextMic !== micDeviceId) {
+        await switchLiveKitDevice(liveKitRoomRef.current, 'audioinput', nextMic);
+      }
+      const updatedStream = buildLiveKitLocalStream(liveKitRoomRef.current);
+      localStreamRef.current = updatedStream;
+      setLocalStream(updatedStream);
+      pushToast('Media device updated', 'success');
+      return;
+    }
+
     const { stream, error } = await acquireLocalMedia({
       video: cameraEnabled,
       audio: micEnabled,
@@ -607,33 +1282,67 @@ export function ActiveMeetingScreen({
     }
 
     if (screenStreamRef.current) {
-      screenStreamRef.current.getTracks().forEach((t) => t.stop());
-      screenStreamRef.current = null;
-      setScreenStream(null);
-      liveKitRoomRef.current?.localParticipant.setScreenShareEnabled(false).catch(() => {});
-      updateOwnPresence(roomId, userId, { isScreenSharing: false }).catch(() => {});
+      stopScreenShare();
+      pushToast('Screen presentation stopped', 'info');
       return;
     }
 
-    try {
-      if (liveKitRoomRef.current) {
-        await liveKitRoomRef.current.localParticipant.setScreenShareEnabled(true);
+    const { stream, hasAudio, error, cancelled } = await acquireScreenShareStream(
+      presenterModeRef.current
+    );
+    if (cancelled) {
+      return;
+    }
+    if (error || !stream) {
+      pushToast('Unable to share screen', 'error', error || 'Screen capture could not start.');
+      return;
+    }
+
+    screenStreamRef.current = stream;
+    setScreenStream(stream);
+    attachScreenTrackListeners(stream, stopScreenShare);
+    updateOwnPresence(roomId, userId, { isScreenSharing: true }).catch(() => {});
+    api
+      .sendHeartbeat(joinConfig.meeting.id, {
+        displayName: joinConfig.displayName,
+        isMuted: !micEnabledRef.current,
+        cameraEnabled: cameraEnabledRef.current,
+        isScreenSharing: true,
+      })
+      .catch(() => {});
+
+    if (!hasAudio) {
+      pushToast(
+        'Screen audio unavailable',
+        'info',
+        'Select a browser tab and enable "Share tab audio" to share video sound.'
+      );
+    }
+
+    if (liveKitRoomRef.current) {
+      try {
+        const degraded = connectionQuality === 'poor';
+        const published = await publishLiveKitScreenShare(
+          liveKitRoomRef.current,
+          stream,
+          presenterModeRef.current,
+          degraded
+        );
+        publishedScreenHandleRef.current = published;
+        // Reflect real published audio state (never falsely report screen audio if publish failed)
+        if (!published.audioTrack) {
+          setScreenAudioAvailable(false);
+        }
+      } catch (err) {
+        console.error('LiveKit screen publish error:', err);
+        pushToast(
+          'Screen preview active locally',
+          'error',
+          'Could not publish screen track to LiveKit room.'
+        );
       }
-      const display = await navigator.mediaDevices.getDisplayMedia({
-        video: true,
-        audio: false,
-      });
-      screenStreamRef.current = display;
-      setScreenStream(display);
-      updateOwnPresence(roomId, userId, { isScreenSharing: true }).catch(() => {});
-      display.getVideoTracks()[0].onended = () => {
-        screenStreamRef.current = null;
-        setScreenStream(null);
-        liveKitRoomRef.current?.localParticipant.setScreenShareEnabled(false).catch(() => {});
-        updateOwnPresence(roomId, userId, { isScreenSharing: false }).catch(() => {});
-      };
-    } catch {
-      // User dismissed screen picker
+    } else if (meshRef.current) {
+      meshRef.current.setScreenShareStream(stream);
     }
   };
 
@@ -772,9 +1481,188 @@ export function ActiveMeetingScreen({
     }
   };
 
+  // Authoritative unified roster merging Self + LiveKit SFU + Backend Active Sessions + Firestore Presence
+  // Ensures members ALWAYS show in both video grid and People sidebar even if Firestore presence lags or fails.
+  const allMembers = useMemo<RoomPresence[]>(() => {
+    const map = new Map<string, RoomPresence>();
+    const ownPresence = presenceList.find((p) => p.userId === userId);
+    const coHostSet = new Set(roomDoc?.coHostIds || []);
+    const liveKitMap = new Map<string, LiveKitRemoteParticipant>();
+    liveKitParticipants.forEach((lk) => {
+      if (lk.userId && lk.userId !== userId) {
+        liveKitMap.set(lk.userId, lk);
+      }
+    });
+
+    // 1. Always include local user with live local media state
+    map.set(userId, {
+      roomId,
+      userId,
+      displayName: joinConfig.displayName,
+      avatarUrl: ownPresence?.avatarUrl || profile?.avatarUrl || undefined,
+      role: isHost ? 'host' : isCoHost ? 'co_host' : 'participant',
+      isMuted: !micEnabled,
+      cameraEnabled,
+      isScreenSharing: Boolean(screenStream),
+      handRaised,
+      reaction: ownPresence?.reaction,
+      reactionAt: ownPresence?.reactionAt,
+      breakoutRoom: currentBreakout,
+      kicked: false,
+      muteRequested: Boolean(ownPresence?.muteRequested),
+    });
+
+    // 2. Merge backend active sessions (LiveKit Server API / Heartbeat / Cloud SQL)
+    serverParticipants.forEach((sp) => {
+      if (!sp.userId || sp.userId === userId) return;
+      const role: 'host' | 'co_host' | 'participant' =
+        sp.userId === joinConfig.meeting.hostId
+          ? 'host'
+          : coHostSet.has(sp.userId)
+            ? 'co_host'
+            : sp.role;
+      map.set(sp.userId, {
+        roomId,
+        userId: sp.userId,
+        displayName: sp.displayName || 'Participant',
+        role,
+        isMuted: sp.isMuted,
+        cameraEnabled: sp.cameraEnabled,
+        isScreenSharing: sp.isScreenSharing,
+        handRaised: false,
+        breakoutRoom: 'main',
+        kicked: false,
+        muteRequested: false,
+      });
+    });
+
+    // 3. Merge live LiveKit SFU remote participants (real-time ground truth for connected media state)
+    liveKitMap.forEach((lk, peerId) => {
+      const existing = map.get(peerId);
+      const role: 'host' | 'co_host' | 'participant' =
+        peerId === joinConfig.meeting.hostId
+          ? 'host'
+          : coHostSet.has(peerId)
+            ? 'co_host'
+            : existing?.role || 'participant';
+      const resolvedName =
+        lk.displayName && lk.displayName !== 'Participant'
+          ? lk.displayName
+          : existing?.displayName || lk.displayName || 'Participant';
+      map.set(peerId, {
+        roomId,
+        userId: peerId,
+        displayName: resolvedName,
+        avatarUrl: existing?.avatarUrl,
+        role,
+        isMuted: lk.isMuted,
+        cameraEnabled: lk.cameraEnabled,
+        isScreenSharing: lk.isScreenSharing,
+        handRaised: existing?.handRaised || false,
+        reaction: existing?.reaction,
+        reactionAt: existing?.reactionAt,
+        breakoutRoom: existing?.breakoutRoom || 'main',
+        kicked: false,
+        muteRequested: existing?.muteRequested || false,
+      });
+    });
+
+    // 4. Merge any remote WebRTC media stream peers not yet listed
+    remoteStreams.forEach((rs) => {
+      if (!rs.userId || rs.userId === userId || map.has(rs.userId)) return;
+      const hasLiveVideo = rs.stream.getVideoTracks().some((t) => t.readyState === 'live');
+      const hasLiveAudio = rs.stream.getAudioTracks().some((t) => t.readyState === 'live');
+      map.set(rs.userId, {
+        roomId,
+        userId: rs.userId,
+        displayName: knownPeersRef.current.get(rs.userId) || 'Participant',
+        role:
+          rs.userId === joinConfig.meeting.hostId
+            ? 'host'
+            : coHostSet.has(rs.userId)
+              ? 'co_host'
+              : 'participant',
+        isMuted: !hasLiveAudio,
+        cameraEnabled: hasLiveVideo,
+        isScreenSharing: rs.isScreenShare,
+        handRaised: false,
+        breakoutRoom: 'main',
+        kicked: false,
+        muteRequested: false,
+      });
+    });
+
+    // 5. Merge Firestore presence (enriches reactions, hand raises, avatars, breakouts, and host controls)
+    presenceList.forEach((p) => {
+      if (!p.userId || p.userId === userId) return;
+      if (p.kicked) {
+        map.delete(p.userId);
+        return;
+      }
+      const existing = map.get(p.userId);
+      const lk = liveKitMap.get(p.userId);
+      const role: 'host' | 'co_host' | 'participant' =
+        p.userId === joinConfig.meeting.hostId
+          ? 'host'
+          : coHostSet.has(p.userId)
+            ? 'co_host'
+            : p.role;
+      map.set(p.userId, {
+        ...p,
+        displayName:
+          p.displayName && p.displayName.trim()
+            ? p.displayName
+            : existing?.displayName || 'Participant',
+        role,
+        // Prefer LiveKit's real-time track state when the peer is actively connected in LiveKit
+        isMuted: lk ? lk.isMuted : p.isMuted,
+        cameraEnabled: lk ? lk.cameraEnabled : p.cameraEnabled,
+        isScreenSharing: lk ? lk.isScreenSharing : p.isScreenSharing,
+        breakoutRoom: p.breakoutRoom || existing?.breakoutRoom || 'main',
+      });
+    });
+
+    const roleOrder = { host: 0, co_host: 1, participant: 2 };
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.userId === userId) return -1;
+      if (b.userId === userId) return 1;
+      const roleDiff = roleOrder[a.role] - roleOrder[b.role];
+      if (roleDiff !== 0) return roleDiff;
+      return a.displayName.localeCompare(b.displayName);
+    });
+  }, [
+    presenceList,
+    liveKitParticipants,
+    serverParticipants,
+    remoteStreams,
+    roomDoc?.coHostIds,
+    roomId,
+    userId,
+    joinConfig.displayName,
+    joinConfig.meeting.hostId,
+    profile?.avatarUrl,
+    isHost,
+    isCoHost,
+    micEnabled,
+    cameraEnabled,
+    screenStream,
+    handRaised,
+    currentBreakout,
+  ]);
+
+  // Keep WebRTC mesh peers synchronized with unified active members in the current breakout
+  useEffect(() => {
+    if (!meshRef.current) return;
+    const sameBreakoutIds = allMembers
+      .filter((p) => (p.breakoutRoom || 'main') === currentBreakout)
+      .map((p) => p.userId);
+    meshRef.current.syncPeers(sameBreakoutIds);
+  }, [allMembers, currentBreakout]);
+
   // Build visible video tiles for current breakout room
   const visibleParticipants = useMemo(() => {
-    const others = presenceList.filter(
+    const selfMember = allMembers.find((p) => p.userId === userId);
+    const others = allMembers.filter(
       (p) => p.userId !== userId && (p.breakoutRoom || 'main') === currentBreakout
     );
     const selfTile = {
@@ -789,12 +1677,15 @@ export function ActiveMeetingScreen({
       isActiveSpeaker: localSpeaking || activeSpeakers.includes(userId),
       isScreenShare: false,
       mirror: true,
-      reaction: presenceList.find((p) => p.userId === userId)?.reaction,
+      reaction: selfMember?.reaction,
       backgroundEffect,
     };
 
     const peerTiles = others.map((p) => {
       const remote = remoteStreams.find((r) => r.userId === p.userId && !r.isScreenShare);
+      const hasLiveRemoteVideo = Boolean(
+        remote?.stream?.getVideoTracks().some((t) => t.readyState === 'live' && !t.muted)
+      );
       return {
         id: p.userId,
         userId: p.userId,
@@ -802,7 +1693,7 @@ export function ActiveMeetingScreen({
         role: p.role,
         stream: remote?.stream || null,
         isMuted: p.isMuted,
-        cameraEnabled: p.cameraEnabled,
+        cameraEnabled: p.cameraEnabled || hasLiveRemoteVideo,
         handRaised: p.handRaised,
         isActiveSpeaker: activeSpeakers.includes(p.userId),
         isScreenShare: false,
@@ -814,7 +1705,7 @@ export function ActiveMeetingScreen({
 
     return [selfTile, ...peerTiles];
   }, [
-    presenceList,
+    allMembers,
     userId,
     currentBreakout,
     joinConfig.displayName,
@@ -835,21 +1726,47 @@ export function ActiveMeetingScreen({
     if (screenStream) {
       return {
         id: 'local-screen',
+        userId,
+        isLocal: true,
         displayName: joinConfig.displayName,
         stream: screenStream,
       };
     }
     const remoteScreen = remoteStreams.find((r) => r.isScreenShare);
     if (remoteScreen) {
-      const peer = presenceList.find((p) => p.userId === remoteScreen.userId);
+      const peer = allMembers.find((p) => p.userId === remoteScreen.userId);
       return {
         id: `screen-${remoteScreen.userId}`,
-        displayName: peer?.displayName || 'Presenter',
+        userId: remoteScreen.userId,
+        isLocal: false,
+        displayName: peer?.displayName || knownPeersRef.current.get(remoteScreen.userId) || 'Presenter',
         stream: remoteScreen.stream,
       };
     }
     return null;
-  }, [screenStream, joinConfig.displayName, remoteStreams, presenceList]);
+  }, [screenStream, userId, joinConfig.displayName, remoteStreams, allMembers]);
+
+  const activeRemoteScreenHasAudio = useMemo(() => {
+    if (!activeScreenTile || activeScreenTile.isLocal) return false;
+    return remoteScreenAudio.some((entry) => entry.userId === activeScreenTile.userId);
+  }, [activeScreenTile, remoteScreenAudio]);
+
+  const handleAutoplayBlocked = useCallback(() => {
+    setAutoplayBlocked(true);
+  }, []);
+
+  const handleUnlockPresentationAudio = useCallback(() => {
+    setAutoplayBlocked(false);
+    setScreenAudioMutedLocally(false);
+    // Re-trigger playback inside user click gesture
+    document.querySelectorAll('audio').forEach((el) => {
+      el.play().catch(() => {});
+    });
+  }, []);
+
+  const handleTogglePin = useCallback((tileId: string) => {
+    setPinnedId((prev) => (prev === tileId ? null : tileId));
+  }, []);
 
   const spotlightTile = useMemo(() => {
     if (pinnedId) {
@@ -877,6 +1794,17 @@ export function ActiveMeetingScreen({
       ref={containerRef}
       className="h-screen w-screen overflow-hidden bg-[#090d16] text-[#dae2fd] flex flex-col select-none"
     >
+      {/* Dedicated remote screen-share audio playback (never plays local presenter's own tab audio) */}
+      {remoteScreenAudio.map((entry) => (
+        <RemoteScreenAudioItem
+          key={`${entry.userId}-${entry.trackId}`}
+          entry={entry}
+          muted={screenAudioMutedLocally}
+          speakerDeviceId={joinConfig.speakerDeviceId}
+          onAutoplayBlocked={handleAutoplayBlocked}
+        />
+      ))}
+
       {/* Top Translucent Meeting Header */}
       <header className="h-14 px-4 sm:px-6 flex items-center justify-between gap-4 border-b border-white/8 bg-[#0b1326]/85 backdrop-blur-xl shrink-0">
         <div className="flex items-center gap-3 min-w-0">
@@ -908,12 +1836,19 @@ export function ActiveMeetingScreen({
               REC
             </span>
           )}
-          <span className="hidden md:inline text-xs text-slate-400">
+          {connectionQuality && (
+            <span
+              title={`Connection quality: ${QUALITY_LABELS[connectionQuality]}`}
+              className="hidden sm:inline-flex items-center gap-1.5 text-xs text-slate-300"
+            >
+              <span className={`h-2 w-2 rounded-full ${QUALITY_DOT_COLORS[connectionQuality]}`} />
+              <span>{QUALITY_LABELS[connectionQuality]}</span>
+            </span>
+          )}
+          <span className="hidden lg:inline text-xs text-slate-400">
             {joinConfig.livekit?.configured ? 'LiveKit SFU' : 'WebRTC P2P'}
           </span>
-          <span className="font-mono text-xs text-slate-300 tabular-nums">
-            {formatDuration(elapsedSeconds)}
-          </span>
+          <MeetingTimer joinedAt={joinedAtRef.current} />
           <button
             type="button"
             onClick={() => setLayoutMode((m) => (m === 'grid' ? 'speaker' : 'grid'))}
@@ -933,31 +1868,170 @@ export function ActiveMeetingScreen({
         </div>
       </header>
 
+      {/* Non-blocking temporary connection interruption banner (does not remove participant) */}
+      {(connectionQuality === 'reconnecting' || isOffline) && (
+        <div className="bg-amber-950/90 border-b border-amber-500/30 px-4 py-1.5 flex items-center justify-center gap-2 text-xs text-amber-100 shrink-0">
+          <WifiOff className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+          <span>Connection interrupted — reconnecting automatically while keeping your call active...</span>
+        </div>
+      )}
+
       {/* Center Stage + Collapsible 360px Sidebar */}
       <div className="flex-1 flex min-h-0 relative">
         {/* Video Stage */}
         <main className="flex-1 min-w-0 p-4 pb-24 flex flex-col justify-center overflow-hidden relative">
           {activeScreenTile ? (
             <div className="h-full flex flex-col lg:flex-row gap-3 min-h-0">
-              <div className="flex-1 min-h-0">
-                <StreamVideoTile
-                  stream={activeScreenTile.stream}
-                  muted
-                  displayName={activeScreenTile.displayName}
-                  isMuted={false}
-                  cameraEnabled
-                  isActiveSpeaker={false}
-                  isPinned={false}
-                  isScreenShare
-                  onTogglePin={() => {}}
-                />
+              <div className="flex-1 min-h-0 flex flex-col gap-2">
+                {/* Presenter / Viewer Screen-Share Control Bar */}
+                {screenStream ? (
+                  <div className="rounded-xl bg-[#0b1326]/90 backdrop-blur-xl border border-[#2563eb]/35 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2.5 text-xs text-white shrink-0">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="h-2 w-2 rounded-full bg-[#10b981] animate-pulse shrink-0" />
+                      <span className="font-semibold shrink-0">You are presenting</span>
+                      <span className="text-white/25 hidden sm:inline" aria-hidden="true">
+                        ·
+                      </span>
+                      {screenAudioAvailable ? (
+                        <span className="inline-flex items-center gap-1.5 text-emerald-300 font-medium">
+                          <Volume2 className="h-3.5 w-3.5 shrink-0" />
+                          <span>Screen audio on</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 text-amber-300 truncate">
+                          <VolumeX className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">
+                            Screen audio unavailable. Select a browser tab and enable Share tab audio.
+                          </span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      {/* Slides vs Video Presenter Mode Toggle */}
+                      <div
+                        role="group"
+                        aria-label="Presentation optimization mode"
+                        className="inline-flex items-center rounded-lg bg-white/8 border border-white/10 p-0.5 text-[11px]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handlePresenterModeChange('slides')}
+                          className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                            presenterMode === 'slides'
+                              ? 'bg-[#2563eb] text-white'
+                              : 'text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          Slides
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handlePresenterModeChange('video')}
+                          className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                            presenterMode === 'video'
+                              ? 'bg-[#2563eb] text-white'
+                              : 'text-slate-300 hover:text-white'
+                          }`}
+                        >
+                          Video
+                        </button>
+                      </div>
+
+                      {connectionQuality && (
+                        <span className="hidden md:inline-flex items-center gap-1 text-[11px] text-slate-300">
+                          <Wifi className="h-3.5 w-3.5 text-slate-400" />
+                          <span>{QUALITY_LABELS[connectionQuality]}</span>
+                        </span>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={stopScreenShare}
+                        className="rounded-lg bg-[#ef4444] hover:bg-rose-600 px-3 py-1.5 text-[11px] font-semibold text-white transition-colors cursor-pointer"
+                      >
+                        Stop presenting
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-xl bg-[#0b1326]/85 backdrop-blur-xl border border-white/10 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-200 shrink-0">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <MonitorUp className="h-3.5 w-3.5 text-[#b4c5ff] shrink-0" />
+                      <span className="font-medium truncate">
+                        {activeScreenTile.displayName} is presenting
+                      </span>
+                      <span className="text-white/25" aria-hidden="true">
+                        ·
+                      </span>
+                      {activeRemoteScreenHasAudio ? (
+                        <span className="inline-flex items-center gap-1 text-emerald-300">
+                          <Volume2 className="h-3.5 w-3.5 shrink-0" />
+                          <span>{screenAudioMutedLocally ? 'Shared audio muted' : 'Shared audio active'}</span>
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-slate-400">
+                          <VolumeX className="h-3.5 w-3.5 shrink-0" />
+                          <span>No shared audio</span>
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      {autoplayBlocked && (
+                        <button
+                          type="button"
+                          onClick={handleUnlockPresentationAudio}
+                          className="rounded-lg bg-[#2563eb] hover:bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                        >
+                          Enable presentation audio
+                        </button>
+                      )}
+                      {activeRemoteScreenHasAudio && (
+                        <button
+                          type="button"
+                          onClick={() => setScreenAudioMutedLocally((m) => !m)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/15 px-2.5 py-1 text-[11px] font-medium text-white cursor-pointer"
+                        >
+                          {screenAudioMutedLocally ? (
+                            <>
+                              <VolumeX className="h-3.5 w-3.5 text-rose-400" />
+                              <span>Unmute audio</span>
+                            </>
+                          ) : (
+                            <>
+                              <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
+                              <span>Mute audio</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex-1 min-h-0 relative">
+                  <StreamVideoTile
+                    tileId={activeScreenTile.id}
+                    stream={activeScreenTile.stream}
+                    muted
+                    displayName={activeScreenTile.displayName}
+                    isMuted={false}
+                    cameraEnabled
+                    isActiveSpeaker={false}
+                    isPinned={false}
+                    isScreenShare
+                  />
+                </div>
               </div>
               <div className="flex lg:flex-col gap-2.5 lg:w-60 overflow-auto shrink-0">
                 {visibleParticipants.map((tile) => (
                   <div key={tile.id} className="w-44 lg:w-full aspect-video shrink-0">
                     <StreamVideoTile
+                      tileId={tile.id}
                       stream={tile.stream}
                       muted={tile.id === userId}
+                      speakerDeviceId={joinConfig.speakerDeviceId}
                       mirror={tile.mirror}
                       displayName={tile.displayName}
                       role={tile.role}
@@ -968,7 +2042,7 @@ export function ActiveMeetingScreen({
                       isPinned={pinnedId === tile.id}
                       reaction={tile.reaction}
                       backgroundEffect={tile.backgroundEffect}
-                      onTogglePin={() => setPinnedId((p) => (p === tile.id ? null : tile.id))}
+                      onTogglePin={handleTogglePin}
                     />
                   </div>
                 ))}
@@ -978,8 +2052,10 @@ export function ActiveMeetingScreen({
             <div className="h-full flex flex-col lg:flex-row gap-3 min-h-0">
               <div className="flex-1 min-h-0">
                 <StreamVideoTile
+                  tileId={spotlightTile.id}
                   stream={spotlightTile.stream}
                   muted={spotlightTile.id === userId}
+                  speakerDeviceId={joinConfig.speakerDeviceId}
                   mirror={spotlightTile.mirror}
                   displayName={spotlightTile.displayName}
                   role={spotlightTile.role}
@@ -990,9 +2066,7 @@ export function ActiveMeetingScreen({
                   isPinned={pinnedId === spotlightTile.id}
                   reaction={spotlightTile.reaction}
                   backgroundEffect={spotlightTile.backgroundEffect}
-                  onTogglePin={() =>
-                    setPinnedId((p) => (p === spotlightTile.id ? null : spotlightTile.id))
-                  }
+                  onTogglePin={handleTogglePin}
                 />
               </div>
               {visibleParticipants.length > 1 && (
@@ -1002,8 +2076,10 @@ export function ActiveMeetingScreen({
                     .map((tile) => (
                       <div key={tile.id} className="w-44 lg:w-full aspect-video shrink-0">
                         <StreamVideoTile
+                          tileId={tile.id}
                           stream={tile.stream}
                           muted={tile.id === userId}
+                          speakerDeviceId={joinConfig.speakerDeviceId}
                           mirror={tile.mirror}
                           displayName={tile.displayName}
                           role={tile.role}
@@ -1014,7 +2090,7 @@ export function ActiveMeetingScreen({
                           isPinned={pinnedId === tile.id}
                           reaction={tile.reaction}
                           backgroundEffect={tile.backgroundEffect}
-                          onTogglePin={() => setPinnedId((p) => (p === tile.id ? null : tile.id))}
+                          onTogglePin={handleTogglePin}
                         />
                       </div>
                     ))}
@@ -1026,8 +2102,10 @@ export function ActiveMeetingScreen({
               {visibleParticipants.map((tile) => (
                 <StreamVideoTile
                   key={tile.id}
+                  tileId={tile.id}
                   stream={tile.stream}
                   muted={tile.id === userId}
+                  speakerDeviceId={joinConfig.speakerDeviceId}
                   mirror={tile.mirror}
                   displayName={tile.displayName}
                   role={tile.role}
@@ -1038,7 +2116,7 @@ export function ActiveMeetingScreen({
                   isPinned={pinnedId === tile.id}
                   reaction={tile.reaction}
                   backgroundEffect={tile.backgroundEffect}
-                  onTogglePin={() => setPinnedId((p) => (p === tile.id ? null : tile.id))}
+                  onTogglePin={handleTogglePin}
                 />
               ))}
             </div>
@@ -1115,6 +2193,21 @@ export function ActiveMeetingScreen({
                     </div>
                   ) : (
                     messages.map((msg) => {
+                      if (msg.messageType === 'system') {
+                        return (
+                          <div key={msg.id} className="flex items-center justify-center py-1">
+                            <span className="text-[11px] text-slate-600 dark:text-slate-400 text-center">
+                              {msg.body} ·{' '}
+                              <span className="tabular-nums">
+                                {msg.createdAt.toLocaleTimeString(undefined, {
+                                  hour: '2-digit',
+                                  minute: '2-digit',
+                                })}
+                              </span>
+                            </span>
+                          </div>
+                        );
+                      }
                       const isMe = msg.senderId === userId;
                       return (
                         <div
@@ -1238,24 +2331,32 @@ export function ActiveMeetingScreen({
                 {/* Active Roster */}
                 <div className="space-y-2">
                   <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                    In Call ({presenceList.length || 1})
+                    In Call ({allMembers.length})
                   </p>
                   <div className="space-y-2">
-                    {presenceList.map((p) => (
+                    {allMembers.map((p) => (
                       <div
                         key={p.userId}
                         className="rounded-xl border border-slate-200 dark:border-white/8 bg-slate-50 dark:bg-[#0b1326]/50 p-3 flex items-center justify-between gap-2"
                       >
-                        <div className="min-w-0">
-                          <p className="text-xs font-semibold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
-                            <span>
-                              {p.displayName} {p.userId === userId ? '(You)' : ''}
-                            </span>
-                            {p.handRaised && <Hand className="h-3.5 w-3.5 text-[#2563eb]" />}
-                          </p>
-                          <p className="text-[11px] text-slate-500 capitalize">
-                            {p.role === 'co_host' ? 'Co-Host' : p.role}
-                          </p>
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-[#2563eb] to-[#0891b2] text-[11px] font-bold text-white">
+                            {(p.displayName || 'P').slice(0, 2).toUpperCase()}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-slate-900 dark:text-white truncate flex items-center gap-1.5">
+                              <span className="truncate">
+                                {p.displayName} {p.userId === userId ? '(You)' : ''}
+                              </span>
+                              {p.handRaised && <Hand className="h-3.5 w-3.5 text-[#2563eb] shrink-0" />}
+                              {p.isScreenSharing && (
+                                <MonitorUp className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                              )}
+                            </p>
+                            <p className="text-[11px] text-slate-500 capitalize">
+                              {p.role === 'co_host' ? 'Co-Host' : p.role}
+                            </p>
+                          </div>
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
@@ -1276,7 +2377,7 @@ export function ActiveMeetingScreen({
                                 type="button"
                                 title="Request mute"
                                 onClick={() =>
-                                  hostUpdateParticipant(roomId, p.userId, { muteRequested: true })
+                                  hostUpdateParticipant(roomId, p.userId, { muteRequested: true }).catch(() => {})
                                 }
                                 className="p-1 rounded-lg hover:bg-slate-200 dark:hover:bg-white/10 text-slate-500 cursor-pointer"
                               >
@@ -1642,7 +2743,7 @@ export function ActiveMeetingScreen({
           <button
             type="button"
             onClick={() => setSidebarTab((t) => (t === 'participants' ? null : 'participants'))}
-            title="Participants"
+            title={`Participants (${allMembers.length})`}
             className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
               sidebarTab === 'participants'
                 ? 'bg-[#2563eb] text-white'
@@ -1650,9 +2751,13 @@ export function ActiveMeetingScreen({
             }`}
           >
             <Users className="h-4 w-4" />
-            {waitingRequests.length > 0 && (
+            {isHost && waitingRequests.length > 0 ? (
               <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-white tabular-nums">
                 {waitingRequests.length}
+              </span>
+            ) : (
+              <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-slate-700 border border-white/15 px-1 text-[10px] font-semibold text-white tabular-nums">
+                {allMembers.length}
               </span>
             )}
           </button>

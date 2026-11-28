@@ -51,28 +51,32 @@ function ToastContainer() {
           key={t.id}
           className={`rounded-xl border px-4 py-3 shadow-lg backdrop-blur-xl flex items-start gap-2.5 text-xs ${
             t.variant === 'error'
-              ? 'border-rose-500/40 bg-rose-950/90 text-rose-100'
+              ? 'border-rose-200 bg-rose-50/95 text-rose-950 shadow-rose-900/10 dark:border-rose-500/40 dark:bg-rose-950/90 dark:text-rose-100'
               : t.variant === 'success'
-                ? 'border-emerald-500/40 bg-emerald-950/90 text-emerald-100'
-                : 'border-white/15 bg-[#131b2e]/95 text-[#dae2fd]'
+                ? 'border-emerald-200 bg-emerald-50/95 text-emerald-950 shadow-emerald-900/10 dark:border-emerald-500/40 dark:bg-emerald-950/90 dark:text-emerald-100'
+                : 'border-[#0f2350]/12 bg-white/95 text-[#0f2350] shadow-slate-900/10 dark:border-white/15 dark:bg-[#131b2e]/95 dark:text-[#dae2fd]'
           }`}
         >
           {t.variant === 'error' ? (
-            <AlertCircle className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
+            <AlertCircle className="h-4 w-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
           ) : t.variant === 'success' ? (
-            <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
+            <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
           ) : (
-            <Info className="h-4 w-4 text-[#b4c5ff] shrink-0 mt-0.5" />
+            <Info className="h-4 w-4 text-[#2563eb] dark:text-[#b4c5ff] shrink-0 mt-0.5" />
           )}
           <div className="flex-1 min-w-0">
             <p className="font-semibold">{t.title}</p>
-            {t.description && <p className="opacity-85 mt-0.5 leading-relaxed">{t.description}</p>}
+            {t.description && (
+              <p className="text-slate-600 dark:text-inherit dark:opacity-85 mt-0.5 leading-relaxed">
+                {t.description}
+              </p>
+            )}
           </div>
           <button
             type="button"
             onClick={() => dismissToast(t.id)}
             aria-label="Dismiss notification"
-            className="opacity-70 hover:opacity-100 cursor-pointer"
+            className="opacity-65 hover:opacity-100 cursor-pointer"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -83,16 +87,33 @@ function ToastContainer() {
 }
 
 function ConnectMeetRouter() {
-  const { firebaseUser, authLoading } = useApp();
+  const { firebaseUser, authLoading, pushToast } = useApp();
   const [screen, setScreen] = useState<AppScreen>('landing');
   const [pendingJoinCode, setPendingJoinCode] = useState<string>('');
+  const [refreshLeaveNotice, setRefreshLeaveNotice] = useState<{ title?: string } | null>(null);
   const [lobbyMeeting, setLobbyMeeting] = useState<MeetingRecord | null>(null);
   const [lobbyPasscode, setLobbyPasscode] = useState<string>('');
   const [activeJoinConfig, setActiveJoinConfig] = useState<LobbyJoinConfig | null>(null);
   const [endedSummary, setEndedSummary] = useState<EndedMeetingSummary | null>(null);
 
-  // Detect ?join=<code> deep link on arrival
+  // Detect post-refresh leave flag first (prevent auto-rejoining previous meeting) or ?join=<code> deep link
   useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem('meetup_refresh_leave');
+      if (raw) {
+        sessionStorage.removeItem('meetup_refresh_leave');
+        const parsed = JSON.parse(raw) as { title?: string; at?: number };
+        setRefreshLeaveNotice({ title: parsed.title });
+        // Strip ?join=<code> so a page refresh never automatically re-enters the previous call
+        if (window.location.search.includes('join=')) {
+          window.history.replaceState({}, '', window.location.pathname);
+        }
+        return;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+
     const params = new URLSearchParams(window.location.search);
     const joinParam = params.get('join');
     if (joinParam) {
@@ -100,9 +121,25 @@ function ConnectMeetRouter() {
     }
   }, []);
 
-  // Automatically direct authenticated users with a pending ?join link to Join Meeting
+  // Direct authenticated users after refresh-leave to Dashboard with brief notice, or handle ?join links
   useEffect(() => {
     if (authLoading) return;
+    if (firebaseUser && refreshLeaveNotice) {
+      const title = refreshLeaveNotice.title;
+      setRefreshLeaveNotice(null);
+      setPendingJoinCode('');
+      setActiveJoinConfig(null);
+      setLobbyMeeting(null);
+      setScreen('dashboard');
+      pushToast(
+        'You left the meeting',
+        'info',
+        title
+          ? `Your session in "${title}" ended when the page refreshed.`
+          : 'Your active call session ended when the page refreshed.'
+      );
+      return;
+    }
     if (firebaseUser && pendingJoinCode && (screen === 'landing' || screen === 'login' || screen === 'register')) {
       setScreen('join-meeting');
     } else if (firebaseUser && (screen === 'login' || screen === 'register')) {
@@ -110,7 +147,7 @@ function ConnectMeetRouter() {
     } else if (!firebaseUser && PROTECTED_SCREENS.has(screen)) {
       setScreen('login');
     }
-  }, [firebaseUser, authLoading, pendingJoinCode, screen]);
+  }, [firebaseUser, authLoading, pendingJoinCode, refreshLeaveNotice, screen, pushToast]);
 
   const navigate = (next: AppScreen) => {
     if (!firebaseUser && PROTECTED_SCREENS.has(next)) {
@@ -137,7 +174,7 @@ function ConnectMeetRouter() {
 
   if (authLoading) {
     return (
-      <div className="min-h-screen bg-slate-50 dark:bg-[#0b1326] flex items-center justify-center">
+      <div className="min-h-screen meetup-canvas flex items-center justify-center">
         <div className="h-8 w-8 rounded-full border-2 border-[#2563eb] border-t-transparent animate-spin" />
       </div>
     );

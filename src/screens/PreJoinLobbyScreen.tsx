@@ -10,9 +10,11 @@ import {
   Mic,
   MicOff,
   MonitorUp,
+  Moon,
   RefreshCw,
   Shield,
   Sparkles,
+  Sun,
   Volume2,
 } from 'lucide-react';
 import { ConnectMeetLogo, VIRTUAL_BACKGROUNDS } from '../components/BrandLogo';
@@ -20,6 +22,7 @@ import { useApp } from '../context/AppContext';
 import { api } from '../lib/api';
 import {
   acquireLocalMedia,
+  acquireScreenShareStream,
   createAudioLevelMonitor,
   enumerateMediaDevices,
   type MediaDevicesSnapshot,
@@ -48,7 +51,7 @@ export function PreJoinLobbyScreen({
   onBack,
   onJoinReady,
 }: PreJoinLobbyScreenProps) {
-  const { profile, settings, firebaseUser, pushToast } = useApp();
+  const { profile, settings, firebaseUser, theme, toggleTheme, pushToast } = useApp();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
 
@@ -138,11 +141,15 @@ export function PreJoinLobbyScreen({
     return () => unsub();
   }, [waitingStatus, firebaseUser, meeting.roomName, pendingScreenShare]);
 
-  const completeJoin = async (startWithScreenShare: boolean, admitted = false) => {
+  const completeJoin = async (
+    startWithScreenShare: boolean,
+    admitted = false,
+    initialScreenStream: MediaStream | null = null
+  ) => {
     setJoining(true);
     try {
       if (isHost) {
-        await ensureFirestoreRoom(meeting);
+        await ensureFirestoreRoom(meeting).catch(() => {});
       }
       const res = await api.joinMeeting(meeting.id, {
         displayName: displayName.trim() || 'Participant',
@@ -163,12 +170,15 @@ export function PreJoinLobbyScreen({
         speakerDeviceId,
         backgroundEffect,
         startWithScreenShare,
+        initialScreenStream,
+        initialPresenterMode: 'slides',
         passcode: passcode.trim() || undefined,
         historyId: res.historyId,
         role: res.role,
         livekit: res.livekit,
       });
     } catch (err) {
+      initialScreenStream?.getTracks().forEach((t) => t.stop());
       pushToast('Cannot join meeting', 'error', err instanceof Error ? err.message : undefined);
       setWaitingStatus('idle');
     } finally {
@@ -194,7 +204,13 @@ export function PreJoinLobbyScreen({
           firebaseUser.uid,
           displayName.trim()
         );
-        pushToast('Waiting for host approval', 'info');
+        pushToast(
+          'Waiting for host approval',
+          'info',
+          startWithScreenShare
+            ? 'Once admitted, click Share Screen in the call toolbar to start presenting.'
+            : undefined
+        );
       } catch (err) {
         setWaitingStatus('idle');
         pushToast(
@@ -206,33 +222,64 @@ export function PreJoinLobbyScreen({
       return;
     }
 
-    await completeJoin(startWithScreenShare, false);
+    let capturedScreen: MediaStream | null = null;
+    if (startWithScreenShare) {
+      // Acquire screen video + audio directly inside the click event to preserve browser user gesture
+      const { stream, hasAudio, error, cancelled } = await acquireScreenShareStream('slides');
+      if (cancelled) {
+        return;
+      }
+      if (error || !stream) {
+        pushToast('Unable to present screen', 'error', error || 'Screen capture could not start.');
+        return;
+      }
+      if (!hasAudio) {
+        pushToast(
+          'Screen audio unavailable',
+          'info',
+          'Select a browser tab and enable "Share tab audio" to share video sound.'
+        );
+      }
+      capturedScreen = stream;
+    }
+
+    await completeJoin(startWithScreenShare, false, capturedScreen);
   };
 
   const activeVirtualBg = VIRTUAL_BACKGROUNDS.find((b) => b.id === backgroundEffect);
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-[#0b1326] text-slate-900 dark:text-[#dae2fd] flex flex-col">
-      <header className="flex items-center justify-between px-6 py-4 border-b border-slate-200 dark:border-white/8">
+    <div className="min-h-screen meetup-canvas text-[#0f2350] dark:text-[#dae2fd] flex flex-col">
+      <header className="flex items-center justify-between px-6 py-4 border-b border-[#0f2350]/8 dark:border-white/8 bg-white/80 dark:bg-[#0b1326]/85 backdrop-blur-xl">
         <ConnectMeetLogo />
-        <button
-          type="button"
-          onClick={() => {
-            stopPreview();
-            onBack();
-          }}
-          className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back to workspace
-        </button>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="flex h-9 w-9 items-center justify-center rounded-full border border-[#0f2350]/10 dark:border-white/10 bg-white dark:bg-[#131b2e] text-slate-700 dark:text-slate-200 shadow-2xs dark:shadow-none hover:bg-[#edf2f9] dark:hover:bg-[#1e2942] transition-colors cursor-pointer"
+          >
+            {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-[#0f2350]" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              stopPreview();
+              onBack();
+            }}
+            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-[#0f2350] dark:hover:text-white cursor-pointer"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back to workspace
+          </button>
+        </div>
       </header>
 
       <main className="flex-1 mx-auto w-full max-w-6xl px-6 py-8 lg:py-12 flex items-center">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 w-full items-start">
           {/* Left: Live Video Preview & Controls */}
           <div className="lg:col-span-7 space-y-4">
-            <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-slate-200 dark:border-white/10 bg-[#0f172a]">
+            <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-[#0f2350]/12 dark:border-white/10 bg-[#0f172a] shadow-lg shadow-[#0f2350]/12 dark:shadow-none">
               {activeVirtualBg && (
                 <img
                   src={activeVirtualBg.url}
@@ -341,9 +388,9 @@ export function PreJoinLobbyScreen({
             )}
 
             {/* Background Blur & Virtual Backgrounds */}
-            <div className="rounded-2xl border border-slate-200 dark:border-white/8 bg-white dark:bg-[#131b2e] p-4 space-y-3">
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-700 dark:text-slate-200">
-                <Sparkles className="h-3.5 w-3.5 text-[#7c3aed]" />
+            <div className="rounded-2xl surface-card p-4 space-y-3">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#0f2350] dark:text-slate-200">
+                <Sparkles className="h-3.5 w-3.5 text-[#0891b2] dark:text-[#7c3aed]" />
                 Visual Effects & Virtual Backgrounds
               </div>
               <div className="flex flex-wrap gap-2">
@@ -360,8 +407,8 @@ export function PreJoinLobbyScreen({
                     onClick={() => setBackgroundEffect(effectId)}
                     className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
                       backgroundEffect === effectId
-                        ? 'bg-[#2563eb] text-white'
-                        : 'border border-slate-200 dark:border-white/12 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5'
+                        ? 'bg-[#2563eb] text-white shadow-xs'
+                        : 'border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-transparent text-slate-700 dark:text-slate-300 hover:bg-[#edf2f9] dark:hover:bg-white/5'
                     }`}
                   >
                     {label}
@@ -372,7 +419,7 @@ export function PreJoinLobbyScreen({
 
             {/* Hardware Device Selectors */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="rounded-xl border border-slate-200 dark:border-white/8 bg-white dark:bg-[#131b2e] p-3">
+              <div className="rounded-xl surface-card p-3">
                 <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                   <Camera className="h-3.5 w-3.5" />
                   Camera
@@ -380,7 +427,7 @@ export function PreJoinLobbyScreen({
                 <select
                   value={cameraDeviceId}
                   onChange={(e) => setCameraDeviceId(e.target.value)}
-                  className="w-full bg-transparent text-xs font-medium text-slate-900 dark:text-white focus:outline-none truncate"
+                  className="w-full bg-transparent text-xs font-medium text-[#0f2350] dark:text-white focus:outline-none truncate"
                 >
                   <option value="default" className="dark:bg-[#131b2e]">Default Camera</option>
                   {devices.cameras.map((d, idx) => (
@@ -391,7 +438,7 @@ export function PreJoinLobbyScreen({
                 </select>
               </div>
 
-              <div className="rounded-xl border border-slate-200 dark:border-white/8 bg-white dark:bg-[#131b2e] p-3">
+              <div className="rounded-xl surface-card p-3">
                 <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                   <Mic className="h-3.5 w-3.5" />
                   Microphone
@@ -399,7 +446,7 @@ export function PreJoinLobbyScreen({
                 <select
                   value={micDeviceId}
                   onChange={(e) => setMicDeviceId(e.target.value)}
-                  className="w-full bg-transparent text-xs font-medium text-slate-900 dark:text-white focus:outline-none truncate"
+                  className="w-full bg-transparent text-xs font-medium text-[#0f2350] dark:text-white focus:outline-none truncate"
                 >
                   <option value="default" className="dark:bg-[#131b2e]">Default Microphone</option>
                   {devices.microphones.map((d, idx) => (
@@ -410,7 +457,7 @@ export function PreJoinLobbyScreen({
                 </select>
               </div>
 
-              <div className="rounded-xl border border-slate-200 dark:border-white/8 bg-white dark:bg-[#131b2e] p-3">
+              <div className="rounded-xl surface-card p-3">
                 <label className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                   <Volume2 className="h-3.5 w-3.5" />
                   Speaker
@@ -418,7 +465,7 @@ export function PreJoinLobbyScreen({
                 <select
                   value={speakerDeviceId}
                   onChange={(e) => setSpeakerDeviceId(e.target.value)}
-                  className="w-full bg-transparent text-xs font-medium text-slate-900 dark:text-white focus:outline-none truncate"
+                  className="w-full bg-transparent text-xs font-medium text-[#0f2350] dark:text-white focus:outline-none truncate"
                 >
                   <option value="default" className="dark:bg-[#131b2e]">Default Speaker</option>
                   {devices.speakers.map((d, idx) => (
@@ -432,12 +479,12 @@ export function PreJoinLobbyScreen({
           </div>
 
           {/* Right: Meeting Details & Join Controls */}
-          <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#131b2e] p-7 space-y-6">
+          <div className="lg:col-span-5 rounded-2xl surface-card p-7 space-y-6">
             <div>
-              <p className="text-xs font-mono text-[#2563eb] dark:text-[#b4c5ff] mb-1">
+              <p className="text-xs font-mono font-semibold text-[#2563eb] dark:text-[#b4c5ff] mb-1">
                 {meeting.meetingCode}
               </p>
-              <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white mb-1.5">
+              <h1 className="font-display text-2xl font-bold text-[#0f2350] dark:text-white mb-1.5">
                 {meeting.title}
               </h1>
               {meeting.description && (
