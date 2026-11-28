@@ -1,17 +1,20 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import {
   User,
+  browserLocalPersistence,
+  browserSessionPersistence,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
   sendEmailVerification,
   sendPasswordResetEmail,
+  setPersistence,
   signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
   updateProfile as updateFirebaseProfile,
 } from 'firebase/auth';
 import { api } from '../lib/api';
-import { auth, googleAuthProvider } from '../lib/firebase';
+import { auth, githubAuthProvider, googleAuthProvider } from '../lib/firebase';
 import type {
   IntegrationsStatus,
   NotificationRecord,
@@ -37,7 +40,8 @@ interface AppContextValue {
   setTheme: (next: 'dark' | 'light') => void;
   toggleTheme: () => void;
   signInWithGoogle: () => Promise<void>;
-  signInWithEmail: (email: string, password: string) => Promise<void>;
+  signInWithGithub: () => Promise<void>;
+  signInWithEmail: (email: string, password: string, rememberMe?: boolean) => Promise<void>;
   registerWithEmail: (fullName: string, email: string, password: string) => Promise<void>;
   requestPasswordReset: (email: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -191,8 +195,31 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await signInWithPopup(auth, googleAuthProvider);
   }, []);
 
-  const signInWithEmail = useCallback(async (email: string, password: string) => {
+  const signInWithGithub = useCallback(async () => {
     try {
+      await signInWithPopup(auth, githubAuthProvider);
+    } catch (error: unknown) {
+      const code = (error as { code?: string })?.code || '';
+      if (code === 'auth/operation-not-allowed') {
+        throw new Error(
+          'GitHub sign-in is not enabled in your Firebase project yet. Use Google Sign-In or enable GitHub under Firebase Console → Authentication → Sign-in method.'
+        );
+      }
+      if (code === 'auth/account-exists-with-different-credential') {
+        throw new Error(
+          'An account already exists with this email using a different sign-in provider. Try signing in with Google or Email instead.'
+        );
+      }
+      throw error;
+    }
+  }, []);
+
+  const signInWithEmail = useCallback(async (email: string, password: string, rememberMe = true) => {
+    try {
+      await setPersistence(
+        auth,
+        rememberMe ? browserLocalPersistence : browserSessionPersistence
+      ).catch(() => {});
       await signInWithEmailAndPassword(auth, email.trim(), password);
     } catch (error: unknown) {
       const code = (error as { code?: string })?.code || '';
@@ -251,6 +278,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setTheme,
         toggleTheme,
         signInWithGoogle,
+        signInWithGithub,
         signInWithEmail,
         registerWithEmail,
         requestPasswordReset,

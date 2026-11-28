@@ -175,22 +175,91 @@ export async function createMeeting(input: {
   meetingCode?: string;
 }) {
   try {
-    const code = input.meetingCode || generateMeetingCode();
-    const roomName = `cm-${code}-${crypto.randomBytes(2).toString('hex')}`;
-    const [created] = await db
-      .insert(meetings)
-      .values({
-        meetingCode: code,
-        title: input.title.trim() || 'Instant Meeting',
-        description: (input.description || '').trim(),
-        hostId: input.hostId,
-        roomName,
-        isPrivate: Boolean(input.isPrivate),
-        passwordHash: input.passwordHash || null,
-        status: input.status || 'active',
-      })
-      .returning();
-    return created;
+    const requestedCode = input.meetingCode?.trim().toLowerCase() || '';
+    const safeTitle = input.title.trim() || 'Instant Meeting';
+    const safeDescription = (input.description || '').trim();
+    const targetStatus = input.status || 'active';
+
+    if (requestedCode) {
+      const [existing] = await db
+        .select()
+        .from(meetings)
+        .where(eq(meetings.meetingCode, requestedCode))
+        .limit(1);
+
+      if (existing) {
+        if (existing.hostId === input.hostId) {
+          if (existing.status !== 'ended') {
+            return existing;
+          }
+          // Reactivate host's personal room with a fresh LiveKit/Firestore roomName so the ended room stays archived
+          const freshRoomName = `cm-${requestedCode}-${crypto.randomBytes(2).toString('hex')}`;
+          const [reactivated] = await db
+            .update(meetings)
+            .set({
+              title: safeTitle,
+              description: safeDescription,
+              roomName: freshRoomName,
+              isPrivate: Boolean(input.isPrivate),
+              isLocked: false,
+              passwordHash: input.passwordHash ?? null,
+              status: targetStatus,
+              endedAt: null,
+            })
+            .where(eq(meetings.id, existing.id))
+            .returning();
+          return reactivated;
+        }
+        // Requested code belongs to another user; fall through to generate a fresh unique code
+      } else {
+        const roomName = `cm-${requestedCode}-${crypto.randomBytes(2).toString('hex')}`;
+        const [created] = await db
+          .insert(meetings)
+          .values({
+            meetingCode: requestedCode,
+            title: safeTitle,
+            description: safeDescription,
+            hostId: input.hostId,
+            roomName,
+            isPrivate: Boolean(input.isPrivate),
+            passwordHash: input.passwordHash || null,
+            status: targetStatus,
+          })
+          .returning();
+        return created;
+      }
+    }
+
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const code = generateMeetingCode();
+      const roomName = `cm-${code}-${crypto.randomBytes(2).toString('hex')}`;
+      try {
+        const [created] = await db
+          .insert(meetings)
+          .values({
+            meetingCode: code,
+            title: safeTitle,
+            description: safeDescription,
+            hostId: input.hostId,
+            roomName,
+            isPrivate: Boolean(input.isPrivate),
+            passwordHash: input.passwordHash || null,
+            status: targetStatus,
+          })
+          .returning();
+        return created;
+      } catch (err: unknown) {
+        const pgCode =
+          (err as { code?: string; cause?: { code?: string } })?.code ||
+          (err as { cause?: { code?: string } })?.cause?.code;
+        if (pgCode === '23505' && attempt < 2) {
+          continue;
+        }
+        throw err;
+      }
+    }
+
+    throw new Error('Could not allocate a unique meeting code.');
   } catch (error) {
     console.error('Database query failed (createMeeting):', error);
     throw new Error('Failed to create meeting.', { cause: error });

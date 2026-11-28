@@ -53,6 +53,7 @@ export function WorkspaceLayout({
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
   const displayName = profile?.fullName || firebaseUser?.displayName || 'MeetUp User';
@@ -67,6 +68,19 @@ export function WorkspaceLayout({
   const handleNav = (screen: AppScreen) => {
     onNavigate(screen);
     setMobileMenuOpen(false);
+  };
+
+  const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    setMobileMenuOpen(false);
+    setNotifOpen(false);
+    try {
+      await logout();
+      onNavigate('login');
+    } finally {
+      setLoggingOut(false);
+    }
   };
 
   return (
@@ -131,11 +145,12 @@ export function WorkspaceLayout({
           </button>
           <button
             type="button"
-            onClick={() => logout().then(() => onNavigate('landing'))}
-            className="mt-2 w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
+            disabled={loggingOut}
+            onClick={handleLogout}
+            className="mt-2 w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors disabled:opacity-60 cursor-pointer"
           >
             <LogOut className="h-3.5 w-3.5" />
-            Sign out
+            {loggingOut ? 'Logging out...' : 'Log out'}
           </button>
         </div>
       </aside>
@@ -178,6 +193,37 @@ export function WorkspaceLayout({
                 );
               })}
             </nav>
+            <div className="border-t border-[#0f2350]/8 dark:border-white/8 p-4">
+              <div className="flex items-center gap-3 px-2 py-1.5 mb-2">
+                {profile?.avatarUrl ? (
+                  <img
+                    src={profile.avatarUrl}
+                    alt={displayName}
+                    referrerPolicy="no-referrer"
+                    className="h-8 w-8 rounded-full object-cover ring-1 ring-[#0f2350]/10 dark:ring-white/15 shrink-0"
+                  />
+                ) : (
+                  <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-[#2563eb] to-[#0891b2] text-xs font-bold text-white shrink-0">
+                    {initials}
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-[#0f2350] dark:text-white truncate">
+                    {displayName}
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{email}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={loggingOut}
+                onClick={handleLogout}
+                className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors disabled:opacity-60 cursor-pointer"
+              >
+                <LogOut className="h-4 w-4" />
+                {loggingOut ? 'Logging out...' : 'Log out'}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -276,6 +322,17 @@ export function WorkspaceLayout({
             >
               <PlusCircle className="h-3.5 w-3.5" />
               New Meeting
+            </button>
+
+            <button
+              type="button"
+              disabled={loggingOut}
+              onClick={handleLogout}
+              aria-label="Log out"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 shadow-2xs dark:shadow-none hover:border-rose-300 dark:hover:border-rose-500/40 hover:bg-rose-50 dark:hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>{loggingOut ? 'Logging out...' : 'Log out'}</span>
             </button>
           </div>
         </header>

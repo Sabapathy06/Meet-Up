@@ -1359,6 +1359,7 @@ export function ActiveMeetingScreen({
       reactionAt: Date.now(),
     }).catch(() => {});
     window.setTimeout(() => {
+      if (leaveExecutedRef.current) return;
       updateOwnPresence(roomId, userId, { reaction: '', reactionAt: 0 }).catch(() => {});
     }, 3500);
   };

@@ -6,6 +6,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -29,35 +30,65 @@ function makeDocId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function canUseFirestore(): boolean {
+  return Boolean(auth.currentUser && auth.currentUser.emailVerified);
+}
+
+const inFlightRoomEnsure = new Map<string, Promise<void>>();
+const inFlightPresenceJoin = new Map<string, Promise<void>>();
+
 export async function ensureFirestoreRoom(meeting: MeetingRecord): Promise<void> {
-  if (!auth.currentUser) return;
+  if (!canUseFirestore() || !auth.currentUser) return;
+  if (meeting.hostId !== auth.currentUser.uid) return;
+  if (meeting.status === 'ended') return;
+
   const roomId = meeting.roomName;
+  const existingPromise = inFlightRoomEnsure.get(roomId);
+  if (existingPromise) return existingPromise;
+
   const path = `rooms/${roomId}`;
   const ref = doc(db, 'rooms', roomId);
-  try {
-    const snap = await getDoc(ref);
-    if (!snap.exists() && meeting.hostId === auth.currentUser.uid) {
-      await setDoc(ref, {
-        roomId,
-        meetingCode: meeting.meetingCode,
-        title: meeting.title.slice(0, 140),
-        hostId: meeting.hostId,
-        coHostIds: [],
-        status: 'active',
-        isLocked: Boolean(meeting.isLocked),
-        isPrivate: Boolean(meeting.isPrivate),
-        allowChat: meeting.allowChat !== false,
-        allowScreenShare: meeting.allowScreenShare !== false,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+  const safeTitle = (meeting.title?.trim() || 'MeetUp Meeting').slice(0, 140);
+  const rawCode = meeting.meetingCode?.trim() || roomId;
+  const safeMeetingCode = (rawCode.length >= 3 ? rawCode : roomId).slice(0, 32);
+
+  const task = (async () => {
+    try {
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists()) {
+          tx.set(ref, {
+            roomId,
+            meetingCode: safeMeetingCode,
+            title: safeTitle,
+            hostId: meeting.hostId,
+            coHostIds: [],
+            status: 'active',
+            isLocked: Boolean(meeting.isLocked),
+            isPrivate: Boolean(meeting.isPrivate),
+            allowChat: meeting.allowChat !== false,
+            allowScreenShare: meeting.allowScreenShare !== false,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
       });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } finally {
+      inFlightRoomEnsure.delete(roomId);
     }
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
+  })();
+
+  inFlightRoomEnsure.set(roomId, task);
+  return task;
 }
 
 export function subscribeRoom(roomId: string, onUpdate: (room: RoomDoc | null) => void) {
+  if (!canUseFirestore()) {
+    onUpdate(null);
+    return () => {};
+  }
   const path = `rooms/${roomId}`;
   return onSnapshot(
     doc(db, 'rooms', roomId),
@@ -83,11 +114,19 @@ export async function updateFirestoreRoom(
     >
   >
 ) {
+  if (!canUseFirestore()) return;
   const path = `rooms/${roomId}`;
+  const ref = doc(db, 'rooms', roomId);
   try {
-    await updateDoc(doc(db, 'rooms', roomId), {
-      ...updates,
-      updatedAt: serverTimestamp(),
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists() || snap.data()?.status !== 'active') {
+        return;
+      }
+      tx.update(ref, {
+        ...updates,
+        updatedAt: serverTimestamp(),
+      });
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -104,55 +143,76 @@ export async function joinRoomPresence(input: {
   cameraEnabled: boolean;
   isScreenSharing?: boolean;
 }) {
+  if (!canUseFirestore() || auth.currentUser?.uid !== input.userId) return;
+
+  const key = `${input.roomId}:${input.userId}`;
+  const existingPromise = inFlightPresenceJoin.get(key);
+  if (existingPromise) return existingPromise;
+
   const path = `rooms/${input.roomId}/presence/${input.userId}`;
-  const ref = doc(db, 'rooms', input.roomId, 'presence', input.userId);
+  const roomRef = doc(db, 'rooms', input.roomId);
+  const presenceRef = doc(db, 'rooms', input.roomId, 'presence', input.userId);
   const safeDisplayName = (input.displayName.trim() || 'Participant').slice(0, 80);
 
-  try {
-    const existingSnap = await getDoc(ref);
-    if (existingSnap.exists()) {
-      const existingData = existingSnap.data() as Partial<RoomPresence>;
-      if (existingData.kicked) {
-        throw new Error('You were removed from this meeting by the host.');
-      }
-      // Preserve immutable fields (joinedAt, role, kicked) so Firestore update rules always pass on rejoin
-      const updatePayload: Record<string, unknown> = {
-        displayName: safeDisplayName,
-        isMuted: input.isMuted,
-        cameraEnabled: input.cameraEnabled,
-        isScreenSharing: Boolean(input.isScreenSharing),
-        handRaised: false,
-        muteRequested: false,
-        updatedAt: serverTimestamp(),
-      };
-      if (input.avatarUrl) {
-        updatePayload.avatarUrl = input.avatarUrl.slice(0, 500);
-      }
-      await updateDoc(ref, updatePayload);
-      return;
-    }
+  const task = (async () => {
+    try {
+      await runTransaction(db, async (tx) => {
+        const roomSnap = await tx.get(roomRef);
+        if (!roomSnap.exists() || roomSnap.data()?.status !== 'active') {
+          return;
+        }
 
-    const payload: Record<string, unknown> = {
-      roomId: input.roomId,
-      userId: input.userId,
-      displayName: safeDisplayName,
-      role: input.role,
-      isMuted: input.isMuted,
-      cameraEnabled: input.cameraEnabled,
-      isScreenSharing: Boolean(input.isScreenSharing),
-      handRaised: false,
-      kicked: false,
-      muteRequested: false,
-      joinedAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-    if (input.avatarUrl) {
-      payload.avatarUrl = input.avatarUrl.slice(0, 500);
+        const existingSnap = await tx.get(presenceRef);
+        if (existingSnap.exists()) {
+          const existingData = existingSnap.data() as Partial<RoomPresence>;
+          if (existingData.kicked) {
+            return;
+          }
+          // Preserve immutable fields (joinedAt, role, kicked) so Firestore update rules always pass
+          const updatePayload: Record<string, unknown> = {
+            displayName: safeDisplayName,
+            isMuted: input.isMuted,
+            cameraEnabled: input.cameraEnabled,
+            isScreenSharing: Boolean(input.isScreenSharing),
+            handRaised: false,
+            muteRequested: false,
+            updatedAt: serverTimestamp(),
+          };
+          if (input.avatarUrl) {
+            updatePayload.avatarUrl = input.avatarUrl.slice(0, 500);
+          }
+          tx.update(presenceRef, updatePayload);
+          return;
+        }
+
+        const payload: Record<string, unknown> = {
+          roomId: input.roomId,
+          userId: input.userId,
+          displayName: safeDisplayName,
+          role: input.role,
+          isMuted: input.isMuted,
+          cameraEnabled: input.cameraEnabled,
+          isScreenSharing: Boolean(input.isScreenSharing),
+          handRaised: false,
+          kicked: false,
+          muteRequested: false,
+          joinedAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        };
+        if (input.avatarUrl) {
+          payload.avatarUrl = input.avatarUrl.slice(0, 500);
+        }
+        tx.set(presenceRef, payload);
+      });
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    } finally {
+      inFlightPresenceJoin.delete(key);
     }
-    await setDoc(ref, payload);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
+  })();
+
+  inFlightPresenceJoin.set(key, task);
+  return task;
 }
 
 export async function updateOwnPresence(
@@ -173,11 +233,24 @@ export async function updateOwnPresence(
     >
   >
 ) {
+  if (!canUseFirestore() || auth.currentUser?.uid !== userId) return;
   const path = `rooms/${roomId}/presence/${userId}`;
+  const roomRef = doc(db, 'rooms', roomId);
+  const presenceRef = doc(db, 'rooms', roomId, 'presence', userId);
   try {
-    await updateDoc(doc(db, 'rooms', roomId, 'presence', userId), {
-      ...updates,
-      updatedAt: serverTimestamp(),
+    await runTransaction(db, async (tx) => {
+      const roomSnap = await tx.get(roomRef);
+      if (!roomSnap.exists() || roomSnap.data()?.status !== 'active') {
+        return;
+      }
+      const presenceSnap = await tx.get(presenceRef);
+      if (!presenceSnap.exists()) {
+        return;
+      }
+      tx.update(presenceRef, {
+        ...updates,
+        updatedAt: serverTimestamp(),
+      });
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -189,11 +262,24 @@ export async function hostUpdateParticipant(
   targetUserId: string,
   updates: Partial<Pick<RoomPresence, 'role' | 'kicked' | 'muteRequested' | 'breakoutRoom'>>
 ) {
+  if (!canUseFirestore()) return;
   const path = `rooms/${roomId}/presence/${targetUserId}`;
+  const roomRef = doc(db, 'rooms', roomId);
+  const presenceRef = doc(db, 'rooms', roomId, 'presence', targetUserId);
   try {
-    await updateDoc(doc(db, 'rooms', roomId, 'presence', targetUserId), {
-      ...updates,
-      updatedAt: serverTimestamp(),
+    await runTransaction(db, async (tx) => {
+      const roomSnap = await tx.get(roomRef);
+      if (!roomSnap.exists() || roomSnap.data()?.status !== 'active') {
+        return;
+      }
+      const presenceSnap = await tx.get(presenceRef);
+      if (!presenceSnap.exists()) {
+        return;
+      }
+      tx.update(presenceRef, {
+        ...updates,
+        updatedAt: serverTimestamp(),
+      });
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
@@ -201,6 +287,7 @@ export async function hostUpdateParticipant(
 }
 
 export async function heartbeatOwnPresence(roomId: string, userId: string) {
+  if (!canUseFirestore() || auth.currentUser?.uid !== userId) return;
   try {
     await updateDoc(doc(db, 'rooms', roomId, 'presence', userId), {
       updatedAt: serverTimestamp(),
@@ -211,6 +298,7 @@ export async function heartbeatOwnPresence(roomId: string, userId: string) {
 }
 
 export async function leaveRoomPresence(roomId: string, userId: string) {
+  if (!canUseFirestore()) return;
   const path = `rooms/${roomId}/presence/${userId}`;
   try {
     await deleteDoc(doc(db, 'rooms', roomId, 'presence', userId));
@@ -220,6 +308,7 @@ export async function leaveRoomPresence(roomId: string, userId: string) {
 }
 
 export async function removeOrphanedPresence(roomId: string, targetUserId: string) {
+  if (!canUseFirestore()) return;
   try {
     await deleteDoc(doc(db, 'rooms', roomId, 'presence', targetUserId));
   } catch {
@@ -228,6 +317,10 @@ export async function removeOrphanedPresence(roomId: string, targetUserId: strin
 }
 
 export function subscribePresence(roomId: string, onUpdate: (list: RoomPresence[]) => void) {
+  if (!canUseFirestore()) {
+    onUpdate([]);
+    return () => {};
+  }
   const path = `rooms/${roomId}/presence`;
   const q = query(collection(db, 'rooms', roomId, 'presence'), where('roomId', '==', roomId));
   return onSnapshot(
@@ -248,14 +341,19 @@ export async function sendRoomChat(
   body: string,
   messageType: 'text' | 'system' | 'ai_note' = 'text'
 ) {
+  if (!canUseFirestore() || auth.currentUser?.uid !== senderId) return;
+  const cleanBody = body.trim().slice(0, 2000);
+  if (!cleanBody) return;
   const messageId = makeDocId('msg');
   const path = `rooms/${roomId}/messages/${messageId}`;
   try {
+    const roomSnap = await getDoc(doc(db, 'rooms', roomId));
+    if (!roomSnap.exists() || roomSnap.data()?.status !== 'active') return;
     await setDoc(doc(db, 'rooms', roomId, 'messages', messageId), {
       roomId,
       senderId,
-      senderName: senderName.slice(0, 80),
-      body: body.trim().slice(0, 2000),
+      senderName: (senderName.trim() || 'Participant').slice(0, 80),
+      body: cleanBody,
       messageType,
       createdAt: serverTimestamp(),
     });
@@ -268,6 +366,10 @@ export function subscribeRoomMessages(
   roomId: string,
   onUpdate: (messages: RoomChatMessage[]) => void
 ) {
+  if (!canUseFirestore()) {
+    onUpdate([]);
+    return () => {};
+  }
   const path = `rooms/${roomId}/messages`;
   const q = query(
     collection(db, 'rooms', roomId, 'messages'),
@@ -311,16 +413,25 @@ export async function requestWaitingRoomEntry(
   userId: string,
   displayName: string
 ) {
+  if (!canUseFirestore() || auth.currentUser?.uid !== userId) return;
   const path = `rooms/${roomId}/waiting_room/${userId}`;
+  const roomRef = doc(db, 'rooms', roomId);
+  const reqRef = doc(db, 'rooms', roomId, 'waiting_room', userId);
   try {
-    await setDoc(doc(db, 'rooms', roomId, 'waiting_room', userId), {
-      roomId,
-      hostId,
-      userId,
-      displayName: displayName.slice(0, 80),
-      status: 'pending',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+    await runTransaction(db, async (tx) => {
+      const roomSnap = await tx.get(roomRef);
+      if (!roomSnap.exists() || roomSnap.data()?.status !== 'active') return;
+      const existingReq = await tx.get(reqRef);
+      if (existingReq.exists()) return;
+      tx.set(reqRef, {
+        roomId,
+        hostId: String(roomSnap.data()?.hostId || hostId),
+        userId,
+        displayName: (displayName.trim() || 'Participant').slice(0, 80),
+        status: 'pending',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
@@ -332,6 +443,7 @@ export async function resolveWaitingRoomRequest(
   userId: string,
   status: 'admitted' | 'denied'
 ) {
+  if (!canUseFirestore()) return;
   const path = `rooms/${roomId}/waiting_room/${userId}`;
   try {
     await updateDoc(doc(db, 'rooms', roomId, 'waiting_room', userId), {
@@ -348,6 +460,10 @@ export function subscribeWaitingRoom(
   hostId: string,
   onUpdate: (requests: WaitingRoomRequest[]) => void
 ) {
+  if (!canUseFirestore()) {
+    onUpdate([]);
+    return () => {};
+  }
   const path = `rooms/${roomId}/waiting_room`;
   const q = query(
     collection(db, 'rooms', roomId, 'waiting_room'),
@@ -375,6 +491,10 @@ export function subscribeOwnWaitingStatus(
   userId: string,
   onUpdate: (req: WaitingRoomRequest | null) => void
 ) {
+  if (!canUseFirestore()) {
+    onUpdate(null);
+    return () => {};
+  }
   const path = `rooms/${roomId}/waiting_room/${userId}`;
   return onSnapshot(
     doc(db, 'rooms', roomId, 'waiting_room', userId),
@@ -399,14 +519,17 @@ export async function createPoll(
   question: string,
   options: string[]
 ) {
+  if (!canUseFirestore() || auth.currentUser?.uid !== creatorId) return;
   const pollId = makeDocId('poll');
   const path = `rooms/${roomId}/polls/${pollId}`;
   const cleanOptions = options.map((o) => o.trim().slice(0, 120)).filter(Boolean).slice(0, 6);
   try {
+    const roomSnap = await getDoc(doc(db, 'rooms', roomId));
+    if (!roomSnap.exists() || roomSnap.data()?.status !== 'active') return;
     await setDoc(doc(db, 'rooms', roomId, 'polls', pollId), {
       roomId,
       creatorId,
-      creatorName: creatorName.slice(0, 80),
+      creatorName: (creatorName.trim() || 'Participant').slice(0, 80),
       question: question.trim().slice(0, 300),
       options: cleanOptions,
       votes: {},
@@ -426,6 +549,7 @@ export async function votePoll(
   userId: string,
   optionIndex: number
 ) {
+  if (!canUseFirestore()) return;
   const path = `rooms/${roomId}/polls/${pollId}`;
   try {
     await updateDoc(doc(db, 'rooms', roomId, 'polls', pollId), {
@@ -438,6 +562,7 @@ export async function votePoll(
 }
 
 export async function closePoll(roomId: string, pollId: string) {
+  if (!canUseFirestore()) return;
   const path = `rooms/${roomId}/polls/${pollId}`;
   try {
     await updateDoc(doc(db, 'rooms', roomId, 'polls', pollId), {
@@ -450,6 +575,10 @@ export async function closePoll(roomId: string, pollId: string) {
 }
 
 export function subscribePolls(roomId: string, onUpdate: (polls: RoomPoll[]) => void) {
+  if (!canUseFirestore()) {
+    onUpdate([]);
+    return () => {};
+  }
   const path = `rooms/${roomId}/polls`;
   const q = query(
     collection(db, 'rooms', roomId, 'polls'),
@@ -474,13 +603,16 @@ export async function askQuestion(
   authorName: string,
   text: string
 ) {
+  if (!canUseFirestore() || auth.currentUser?.uid !== authorId) return;
   const qId = makeDocId('qa');
   const path = `rooms/${roomId}/questions/${qId}`;
   try {
+    const roomSnap = await getDoc(doc(db, 'rooms', roomId));
+    if (!roomSnap.exists() || roomSnap.data()?.status !== 'active') return;
     await setDoc(doc(db, 'rooms', roomId, 'questions', qId), {
       roomId,
       authorId,
-      authorName: authorName.slice(0, 80),
+      authorName: (authorName.trim() || 'Participant').slice(0, 80),
       text: text.trim().slice(0, 600),
       upvoterIds: [],
       answered: false,
@@ -498,6 +630,7 @@ export async function toggleUpvoteQuestion(
   currentUpvoters: string[],
   userId: string
 ) {
+  if (!canUseFirestore()) return;
   const path = `rooms/${roomId}/questions/${questionId}`;
   const exists = currentUpvoters.includes(userId);
   const next = exists
@@ -514,6 +647,7 @@ export async function toggleUpvoteQuestion(
 }
 
 export async function markQuestionAnswered(roomId: string, questionId: string, answered: boolean) {
+  if (!canUseFirestore()) return;
   const path = `rooms/${roomId}/questions/${questionId}`;
   try {
     await updateDoc(doc(db, 'rooms', roomId, 'questions', questionId), {
@@ -526,6 +660,10 @@ export async function markQuestionAnswered(roomId: string, questionId: string, a
 }
 
 export function subscribeQuestions(roomId: string, onUpdate: (list: RoomQuestion[]) => void) {
+  if (!canUseFirestore()) {
+    onUpdate([]);
+    return () => {};
+  }
   const path = `rooms/${roomId}/questions`;
   const q = query(
     collection(db, 'rooms', roomId, 'questions'),
@@ -551,10 +689,12 @@ export async function addWhiteboardStroke(
   width: number,
   points: number[]
 ) {
-  if (points.length < 2) return;
+  if (!canUseFirestore() || auth.currentUser?.uid !== authorId || points.length < 2) return;
   const strokeId = makeDocId('wb');
   const path = `rooms/${roomId}/whiteboard/${strokeId}`;
   try {
+    const roomSnap = await getDoc(doc(db, 'rooms', roomId));
+    if (!roomSnap.exists() || roomSnap.data()?.status !== 'active') return;
     await setDoc(doc(db, 'rooms', roomId, 'whiteboard', strokeId), {
       roomId,
       authorId,
@@ -569,6 +709,7 @@ export async function addWhiteboardStroke(
 }
 
 export async function clearWhiteboard(roomId: string) {
+  if (!canUseFirestore()) return;
   const path = `rooms/${roomId}/whiteboard`;
   try {
     const q = query(collection(db, 'rooms', roomId, 'whiteboard'), where('roomId', '==', roomId));
@@ -582,6 +723,10 @@ export async function clearWhiteboard(roomId: string) {
 }
 
 export function subscribeWhiteboard(roomId: string, onUpdate: (strokes: WhiteboardStroke[]) => void) {
+  if (!canUseFirestore()) {
+    onUpdate([]);
+    return () => {};
+  }
   const path = `rooms/${roomId}/whiteboard`;
   const q = query(
     collection(db, 'rooms', roomId, 'whiteboard'),
@@ -607,9 +752,12 @@ export async function sendWebRtcSignal(input: {
   signalType: 'offer' | 'answer' | 'ice';
   payload: string;
 }) {
+  if (!canUseFirestore() || auth.currentUser?.uid !== input.fromUserId) return;
   const signalId = makeDocId('sig');
   const path = `rooms/${input.roomId}/signals/${signalId}`;
   try {
+    const roomSnap = await getDoc(doc(db, 'rooms', input.roomId));
+    if (!roomSnap.exists() || roomSnap.data()?.status !== 'active') return;
     await setDoc(doc(db, 'rooms', input.roomId, 'signals', signalId), {
       roomId: input.roomId,
       fromUserId: input.fromUserId,
@@ -633,6 +781,9 @@ export function subscribeIncomingWebRtcSignals(
     payload: string;
   }) => void
 ) {
+  if (!canUseFirestore()) {
+    return () => {};
+  }
   const path = `rooms/${roomId}/signals`;
   const q = query(
     collection(db, 'rooms', roomId, 'signals'),
