@@ -29,6 +29,7 @@
         "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "avatarUrl": { "type": "string", "maxLength": 500 },
+        "defaultAvatar": { "type": "string", "maxLength": 64 },
         "role": { "type": "string", "enum": ["host", "co_host", "participant"] },
         "isMuted": { "type": "boolean" },
         "cameraEnabled": { "type": "boolean" },
@@ -126,9 +127,27 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["fromUserId", "toUserId", "signalType", "payload", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "Public User Profile",
+      "description": "Real-time meeting display profile (name, avatar URL, default avatar) synced across active calls.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "avatarUrl": { "type": "string", "maxLength": 500 },
+        "defaultAvatar": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "fullName", "displayName", "updatedAt"]
     }
   },
   "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public real-time user profile for live avatar and name updates in meetings."
+    },
     "/rooms/{roomId}": {
       "schema": { "$ref": "#/entities/Room" },
       "description": "Active meeting room state and host controls."

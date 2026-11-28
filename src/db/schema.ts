@@ -12,15 +12,23 @@ import {
 } from 'drizzle-orm/pg-core';
 
 // 1. User profiles (keyed by Firebase Auth UID for zero-join ownership checks)
-export const profiles = pgTable('profiles', {
-  id: text('id').primaryKey(), // Firebase UID
-  fullName: text('full_name').notNull(),
-  email: text('email').notNull().unique(),
-  avatarUrl: text('avatar_url'),
-  personalMeetingCode: text('personal_meeting_code').notNull().unique(),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
-});
+export const profiles = pgTable(
+  'profiles',
+  {
+    id: text('id').primaryKey(), // Firebase UID
+    fullName: text('full_name').notNull(),
+    displayName: text('display_name'),
+    username: text('username'),
+    bio: text('bio').default('').notNull(),
+    email: text('email').notNull().unique(),
+    avatarUrl: text('avatar_url'),
+    defaultAvatar: text('default_avatar'),
+    personalMeetingCode: text('personal_meeting_code').notNull().unique(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('idx_profiles_username').on(table.username)]
+);
 
 // 2. Meetings
 export const meetings = pgTable(
@@ -229,6 +237,22 @@ export const userSettings = pgTable('user_settings', {
       autoMuteOnJoin: false,
       autoCamOffOnJoin: false,
       waitingRoomByDefault: false,
+    })
+    .notNull(),
+  meetingPreferences: jsonb('meeting_preferences')
+    .default({
+      defaultLayout: 'grid',
+      defaultPresenterMode: 'slides',
+      autoCaptionsOnJoin: false,
+      showConnectionIndicators: true,
+    })
+    .notNull(),
+  aiPreferences: jsonb('ai_preferences')
+    .default({
+      defaultAssistantRole: 'meeting_coach',
+      defaultAssistantSpeed: 'balanced',
+      recapVoice: 'Kore',
+      requireConsentPrompt: true,
     })
     .notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -6,6 +6,7 @@ import {
   CameraOff,
   CheckCircle2,
   Clock,
+  Loader2,
   Lock,
   Mic,
   MicOff,
@@ -13,18 +14,23 @@ import {
   Moon,
   RefreshCw,
   Shield,
-  Sparkles,
   Sun,
   Volume2,
+  Wand2,
 } from 'lucide-react';
-import { ConnectMeetLogo, VIRTUAL_BACKGROUNDS } from '../components/BrandLogo';
+import { ConnectMeetLogo } from '../components/BrandLogo';
+import { ParticipantAvatar } from '../components/ParticipantAvatar';
+import { VisualEffectsPanel } from '../components/VisualEffectsPanel';
 import { useApp } from '../context/AppContext';
 import { api } from '../lib/api';
 import {
   acquireLocalMedia,
   acquireScreenShareStream,
   createAudioLevelMonitor,
+  detachVideoElement,
   enumerateMediaDevices,
+  getLiveVideoTracks,
+  isDisplayMediaSupported,
   type MediaDevicesSnapshot,
 } from '../lib/mediaEngine';
 import {
@@ -32,10 +38,17 @@ import {
   requestWaitingRoomEntry,
   subscribeOwnWaitingStatus,
 } from '../lib/roomRealtime';
+import {
+  createDefaultVisualEffectsConfig,
+  getActiveEffectLabel,
+  isVisualEffectsActive,
+} from '../lib/visualEffectsCatalog';
+import { StandaloneVideoEffectsPipeline } from '../lib/visualEffectsEngine';
 import type {
-  BackgroundEffect,
   LobbyJoinConfig,
   MeetingRecord,
+  VisualEffectsConfig,
+  VisualEffectsStatus,
 } from '../types/connectmeet';
 
 interface PreJoinLobbyScreenProps {
@@ -54,11 +67,12 @@ export function PreJoinLobbyScreen({
   const { profile, settings, firebaseUser, theme, toggleTheme, pushToast } = useApp();
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const effectsPipelineRef = useRef<StandaloneVideoEffectsPipeline | null>(null);
 
   const isHost = firebaseUser?.uid === meeting.hostId;
 
   const [displayName, setDisplayName] = useState(
-    profile?.fullName || firebaseUser?.displayName || 'Participant'
+    profile?.displayName || profile?.fullName || firebaseUser?.displayName || 'Participant'
   );
   const [passcode, setPasscode] = useState(initialPasscode);
   const [cameraEnabled, setCameraEnabled] = useState(
@@ -70,7 +84,16 @@ export function PreJoinLobbyScreen({
   const [cameraDeviceId, setCameraDeviceId] = useState(settings?.cameraPreference || 'default');
   const [micDeviceId, setMicDeviceId] = useState(settings?.microphonePreference || 'default');
   const [speakerDeviceId, setSpeakerDeviceId] = useState(settings?.speakerPreference || 'default');
-  const [backgroundEffect, setBackgroundEffect] = useState<BackgroundEffect>('none');
+  const [visualEffects, setVisualEffects] = useState<VisualEffectsConfig>(() =>
+    createDefaultVisualEffectsConfig()
+  );
+  const [effectsStatus, setEffectsStatus] = useState<VisualEffectsStatus>({
+    state: 'idle',
+    delegate: null,
+    message: null,
+  });
+  const [effectsPanelOpen, setEffectsPanelOpen] = useState(false);
+
   const [devices, setDevices] = useState<MediaDevicesSnapshot>({
     cameras: [],
     microphones: [],
@@ -81,42 +104,186 @@ export function PreJoinLobbyScreen({
   const [joining, setJoining] = useState(false);
   const [waitingStatus, setWaitingStatus] = useState<'idle' | 'pending' | 'denied'>('idle');
   const [pendingScreenShare, setPendingScreenShare] = useState(false);
+  const [previewVideoStream, setPreviewVideoStream] = useState<MediaStream | null>(null);
+  const [previewVideoTrackKey, setPreviewVideoTrackKey] = useState<string>('');
+  const previewRequestIdRef = useRef(0);
+  const trackCleanupRef = useRef<(() => void) | null>(null);
+  const visualEffectsRef = useRef(visualEffects);
 
-  const stopPreview = () => {
+  useEffect(() => {
+    visualEffectsRef.current = visualEffects;
+  }, [visualEffects]);
+
+  const setPreviewVideoRef = useCallback((node: HTMLVideoElement | null) => {
+    if (!node && videoRef.current) {
+      detachVideoElement(videoRef.current);
+    }
+    videoRef.current = node;
+  }, []);
+
+  const applyProcessedPreviewStream = useCallback((processed: MediaStream | null) => {
+    const liveVideos = getLiveVideoTracks(processed);
+    if (liveVideos.length > 0) {
+      const nextKey = liveVideos
+        .map((t) => `${t.id}:${t.readyState}:${t.enabled ? 1 : 0}:${t.muted ? 1 : 0}`)
+        .join(',');
+      setPreviewVideoTrackKey((prevKey) => {
+        if (prevKey !== nextKey) {
+          setPreviewVideoStream(new MediaStream(liveVideos));
+        }
+        return nextKey;
+      });
+    } else {
+      detachVideoElement(videoRef.current);
+      setPreviewVideoStream(null);
+      setPreviewVideoTrackKey('');
+    }
+  }, []);
+
+  const stopPreview = useCallback(() => {
+    previewRequestIdRef.current += 1;
+    if (trackCleanupRef.current) {
+      trackCleanupRef.current();
+      trackCleanupRef.current = null;
+    }
+    if (effectsPipelineRef.current) {
+      effectsPipelineRef.current.destroy();
+      effectsPipelineRef.current = null;
+    }
+    detachVideoElement(videoRef.current);
+    setPreviewVideoStream(null);
+    setPreviewVideoTrackKey('');
     if (streamRef.current) {
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
-  };
+  }, []);
 
-  const loadPreview = async () => {
+  const loadPreview = useCallback(async () => {
     stopPreview();
+    const requestId = previewRequestIdRef.current;
     setMediaError(null);
+
     const { stream, error } = await acquireLocalMedia({
       video: cameraEnabled,
       audio: micEnabled,
       cameraDeviceId,
       micDeviceId,
     });
+
+    // Discard stale resolution if user toggled camera/device or left the lobby while awaiting
+    if (requestId !== previewRequestIdRef.current) {
+      stream?.getTracks().forEach((t) => t.stop());
+      return;
+    }
+
     if (error) {
       setMediaError(error);
     }
+
     streamRef.current = stream;
-    if (videoRef.current) {
-      videoRef.current.srcObject = stream;
+
+    const pipeline = new StandaloneVideoEffectsPipeline(visualEffectsRef.current, (st) => {
+      if (requestId === previewRequestIdRef.current) {
+        setEffectsStatus(st);
+      }
+    });
+    effectsPipelineRef.current = pipeline;
+
+    const syncPreviewVideoState = () => {
+      if (requestId !== previewRequestIdRef.current) return;
+      const liveVideos = getLiveVideoTracks(streamRef.current);
+      if (cameraEnabled && liveVideos.length > 0) {
+        const videoOnlyRaw = new MediaStream(liveVideos);
+        const processed = pipeline.setInputStream(videoOnlyRaw);
+        applyProcessedPreviewStream(processed);
+      } else {
+        pipeline.setInputStream(null);
+        detachVideoElement(videoRef.current);
+        setPreviewVideoStream(null);
+        setPreviewVideoTrackKey('');
+      }
+    };
+
+    if (stream) {
+      const videoTracks = stream.getVideoTracks();
+      const onTrackChanged = () => syncPreviewVideoState();
+      videoTracks.forEach((track) => {
+        track.addEventListener('mute', onTrackChanged);
+        track.addEventListener('unmute', onTrackChanged);
+        track.addEventListener('ended', onTrackChanged);
+      });
+      stream.addEventListener('removetrack', onTrackChanged);
+      stream.addEventListener('addtrack', onTrackChanged);
+      trackCleanupRef.current = () => {
+        videoTracks.forEach((track) => {
+          track.removeEventListener('mute', onTrackChanged);
+          track.removeEventListener('unmute', onTrackChanged);
+          track.removeEventListener('ended', onTrackChanged);
+        });
+        stream.removeEventListener('removetrack', onTrackChanged);
+        stream.removeEventListener('addtrack', onTrackChanged);
+      };
     }
+
+    syncPreviewVideoState();
+
     const devSnap = await enumerateMediaDevices().catch(() => ({
       cameras: [],
       microphones: [],
       speakers: [],
     }));
-    setDevices(devSnap);
-  };
+    if (requestId === previewRequestIdRef.current) {
+      setDevices(devSnap);
+    }
+  }, [
+    cameraEnabled,
+    micEnabled,
+    cameraDeviceId,
+    micDeviceId,
+    stopPreview,
+    applyProcessedPreviewStream,
+  ]);
 
   useEffect(() => {
     loadPreview();
-    return () => stopPreview();
-  }, [cameraEnabled, micEnabled, cameraDeviceId, micDeviceId]);
+    return () => {
+      stopPreview();
+    };
+  }, [loadPreview, stopPreview]);
+
+  // Live-update Visual Effects on the pre-join preview without re-acquiring the camera
+  useEffect(() => {
+    const pipeline = effectsPipelineRef.current;
+    if (!pipeline) return;
+    if (!cameraEnabled) {
+      pipeline.setInputStream(null);
+      return;
+    }
+    const processed = pipeline.updateConfig(visualEffects);
+    applyProcessedPreviewStream(processed);
+  }, [visualEffects, cameraEnabled, applyProcessedPreviewStream]);
+
+  const hasLivePreviewVideo = Boolean(
+    cameraEnabled && !mediaError && previewVideoStream && previewVideoTrackKey
+  );
+
+  // Synchronously bind or clear preview <video> srcObject before paint so no last-frame artifact remains
+  useLayoutEffect(() => {
+    const el = videoRef.current;
+    if (!el) return;
+    if (hasLivePreviewVideo && previewVideoStream) {
+      if (el.srcObject !== previewVideoStream) {
+        el.srcObject = previewVideoStream;
+      }
+      el.play().catch(() => {});
+    } else {
+      detachVideoElement(el);
+    }
+    return () => {
+      detachVideoElement(el);
+    };
+  }, [hasLivePreviewVideo, previewVideoStream, previewVideoTrackKey]);
 
   useEffect(() => {
     const cleanup = createAudioLevelMonitor(
@@ -124,22 +291,67 @@ export function PreJoinLobbyScreen({
       (lvl) => setAudioLevel(lvl)
     );
     return cleanup;
-  }, [micEnabled, mediaError, cameraEnabled, micDeviceId]);
+  }, [micEnabled, mediaError, cameraEnabled, micDeviceId, previewVideoTrackKey]);
 
-  // Listen for waiting room admission if guest asked to join
+  const admissionJoinTriggeredRef = useRef(false);
+
+  // Listen for waiting room admission via BOTH Firestore realtime AND server-authoritative polling
   useEffect(() => {
-    if (waitingStatus !== 'pending' || !firebaseUser) return;
+    if (waitingStatus !== 'pending' || !firebaseUser) {
+      admissionJoinTriggeredRef.current = false;
+      return;
+    }
+
+    let cancelled = false;
+
+    const handleAdmitted = () => {
+      if (cancelled || admissionJoinTriggeredRef.current) return;
+      admissionJoinTriggeredRef.current = true;
+      void completeJoin(pendingScreenShare, true);
+    };
+
+    const handleDenied = () => {
+      if (cancelled) return;
+      setWaitingStatus('denied');
+      pushToast('Host declined the join request', 'error');
+    };
+
     const unsub = subscribeOwnWaitingStatus(meeting.roomName, firebaseUser.uid, (req) => {
       if (!req) return;
       if (req.status === 'admitted') {
-        completeJoin(pendingScreenShare, true);
+        handleAdmitted();
       } else if (req.status === 'denied') {
-        setWaitingStatus('denied');
-        pushToast('Host declined the join request', 'error');
+        handleDenied();
       }
     });
-    return () => unsub();
-  }, [waitingStatus, firebaseUser, meeting.roomName, pendingScreenShare]);
+
+    const pollStatus = async () => {
+      if (cancelled || admissionJoinTriggeredRef.current) return;
+      try {
+        const res = await api.getWaitingRoomStatus(meeting.id);
+        if (cancelled) return;
+        if (res.status === 'admitted') {
+          handleAdmitted();
+        } else if (res.status === 'denied') {
+          handleDenied();
+        } else if (res.status === 'ended') {
+          setWaitingStatus('idle');
+          pushToast('Meeting ended', 'info', 'The host ended this meeting.');
+        }
+      } catch {
+        // Retry on next interval
+      }
+    };
+
+    void pollStatus();
+    const timer = window.setInterval(pollStatus, 2000);
+
+    return () => {
+      cancelled = true;
+      unsub();
+      window.clearInterval(timer);
+    };
+  }, [waitingStatus, firebaseUser, meeting.id, meeting.roomName, pendingScreenShare]);
 
   const completeJoin = async (
     startWithScreenShare: boolean,
@@ -168,7 +380,7 @@ export function PreJoinLobbyScreen({
         cameraDeviceId,
         micDeviceId,
         speakerDeviceId,
-        backgroundEffect,
+        visualEffects,
         startWithScreenShare,
         initialScreenStream,
         initialPresenterMode: 'slides',
@@ -179,6 +391,7 @@ export function PreJoinLobbyScreen({
       });
     } catch (err) {
       initialScreenStream?.getTracks().forEach((t) => t.stop());
+      admissionJoinTriggeredRef.current = false;
       pushToast('Cannot join meeting', 'error', err instanceof Error ? err.message : undefined);
       setWaitingStatus('idle');
     } finally {
@@ -192,24 +405,42 @@ export function PreJoinLobbyScreen({
       return;
     }
 
+    if (startWithScreenShare && !isDisplayMediaSupported()) {
+      pushToast(
+        'Mobile presentation available inside the call',
+        'info',
+        'Join the room first, then tap Present to share slides, photos, or your rear camera.'
+      );
+      startWithScreenShare = false;
+    }
+
     const needsApproval = !isHost && (meeting.isPrivate || meeting.isLocked);
     if (needsApproval && waitingStatus !== 'pending') {
       if (!firebaseUser) return;
       setPendingScreenShare(startWithScreenShare);
       setWaitingStatus('pending');
       try {
-        await requestWaitingRoomEntry(
+        // Authoritative backend waiting room request (works even if host is still joining or email unverified)
+        const serverRes = await api.requestWaitingRoom(meeting.id, {
+          displayName: displayName.trim(),
+        });
+        // Best-effort mirror to Firestore for real-time sub-second updates
+        requestWaitingRoomEntry(
           meeting.roomName,
           meeting.hostId,
           firebaseUser.uid,
           displayName.trim()
-        );
+        ).catch(() => {});
+
+        if (serverRes.request.status === 'admitted') {
+          await completeJoin(startWithScreenShare, true);
+          return;
+        }
+
         pushToast(
           'Waiting for host approval',
           'info',
-          startWithScreenShare
-            ? 'Once admitted, click Share Screen in the call toolbar to start presenting.'
-            : undefined
+          'Your join request has been sent to the host.'
         );
       } catch (err) {
         setWaitingStatus('idle');
@@ -246,7 +477,8 @@ export function PreJoinLobbyScreen({
     await completeJoin(startWithScreenShare, false, capturedScreen);
   };
 
-  const activeVirtualBg = VIRTUAL_BACKGROUNDS.find((b) => b.id === backgroundEffect);
+  const effectActive = cameraEnabled && isVisualEffectsActive(visualEffects);
+  const activeEffectLabel = getActiveEffectLabel(visualEffects);
 
   return (
     <div className="min-h-screen meetup-canvas text-[#0f2350] dark:text-[#dae2fd] flex flex-col">
@@ -259,7 +491,11 @@ export function PreJoinLobbyScreen({
             aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
             className="flex h-9 w-9 items-center justify-center rounded-full border border-[#0f2350]/10 dark:border-white/10 bg-white dark:bg-[#131b2e] text-slate-700 dark:text-slate-200 shadow-2xs dark:shadow-none hover:bg-[#edf2f9] dark:hover:bg-[#1e2942] transition-colors cursor-pointer"
           >
-            {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-[#0f2350]" />}
+            {theme === 'dark' ? (
+              <Sun className="h-4 w-4 text-amber-400" />
+            ) : (
+              <Moon className="h-4 w-4 text-[#0f2350]" />
+            )}
           </button>
           <button
             type="button"
@@ -275,40 +511,32 @@ export function PreJoinLobbyScreen({
         </div>
       </header>
 
-      <main className="flex-1 mx-auto w-full max-w-6xl px-6 py-8 lg:py-12 flex items-center">
+      <main className="flex-1 mx-auto w-full max-w-6xl px-6 py-8 lg:py-10 flex items-center">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 w-full items-start">
-          {/* Left: Live Video Preview & Controls */}
+          {/* Left: Live AI-Processed Video Preview & Controls */}
           <div className="lg:col-span-7 space-y-4">
             <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-[#0f2350]/12 dark:border-white/10 bg-[#0f172a] shadow-lg shadow-[#0f2350]/12 dark:shadow-none">
-              {activeVirtualBg && (
-                <img
-                  src={activeVirtualBg.url}
-                  alt={activeVirtualBg.label}
-                  referrerPolicy="no-referrer"
-                  className="absolute inset-0 h-full w-full object-cover opacity-85"
-                />
-              )}
-
-              {cameraEnabled && !mediaError ? (
+              {hasLivePreviewVideo ? (
                 <video
-                  ref={videoRef}
+                  key={previewVideoTrackKey}
+                  ref={setPreviewVideoRef}
                   autoPlay
                   playsInline
                   muted
-                  className={`relative z-10 h-full w-full object-cover scale-x-[-1] transition-all ${
-                    backgroundEffect === 'blur'
-                      ? 'blur-[2px]'
-                      : activeVirtualBg
-                        ? 'opacity-90 mix-blend-normal'
-                        : ''
-                  }`}
+                  className="relative z-10 h-full w-full object-cover scale-x-[-1]"
                 />
               ) : (
-                <div className="relative z-10 flex h-full w-full flex-col items-center justify-center bg-[#131b2e]/90 p-6 text-center">
-                  <div className="flex h-20 w-20 items-center justify-center rounded-full bg-gradient-to-br from-[#2563eb] to-[#7c3aed] text-2xl font-bold text-white mb-3">
-                    {displayName.slice(0, 2).toUpperCase()}
+                <div className="relative z-10 flex h-full w-full flex-col items-center justify-center bg-gradient-to-b from-[#162038] via-[#11192d] to-[#0d1425] p-6 text-center">
+                  <div className="mb-3">
+                    <ParticipantAvatar
+                      name={displayName || 'Participant'}
+                      userId={firebaseUser?.uid}
+                      avatarUrl={profile?.avatarUrl}
+                      defaultAvatar={profile?.defaultAvatar}
+                      size="xl"
+                    />
                   </div>
-                  <p className="text-sm font-medium text-white">
+                  <p className="text-sm font-semibold text-white">
                     {mediaError ? 'Camera preview unavailable' : 'Camera is turned off'}
                   </p>
                   {mediaError && (
@@ -317,10 +545,18 @@ export function PreJoinLobbyScreen({
                 </div>
               )}
 
+              {/* Top-left AI Status Indicator while model initializes */}
+              {cameraEnabled && effectsStatus.state === 'loading' && (
+                <div className="absolute top-3.5 left-3.5 z-20 inline-flex items-center gap-2 rounded-full bg-slate-950/80 backdrop-blur-md border border-[#2563eb]/40 px-3 py-1.5 text-xs font-medium text-blue-100">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#60a5fa]" />
+                  <span>Preparing AI Background Effects...</span>
+                </div>
+              )}
+
               {/* Bottom Scrim & Live Mic Meter + Media Toggle Buttons */}
               <div className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/80 via-black/35 to-transparent p-5 flex items-end justify-between gap-4">
-                <div className="flex items-center gap-2.5">
-                  <span className="rounded-full bg-slate-900/75 backdrop-blur-md px-3 py-1 text-xs font-medium text-white border border-white/10">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="rounded-full bg-slate-900/75 backdrop-blur-md px-3 py-1 text-xs font-medium text-white border border-white/10 truncate max-w-[180px]">
                     {displayName || 'Participant'}
                   </span>
                   {micEnabled && (
@@ -334,19 +570,22 @@ export function PreJoinLobbyScreen({
                           className={`w-1 rounded-full transition-all duration-75 ${
                             audioLevel >= thresh ? 'bg-[#10b981]' : 'bg-white/25'
                           }`}
-                          style={{ height: `${Math.min(100, Math.max(25, audioLevel * 180 + idx * 14))}%` }}
+                          style={{
+                            height: `${Math.min(100, Math.max(25, audioLevel * 180 + idx * 14))}%`,
+                          }}
                         />
                       ))}
                     </div>
                   )}
                 </div>
 
-                <div className="flex items-center gap-2.5">
+                <div className="flex items-center gap-2.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => setMicEnabled((v) => !v)}
                     aria-label={micEnabled ? 'Mute microphone' : 'Unmute microphone'}
-                    className={`flex h-12 w-12 items-center justify-center rounded-full transition-colors cursor-pointer ${
+                    title={micEnabled ? 'Mute microphone' : 'Unmute microphone'}
+                    className={`flex h-11 w-11 sm:h-12 sm:w-12 items-center justify-center rounded-full transition-colors cursor-pointer ${
                       micEnabled
                         ? 'bg-white/15 backdrop-blur-md text-white hover:bg-white/25 border border-white/15'
                         : 'bg-[#ef4444] text-white hover:bg-rose-600'
@@ -358,13 +597,35 @@ export function PreJoinLobbyScreen({
                     type="button"
                     onClick={() => setCameraEnabled((v) => !v)}
                     aria-label={cameraEnabled ? 'Turn camera off' : 'Turn camera on'}
-                    className={`flex h-12 w-12 items-center justify-center rounded-full transition-colors cursor-pointer ${
+                    title={cameraEnabled ? 'Turn camera off' : 'Turn camera on'}
+                    className={`flex h-11 w-11 sm:h-12 sm:w-12 items-center justify-center rounded-full transition-colors cursor-pointer ${
                       cameraEnabled
                         ? 'bg-white/15 backdrop-blur-md text-white hover:bg-white/25 border border-white/15'
                         : 'bg-[#ef4444] text-white hover:bg-rose-600'
                     }`}
                   >
-                    {cameraEnabled ? <Camera className="h-5 w-5" /> : <CameraOff className="h-5 w-5" />}
+                    {cameraEnabled ? (
+                      <Camera className="h-5 w-5" />
+                    ) : (
+                      <CameraOff className="h-5 w-5" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEffectsPanelOpen((v) => !v)}
+                    aria-label="Visual Effects"
+                    title="Visual Effects & Virtual Backgrounds"
+                    className={`relative inline-flex h-11 sm:h-12 items-center gap-2 rounded-full px-3.5 sm:px-4 text-xs font-semibold transition-colors cursor-pointer ${
+                      effectsPanelOpen || effectActive
+                        ? 'bg-[#2563eb] text-white hover:bg-blue-600 border border-blue-400/40'
+                        : 'bg-white/15 backdrop-blur-md text-white hover:bg-white/25 border border-white/15'
+                    }`}
+                  >
+                    <Wand2 className="h-4 w-4 shrink-0" />
+                    <span className="hidden sm:inline">Visual Effects</span>
+                    {effectActive && !effectsPanelOpen && (
+                      <span className="h-2 w-2 rounded-full bg-emerald-300" aria-hidden="true" />
+                    )}
                   </button>
                 </div>
               </div>
@@ -387,35 +648,43 @@ export function PreJoinLobbyScreen({
               </div>
             )}
 
-            {/* Background Blur & Virtual Backgrounds */}
-            <div className="rounded-2xl surface-card p-4 space-y-3">
-              <div className="flex items-center gap-2 text-xs font-semibold text-[#0f2350] dark:text-slate-200">
-                <Sparkles className="h-3.5 w-3.5 text-[#0891b2] dark:text-[#7c3aed]" />
-                Visual Effects & Virtual Backgrounds
+            {/* Collapsible AI Visual Effects & Virtual Backgrounds Panel */}
+            {effectsPanelOpen ? (
+              <VisualEffectsPanel
+                config={visualEffects}
+                status={effectsStatus}
+                cameraEnabled={cameraEnabled}
+                variant="lobby"
+                onChange={setVisualEffects}
+                onRetry={() => effectsPipelineRef.current?.retry()}
+                onClose={() => setEffectsPanelOpen(false)}
+              />
+            ) : (
+              <div className="rounded-2xl surface-card px-4 py-3 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#2563eb]/12 text-[#2563eb] dark:text-[#93c5fd] shrink-0">
+                    <Wand2 className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-[#0f2350] dark:text-white">
+                      Visual Effects & Virtual Backgrounds
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                      {cameraEnabled
+                        ? `Current effect: ${activeEffectLabel}`
+                        : 'Turn on camera to preview blur or virtual backgrounds'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setEffectsPanelOpen(true)}
+                  className="rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-white/6 hover:bg-[#edf2f9] dark:hover:bg-white/12 px-3.5 py-1.5 text-xs font-semibold text-[#0f2350] dark:text-white transition-colors shrink-0 cursor-pointer"
+                >
+                  Configure
+                </button>
               </div>
-              <div className="flex flex-wrap gap-2">
-                {(
-                  [
-                    ['none', 'None'],
-                    ['blur', 'Soft Blur'],
-                    ...VIRTUAL_BACKGROUNDS.map((b) => [b.id, b.label] as const),
-                  ] as Array<[BackgroundEffect, string]>
-                ).map(([effectId, label]) => (
-                  <button
-                    key={effectId}
-                    type="button"
-                    onClick={() => setBackgroundEffect(effectId)}
-                    className={`rounded-full px-3.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
-                      backgroundEffect === effectId
-                        ? 'bg-[#2563eb] text-white shadow-xs'
-                        : 'border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-transparent text-slate-700 dark:text-slate-300 hover:bg-[#edf2f9] dark:hover:bg-white/5'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
+            )}
 
             {/* Hardware Device Selectors */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -429,7 +698,9 @@ export function PreJoinLobbyScreen({
                   onChange={(e) => setCameraDeviceId(e.target.value)}
                   className="w-full bg-transparent text-xs font-medium text-[#0f2350] dark:text-white focus:outline-none truncate"
                 >
-                  <option value="default" className="dark:bg-[#131b2e]">Default Camera</option>
+                  <option value="default" className="dark:bg-[#131b2e]">
+                    Default Camera
+                  </option>
                   {devices.cameras.map((d, idx) => (
                     <option key={d.deviceId || idx} value={d.deviceId} className="dark:bg-[#131b2e]">
                       {d.label || `Camera ${idx + 1}`}
@@ -448,7 +719,9 @@ export function PreJoinLobbyScreen({
                   onChange={(e) => setMicDeviceId(e.target.value)}
                   className="w-full bg-transparent text-xs font-medium text-[#0f2350] dark:text-white focus:outline-none truncate"
                 >
-                  <option value="default" className="dark:bg-[#131b2e]">Default Microphone</option>
+                  <option value="default" className="dark:bg-[#131b2e]">
+                    Default Microphone
+                  </option>
                   {devices.microphones.map((d, idx) => (
                     <option key={d.deviceId || idx} value={d.deviceId} className="dark:bg-[#131b2e]">
                       {d.label || `Microphone ${idx + 1}`}
@@ -467,7 +740,9 @@ export function PreJoinLobbyScreen({
                   onChange={(e) => setSpeakerDeviceId(e.target.value)}
                   className="w-full bg-transparent text-xs font-medium text-[#0f2350] dark:text-white focus:outline-none truncate"
                 >
-                  <option value="default" className="dark:bg-[#131b2e]">Default Speaker</option>
+                  <option value="default" className="dark:bg-[#131b2e]">
+                    Default Speaker
+                  </option>
                   {devices.speakers.map((d, idx) => (
                     <option key={d.deviceId || idx} value={d.deviceId} className="dark:bg-[#131b2e]">
                       {d.label || `Speaker ${idx + 1}`}
@@ -497,7 +772,11 @@ export function PreJoinLobbyScreen({
                 <span aria-hidden="true">·</span>
                 <span className="inline-flex items-center gap-1">
                   <Shield className="h-3.5 w-3.5 text-emerald-500" />
-                  {isHost ? 'You are the host' : meeting.isPrivate ? 'Waiting room active' : 'Ready to join'}
+                  {isHost
+                    ? 'You are the host'
+                    : meeting.isPrivate
+                      ? 'Waiting room active'
+                      : 'Ready to join'}
                 </span>
               </div>
             </div>
@@ -534,14 +813,21 @@ export function PreJoinLobbyScreen({
             </div>
 
             {waitingStatus === 'pending' ? (
-              <div className="rounded-xl border border-[#2563eb]/30 bg-[#2563eb]/10 p-4 text-center space-y-2">
+              <div className="rounded-xl border border-[#2563eb]/30 bg-[#2563eb]/10 p-4 text-center space-y-2.5">
                 <Clock className="h-6 w-6 mx-auto text-[#2563eb] animate-pulse" />
                 <p className="text-sm font-semibold text-slate-900 dark:text-white">
                   Waiting for host to admit you...
                 </p>
                 <p className="text-xs text-slate-600 dark:text-slate-300">
-                  You will automatically enter the room once the host approves your request.
+                  The host has been notified. You will enter automatically as soon as they approve your request.
                 </p>
+                <button
+                  type="button"
+                  onClick={() => setWaitingStatus('idle')}
+                  className="text-xs font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white underline cursor-pointer"
+                >
+                  Cancel request
+                </button>
               </div>
             ) : waitingStatus === 'denied' ? (
               <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-4 text-center space-y-2">

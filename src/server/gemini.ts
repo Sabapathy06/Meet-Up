@@ -284,6 +284,24 @@ export async function sendAssistantChatMessage(input: {
   return { reply, model };
 }
 
+function getLiveAiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error(
+      'GEMINI_API_KEY is not configured. Configure it in Settings > Secrets to use AI features.'
+    );
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      apiVersion: 'v1beta',
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
 export function attachGeminiLiveBridge(httpServer: HttpServer) {
   const wss = new WebSocketServer({ noServer: true });
 
@@ -317,9 +335,27 @@ export function attachGeminiLiveBridge(httpServer: HttpServer) {
     }
 
     let liveSession: Awaited<ReturnType<GoogleGenAI['live']['connect']>> | null = null;
+    let clientClosed = false;
+    let errorReported = false;
+
+    const sendErrorOnce = (message: string) => {
+      if (errorReported || clientClosed || clientWs.readyState !== WebSocket.OPEN) return;
+      errorReported = true;
+      clientWs.send(JSON.stringify({ error: message }));
+    };
+
+    clientWs.on('close', () => {
+      clientClosed = true;
+      try {
+        liveSession?.close();
+      } catch {
+        // Ignore close errors on teardown
+      }
+      liveSession = null;
+    });
 
     try {
-      const ai = getAiClient();
+      const ai = getLiveAiClient();
       const validVoice = ['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr'].includes(voice)
         ? voice
         : 'Zephyr';
@@ -337,12 +373,10 @@ export function attachGeminiLiveBridge(httpServer: HttpServer) {
         },
         callbacks: {
           onopen: () => {
-            if (clientWs.readyState === WebSocket.OPEN) {
-              clientWs.send(JSON.stringify({ status: 'connected' }));
-            }
+            // Wait until connect() resolves (after setupComplete) before signaling client to stream PCM audio
           },
           onmessage: (message: LiveServerMessage) => {
-            if (clientWs.readyState !== WebSocket.OPEN) return;
+            if (clientClosed || clientWs.readyState !== WebSocket.OPEN) return;
             const content = message.serverContent;
             if (content?.inputTranscription?.text) {
               clientWs.send(JSON.stringify({ inputTranscript: content.inputTranscription.text }));
@@ -366,39 +400,44 @@ export function attachGeminiLiveBridge(httpServer: HttpServer) {
           },
           onerror: (err: unknown) => {
             console.error('Gemini Live session error:', err);
-            if (clientWs.readyState === WebSocket.OPEN) {
-              clientWs.send(
-                JSON.stringify({
-                  error: err instanceof Error ? err.message : 'Live AI connection error.',
-                })
-              );
-            }
+            sendErrorOnce(err instanceof Error ? err.message : 'Live AI connection error.');
           },
           onclose: () => {
-            if (clientWs.readyState === WebSocket.OPEN) {
+            if (!clientClosed && clientWs.readyState === WebSocket.OPEN) {
               clientWs.send(JSON.stringify({ status: 'closed' }));
             }
           },
         },
       });
+
+      if (clientClosed) {
+        try {
+          liveSession.close();
+        } catch {
+          // Ignore teardown error
+        }
+        liveSession = null;
+        return;
+      }
+
+      if (clientWs.readyState === WebSocket.OPEN) {
+        clientWs.send(JSON.stringify({ status: 'connected' }));
+      }
     } catch (error) {
       console.error('Failed to connect Gemini Live:', error);
+      sendErrorOnce(
+        error instanceof Error
+          ? error.message
+          : 'Unable to connect to Gemini Live voice session.'
+      );
       if (clientWs.readyState === WebSocket.OPEN) {
-        clientWs.send(
-          JSON.stringify({
-            error:
-              error instanceof Error
-                ? error.message
-                : 'Unable to connect to Gemini Live voice session.',
-          })
-        );
         clientWs.close();
       }
       return;
     }
 
     clientWs.on('message', (raw) => {
-      if (!liveSession) return;
+      if (!liveSession || clientClosed) return;
       try {
         const parsed = JSON.parse(raw.toString()) as {
           audio?: string;
@@ -415,14 +454,6 @@ export function attachGeminiLiveBridge(httpServer: HttpServer) {
         }
       } catch (err) {
         console.error('Failed to forward Live API message:', err);
-      }
-    });
-
-    clientWs.on('close', () => {
-      try {
-        liveSession?.close();
-      } catch {
-        // Ignore close errors on teardown
       }
     });
   });

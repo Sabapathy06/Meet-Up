@@ -1,5 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { createServer as createViteServer } from 'vite';
@@ -11,12 +13,15 @@ import {
   createScheduledMeeting,
   deleteRecordingRecord,
   deleteScheduledMeeting,
+  findProfileByEmail,
   getMeetingByCode,
   getMeetingById,
   getMeetingByRoomName,
   getOrCreateProfile,
+  getProfilesByIds,
   getProfileWithSettings,
   getRecordingByEgressId,
+  getRecordingById,
   isUserMeetingMember,
   listActiveMeetingParticipants,
   listMeetingInvitations,
@@ -33,6 +38,7 @@ import {
   saveMeetingFeedback,
   saveMeetingSummary,
   saveMessageToDb,
+  transferMeetingHost,
   updateMeeting,
   updateProfile,
   updateScheduledMeeting,
@@ -64,6 +70,142 @@ import {
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
+
+// Confined persistent directory for validated user profile avatars & session recordings
+const AVATAR_UPLOAD_DIR = path.resolve(process.cwd(), 'uploads', 'avatars');
+const RECORDING_UPLOAD_DIR = path.resolve(process.cwd(), 'uploads', 'recordings');
+const MAX_AVATAR_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_RECORDING_BYTES = 100 * 1024 * 1024; // 100 MB
+const SAFE_AVATAR_FILENAME_RE = /^[a-zA-Z0-9_-]+\.(jpg|png|webp)$/;
+const SAFE_RECORDING_FILENAME_RE = /^[a-zA-Z0-9_-]+\.(webm|mp4)$/;
+const ALLOWED_DEFAULT_AVATARS = new Set([
+  'aurora-blue',
+  'emerald-pulse',
+  'violet-orbit',
+  'amber-glow',
+  'rose-prism',
+  'cyan-wave',
+]);
+
+try {
+  fs.mkdirSync(AVATAR_UPLOAD_DIR, { recursive: true });
+  fs.mkdirSync(RECORDING_UPLOAD_DIR, { recursive: true });
+} catch (err) {
+  console.warn('Could not pre-create upload directories:', err);
+}
+
+function detectValidatedVideoType(buf: Buffer): { ext: 'webm' | 'mp4'; mime: string } | null {
+  if (!buf || buf.length < 12) return null;
+  // WebM / Matroska EBML header: 1A 45 DF A3
+  if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+    return { ext: 'webm', mime: 'video/webm' };
+  }
+  // ISO BMFF / MP4: bytes 4..8 === 'ftyp'
+  if (buf.subarray(4, 8).toString('ascii') === 'ftyp') {
+    return { ext: 'mp4', mime: 'video/mp4' };
+  }
+  return null;
+}
+
+function removeConfinedRecordingFile(storagePath?: string | null): void {
+  if (!storagePath || !SAFE_RECORDING_FILENAME_RE.test(storagePath)) return;
+  const resolved = path.resolve(RECORDING_UPLOAD_DIR, storagePath);
+  if (!resolved.startsWith(`${RECORDING_UPLOAD_DIR}${path.sep}`)) return;
+  try {
+    if (fs.existsSync(resolved)) {
+      fs.unlinkSync(resolved);
+    }
+  } catch (err) {
+    console.warn('Failed to remove local recording file:', err);
+  }
+}
+
+function getPublicAppBaseUrl(req: express.Request): string {
+  const configured = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (configured && /^https?:\/\//i.test(configured)) {
+    return configured;
+  }
+  const origin = (req.get('origin') || '').trim().replace(/\/+$/, '');
+  if (origin && /^https?:\/\//i.test(origin)) {
+    return origin;
+  }
+  const protoHeader = (req.get('x-forwarded-proto') || req.protocol || 'https')
+    .split(',')[0]
+    .trim();
+  const hostHeader = (req.get('x-forwarded-host') || req.get('host') || `localhost:${PORT}`)
+    .split(',')[0]
+    .trim();
+  return `${protoHeader}://${hostHeader}`;
+}
+
+interface ServerWaitingRoomEntry {
+  id: string;
+  meetingId: string;
+  roomId: string;
+  userId: string;
+  displayName: string;
+  avatarUrl: string | null;
+  defaultAvatar: string | null;
+  status: 'pending' | 'admitted' | 'denied';
+  requestedAt: number;
+  updatedAt: number;
+}
+
+// Server-authoritative waiting room map: meetingId -> (userId -> entry)
+const waitingRoomByMeeting = new Map<string, Map<string, ServerWaitingRoomEntry>>();
+
+function getWaitingRoomBucket(meetingId: string): Map<string, ServerWaitingRoomEntry> {
+  let bucket = waitingRoomByMeeting.get(meetingId);
+  if (!bucket) {
+    bucket = new Map();
+    waitingRoomByMeeting.set(meetingId, bucket);
+  }
+  return bucket;
+}
+
+function detectValidatedImageType(buf: Buffer): { ext: 'jpg' | 'png' | 'webp'; mime: string } | null {
+  if (!buf || buf.length < 12) return null;
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { ext: 'jpg', mime: 'image/jpeg' };
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return { ext: 'png', mime: 'image/png' };
+  }
+  // WebP: RIFF....WEBP
+  if (
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return { ext: 'webp', mime: 'image/webp' };
+  }
+  return null;
+}
+
+function safeUidPrefix(uid: string): string {
+  return uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) || 'user';
+}
+
+function removeOwnedLocalAvatar(uid: string, avatarUrl?: string | null): void {
+  if (!avatarUrl || !avatarUrl.startsWith('/api/uploads/avatars/')) return;
+  const filename = avatarUrl.slice('/api/uploads/avatars/'.length);
+  if (!SAFE_AVATAR_FILENAME_RE.test(filename)) return;
+  const expectedPrefix = `${safeUidPrefix(uid)}-`;
+  if (!filename.startsWith(expectedPrefix)) return;
+  const resolved = path.resolve(AVATAR_UPLOAD_DIR, filename);
+  if (!resolved.startsWith(AVATAR_UPLOAD_DIR + path.sep)) return;
+  fs.promises.unlink(resolved).catch(() => {});
+}
 
 interface ActiveSessionRecord {
   meetingId: string;
@@ -212,6 +354,113 @@ async function bootstrap() {
     res.json(getIntegrationsStatus());
   });
 
+  // Serve uploaded user avatars with strict path-confinement and content-type headers
+  app.get('/api/uploads/avatars/:filename', (req, res) => {
+    const filename = req.params.filename || '';
+    if (!SAFE_AVATAR_FILENAME_RE.test(filename)) {
+      res.status(400).json({ error: 'Invalid avatar filename.' });
+      return;
+    }
+    const resolved = path.resolve(AVATAR_UPLOAD_DIR, filename);
+    if (!resolved.startsWith(AVATAR_UPLOAD_DIR + path.sep)) {
+      res.status(403).json({ error: 'Forbidden.' });
+      return;
+    }
+    if (!fs.existsSync(resolved)) {
+      res.status(404).json({ error: 'Avatar not found.' });
+      return;
+    }
+    const ext = path.extname(filename).toLowerCase();
+    const mime =
+      ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+    res.setHeader('Content-Type', mime);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.sendFile(resolved);
+  });
+
+  // Upload authenticated user's profile picture (binary upload with real progress + magic-byte validation)
+  app.post(
+    '/api/profile/photo',
+    requireAuth,
+    express.raw({
+      type: ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'],
+      limit: MAX_AVATAR_BYTES,
+    }),
+    async (req: AuthRequest, res) => {
+      try {
+        const uid = req.user!.uid;
+        if (!checkRateLimit(`avatar-upload:${uid}`, 20, 60_000)) {
+          res.status(429).json({ error: 'Too many photo uploads. Please wait a minute.' });
+          return;
+        }
+        const buf = Buffer.isBuffer(req.body) ? req.body : null;
+        if (!buf || buf.length === 0) {
+          res.status(400).json({ error: 'Please select a valid JPG, PNG, or WebP image.' });
+          return;
+        }
+        if (buf.length > MAX_AVATAR_BYTES) {
+          res.status(413).json({ error: 'Profile image must be 5 MB or smaller.' });
+          return;
+        }
+        const detected = detectValidatedImageType(buf);
+        if (!detected) {
+          res.status(400).json({
+            error: 'Unsupported or corrupted image file. Only JPG, PNG, and WebP images are allowed.',
+          });
+          return;
+        }
+
+        await fs.promises.mkdir(AVATAR_UPLOAD_DIR, { recursive: true });
+        const filename = `${safeUidPrefix(uid)}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${detected.ext}`;
+        const resolved = path.resolve(AVATAR_UPLOAD_DIR, filename);
+        if (!resolved.startsWith(AVATAR_UPLOAD_DIR + path.sep)) {
+          res.status(400).json({ error: 'Invalid upload destination.' });
+          return;
+        }
+
+        const existingData = await getProfileWithSettings(uid);
+        const previousAvatarUrl = existingData.profile?.avatarUrl || null;
+
+        await fs.promises.writeFile(resolved, buf);
+        const avatarUrl = `/api/uploads/avatars/${filename}`;
+
+        const email = req.user!.email || `${uid}@meetup.local`;
+        await getOrCreateProfile(uid, email, req.user!.name, avatarUrl);
+        const updated = await updateProfile(uid, { avatarUrl });
+
+        if (previousAvatarUrl && previousAvatarUrl !== avatarUrl) {
+          removeOwnedLocalAvatar(uid, previousAvatarUrl);
+        }
+
+        res.json({ avatarUrl, profile: updated });
+      } catch (error: unknown) {
+        console.error('Avatar upload failed:', error);
+        res.status(500).json({
+          error: error instanceof Error ? error.message : 'Failed to upload profile photo.',
+        });
+      }
+    }
+  );
+
+  // Remove authenticated user's profile picture
+  app.delete('/api/profile/photo', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const existingData = await getProfileWithSettings(uid);
+      const previousAvatarUrl = existingData.profile?.avatarUrl || null;
+      const updated = await updateProfile(uid, { avatarUrl: null });
+      if (previousAvatarUrl) {
+        removeOwnedLocalAvatar(uid, previousAvatarUrl);
+      }
+      res.json({ profile: updated });
+    } catch (error: unknown) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Failed to remove profile photo.',
+      });
+    }
+  });
+
   // Sync & fetch authenticated user profile + settings
   app.get('/api/profile', requireAuth, async (req: AuthRequest, res) => {
     try {
@@ -228,22 +477,96 @@ async function bootstrap() {
   app.put('/api/profile', requireAuth, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
-      const { fullName, avatarUrl } = req.body as { fullName?: string; avatarUrl?: string | null };
-      if (fullName !== undefined && (typeof fullName !== 'string' || fullName.trim().length < 1 || fullName.length > 80)) {
+      const { fullName, displayName, username, bio, avatarUrl, defaultAvatar } = req.body as {
+        fullName?: string;
+        displayName?: string | null;
+        username?: string | null;
+        bio?: string;
+        avatarUrl?: string | null;
+        defaultAvatar?: string | null;
+      };
+
+      if (
+        fullName !== undefined &&
+        (typeof fullName !== 'string' || fullName.trim().length < 1 || fullName.trim().length > 80)
+      ) {
         res.status(400).json({ error: 'Full name must be between 1 and 80 characters.' });
         return;
       }
-      if (avatarUrl && typeof avatarUrl === 'string' && !/^https?:\/\//i.test(avatarUrl) && !avatarUrl.startsWith('/')) {
-        res.status(400).json({ error: 'Avatar URL must use http(s) or a valid asset path.' });
+      if (
+        displayName !== undefined &&
+        displayName !== null &&
+        (typeof displayName !== 'string' || displayName.trim().length < 1 || displayName.trim().length > 80)
+      ) {
+        res.status(400).json({ error: 'Display name must be between 1 and 80 characters.' });
         return;
       }
+      if (username !== undefined && username !== null && username !== '') {
+        if (typeof username !== 'string' || !/^[a-zA-Z0-9_.-]{3,30}$/.test(username.trim())) {
+          res.status(400).json({
+            error: 'Username must be 3–30 characters using letters, numbers, dots, underscores, or hyphens.',
+          });
+          return;
+        }
+      }
+      if (bio !== undefined && (typeof bio !== 'string' || bio.length > 240)) {
+        res.status(400).json({ error: 'Bio must be 240 characters or fewer.' });
+        return;
+      }
+      if (avatarUrl !== undefined && avatarUrl !== null && avatarUrl !== '') {
+        if (
+          typeof avatarUrl !== 'string' ||
+          avatarUrl.length > 500 ||
+          (!/^https?:\/\//i.test(avatarUrl) && !avatarUrl.startsWith('/api/uploads/avatars/'))
+        ) {
+          res.status(400).json({ error: 'Avatar URL must be a valid https:// link or uploaded photo path.' });
+          return;
+        }
+      }
+      if (defaultAvatar !== undefined && defaultAvatar !== null && defaultAvatar !== '') {
+        if (typeof defaultAvatar !== 'string' || !ALLOWED_DEFAULT_AVATARS.has(defaultAvatar)) {
+          res.status(400).json({ error: 'Invalid default avatar selection.' });
+          return;
+        }
+      }
+
+      const existingData = await getProfileWithSettings(uid);
+      const previousAvatarUrl = existingData.profile?.avatarUrl || null;
+      const nextAvatarUrl =
+        avatarUrl === undefined ? undefined : avatarUrl === null || avatarUrl === '' ? null : avatarUrl.trim();
+
       const updated = await updateProfile(uid, {
-        fullName: fullName?.trim(),
-        avatarUrl: avatarUrl === undefined ? undefined : avatarUrl,
+        fullName: fullName !== undefined ? fullName.trim() : undefined,
+        displayName:
+          displayName === undefined
+            ? undefined
+            : displayName === null
+              ? null
+              : displayName.trim(),
+        username:
+          username === undefined
+            ? undefined
+            : username === null || username.trim() === ''
+              ? null
+              : username.trim().toLowerCase(),
+        bio: bio !== undefined ? bio.trim() : undefined,
+        avatarUrl: nextAvatarUrl,
+        defaultAvatar:
+          defaultAvatar === undefined
+            ? undefined
+            : defaultAvatar === null || defaultAvatar === ''
+              ? null
+              : defaultAvatar,
       });
+
+      if (nextAvatarUrl !== undefined && previousAvatarUrl && previousAvatarUrl !== nextAvatarUrl) {
+        removeOwnedLocalAvatar(uid, previousAvatarUrl);
+      }
+
       res.json({ profile: updated });
     } catch (error: unknown) {
-      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to update profile' });
+      const status = (error as { statusCode?: number })?.statusCode === 409 ? 409 : 500;
+      res.status(status).json({ error: error instanceof Error ? error.message : 'Failed to update profile' });
     }
   });
 
@@ -256,10 +579,71 @@ async function bootstrap() {
         cameraPreference?: string;
         microphonePreference?: string;
         speakerPreference?: string;
-        notificationPreferences?: Record<string, boolean>;
-        privacyPreferences?: Record<string, boolean>;
+        notificationPreferences?: Record<string, unknown>;
+        privacyPreferences?: Record<string, unknown>;
+        meetingPreferences?: Record<string, unknown>;
+        aiPreferences?: Record<string, unknown>;
       };
-      const updated = await updateUserSettings(uid, body);
+
+      const sanitized: Parameters<typeof updateUserSettings>[1] = {};
+      if (body.theme === 'dark' || body.theme === 'light') {
+        sanitized.theme = body.theme;
+      }
+      if (typeof body.language === 'string' && /^[a-zA-Z-]{2,12}$/.test(body.language.trim())) {
+        sanitized.language = body.language.trim();
+      }
+      if (typeof body.cameraPreference === 'string') {
+        sanitized.cameraPreference = body.cameraPreference.slice(0, 128);
+      }
+      if (typeof body.microphonePreference === 'string') {
+        sanitized.microphonePreference = body.microphonePreference.slice(0, 128);
+      }
+      if (typeof body.speakerPreference === 'string') {
+        sanitized.speakerPreference = body.speakerPreference.slice(0, 128);
+      }
+      if (body.notificationPreferences && typeof body.notificationPreferences === 'object') {
+        sanitized.notificationPreferences = {
+          emailInvites: Boolean(body.notificationPreferences.emailInvites),
+          meetingReminders: Boolean(body.notificationPreferences.meetingReminders),
+          chatSounds: Boolean(body.notificationPreferences.chatSounds),
+          recordingReady: Boolean(body.notificationPreferences.recordingReady),
+        };
+      }
+      if (body.privacyPreferences && typeof body.privacyPreferences === 'object') {
+        sanitized.privacyPreferences = {
+          autoMuteOnJoin: Boolean(body.privacyPreferences.autoMuteOnJoin),
+          autoCamOffOnJoin: Boolean(body.privacyPreferences.autoCamOffOnJoin),
+          waitingRoomByDefault: Boolean(body.privacyPreferences.waitingRoomByDefault),
+        };
+      }
+      if (body.meetingPreferences && typeof body.meetingPreferences === 'object') {
+        const mp = body.meetingPreferences;
+        sanitized.meetingPreferences = {
+          defaultLayout: mp.defaultLayout === 'speaker' ? 'speaker' : 'grid',
+          defaultPresenterMode: mp.defaultPresenterMode === 'video' ? 'video' : 'slides',
+          autoCaptionsOnJoin: Boolean(mp.autoCaptionsOnJoin),
+          showConnectionIndicators: mp.showConnectionIndicators !== false,
+        };
+      }
+      if (body.aiPreferences && typeof body.aiPreferences === 'object') {
+        const ap = body.aiPreferences;
+        const validRoles = new Set(['meeting_coach', 'agenda_planner', 'tech_support']);
+        const validVoices = new Set(['Kore', 'Puck', 'Fenrir', 'Aoede']);
+        sanitized.aiPreferences = {
+          defaultAssistantRole:
+            typeof ap.defaultAssistantRole === 'string' && validRoles.has(ap.defaultAssistantRole)
+              ? ap.defaultAssistantRole
+              : 'meeting_coach',
+          defaultAssistantSpeed: ap.defaultAssistantSpeed === 'fast' ? 'fast' : 'balanced',
+          recapVoice:
+            typeof ap.recapVoice === 'string' && validVoices.has(ap.recapVoice)
+              ? ap.recapVoice
+              : 'Kore',
+          requireConsentPrompt: ap.requireConsentPrompt !== false,
+        };
+      }
+
+      const updated = await updateUserSettings(uid, sanitized);
       res.json({ settings: updated });
     } catch (error: unknown) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to update settings' });
@@ -377,8 +761,16 @@ async function bootstrap() {
         admitted?: boolean;
       };
 
-      if (!isHost && meeting.isLocked && !admitted) {
-        res.status(403).json({ error: 'This meeting is currently locked by the host.' });
+      const serverWaitEntry = waitingRoomByMeeting.get(meeting.id)?.get(uid);
+      const serverAdmitted = serverWaitEntry?.status === 'admitted';
+
+      if (!isHost && meeting.isLocked && !serverAdmitted) {
+        res.status(403).json({ error: 'This meeting is currently locked by the host. Ask the host to admit you.' });
+        return;
+      }
+
+      if (!isHost && meeting.isPrivate && !serverAdmitted) {
+        res.status(403).json({ error: 'Waiting room is active. Please wait for the host to admit you.' });
         return;
       }
 
@@ -444,6 +836,186 @@ async function bootstrap() {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to join meeting' });
     }
   });
+
+  // Server-authoritative Waiting Room endpoints (guarantees reliable host admission across all clients)
+  app.post('/api/meetings/:id/waiting-room', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const meetingId = req.params.id;
+      const meeting = await getMeetingById(meetingId);
+      if (!meeting) {
+        res.status(404).json({ error: 'Meeting not found.' });
+        return;
+      }
+      if (meeting.status === 'ended') {
+        res.status(410).json({ error: 'This meeting has already ended.' });
+        return;
+      }
+
+      const email = req.user!.email || `${uid}@meetup.local`;
+      const profile = await getOrCreateProfile(uid, email, req.user!.name, req.user!.picture || null);
+      const { displayName } = (req.body || {}) as { displayName?: string };
+      const safeName = (displayName || profile.displayName || profile.fullName || 'Participant')
+        .trim()
+        .slice(0, 80);
+
+      const bucket = getWaitingRoomBucket(meeting.id);
+      const now = Date.now();
+      const autoAdmit = meeting.hostId === uid || (!meeting.isPrivate && !meeting.isLocked);
+      const existing = bucket.get(uid);
+
+      const nextStatus: 'pending' | 'admitted' =
+        autoAdmit || existing?.status === 'admitted' ? 'admitted' : 'pending';
+
+      const entry: ServerWaitingRoomEntry = {
+        id: uid,
+        meetingId: meeting.id,
+        roomId: meeting.roomName,
+        userId: uid,
+        displayName: safeName,
+        avatarUrl: profile.avatarUrl || null,
+        defaultAvatar: profile.defaultAvatar || null,
+        status: nextStatus,
+        requestedAt: existing?.requestedAt || now,
+        updatedAt: now,
+      };
+      bucket.set(uid, entry);
+
+      res.status(201).json({ request: entry });
+    } catch (error: unknown) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Failed to request waiting room entry',
+      });
+    }
+  });
+
+  app.get('/api/meetings/:id/waiting-room/status', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const meetingId = req.params.id;
+      const meeting = await getMeetingById(meetingId);
+      if (!meeting) {
+        res.status(404).json({ error: 'Meeting not found.' });
+        return;
+      }
+      if (meeting.status === 'ended') {
+        res.json({
+          status: 'ended',
+          meetingStatus: meeting.status,
+          isPrivate: meeting.isPrivate,
+          isLocked: meeting.isLocked,
+        });
+        return;
+      }
+
+      const entry = waitingRoomByMeeting.get(meeting.id)?.get(uid);
+      if (meeting.hostId === uid || (!meeting.isPrivate && !meeting.isLocked)) {
+        res.json({
+          status: 'admitted',
+          meetingStatus: meeting.status,
+          isPrivate: meeting.isPrivate,
+          isLocked: meeting.isLocked,
+        });
+        return;
+      }
+
+      res.json({
+        status: entry?.status || 'none',
+        meetingStatus: meeting.status,
+        isPrivate: meeting.isPrivate,
+        isLocked: meeting.isLocked,
+        request: entry || null,
+      });
+    } catch (error: unknown) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Failed to check waiting room status',
+      });
+    }
+  });
+
+  app.get('/api/meetings/:id/waiting-room', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const meetingId = req.params.id;
+      const meeting = await getMeetingById(meetingId);
+      if (!meeting) {
+        res.status(404).json({ error: 'Meeting not found.' });
+        return;
+      }
+      const callerSession = activeSessions.get(sessionKey(meeting.id, uid));
+      const isAuthorized = meeting.hostId === uid || callerSession?.role === 'co_host';
+      if (!isAuthorized) {
+        res.status(403).json({ error: 'Only the host or co-host can view waiting room requests.' });
+        return;
+      }
+
+      const bucket = waitingRoomByMeeting.get(meeting.id);
+      const pending = bucket
+        ? Array.from(bucket.values())
+            .filter((r) => r.status === 'pending')
+            .sort((a, b) => a.requestedAt - b.requestedAt)
+        : [];
+      res.json({ requests: pending });
+    } catch (error: unknown) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Failed to list waiting room requests',
+      });
+    }
+  });
+
+  app.post(
+    '/api/meetings/:id/waiting-room/:targetUserId',
+    requireAuth,
+    async (req: AuthRequest, res) => {
+      try {
+        const uid = req.user!.uid;
+        const meetingId = req.params.id;
+        const targetUserId = req.params.targetUserId;
+        const meeting = await getMeetingById(meetingId);
+        if (!meeting) {
+          res.status(404).json({ error: 'Meeting not found.' });
+          return;
+        }
+        const callerSession = activeSessions.get(sessionKey(meeting.id, uid));
+        const isAuthorized = meeting.hostId === uid || callerSession?.role === 'co_host';
+        if (!isAuthorized) {
+          res.status(403).json({ error: 'Only the host or co-host can admit or deny guests.' });
+          return;
+        }
+
+        const { status } = (req.body || {}) as { status?: string };
+        if (status !== 'admitted' && status !== 'denied') {
+          res.status(400).json({ error: 'status must be "admitted" or "denied".' });
+          return;
+        }
+
+        const bucket = getWaitingRoomBucket(meeting.id);
+        const existing = bucket.get(targetUserId);
+        const now = Date.now();
+        const updated: ServerWaitingRoomEntry = existing
+          ? { ...existing, status, updatedAt: now }
+          : {
+              id: targetUserId,
+              meetingId: meeting.id,
+              roomId: meeting.roomName,
+              userId: targetUserId,
+              displayName: 'Participant',
+              avatarUrl: null,
+              defaultAvatar: null,
+              status,
+              requestedAt: now,
+              updatedAt: now,
+            };
+        bucket.set(targetUserId, updated);
+
+        res.json({ request: updated });
+      } catch (error: unknown) {
+        res.status(500).json({
+          error: error instanceof Error ? error.message : 'Failed to resolve waiting room request',
+        });
+      }
+    }
+  );
 
   app.post('/api/meetings/:id/heartbeat', requireAuth, async (req: AuthRequest, res) => {
     try {
@@ -600,10 +1172,25 @@ async function bootstrap() {
         }
       }
 
-      const activeParticipants = Array.from(participantsMap.values());
-      const activeUserIds = activeParticipants.map((p) => p.userId);
+      const activeParticipantsRaw = Array.from(participantsMap.values());
+      const activeUserIds = activeParticipantsRaw.map((p) => p.userId);
+      const profileMap = await getProfilesByIds(activeUserIds);
+
+      const activeParticipants = activeParticipantsRaw.map((p) => {
+        const dbProf = profileMap.get(p.userId);
+        return {
+          ...p,
+          displayName:
+            p.displayName && p.displayName !== 'Participant'
+              ? p.displayName
+              : dbProf?.displayName || p.displayName,
+          avatarUrl: dbProf?.avatarUrl || null,
+          defaultAvatar: dbProf?.defaultAvatar || null,
+        };
+      });
 
       res.json({
+        hostId: meeting.hostId,
         activeUserIds,
         livekitParticipantIds: livekitDetails ? livekitDetails.map((p) => p.identity) : null,
         participants: activeParticipants,
@@ -693,15 +1280,76 @@ async function bootstrap() {
         return;
       }
       const { participantUserId } = req.body as { participantUserId?: string };
-      if (!participantUserId) {
+      if (!participantUserId || typeof participantUserId !== 'string') {
         res.status(400).json({ error: 'participantUserId is required.' });
         return;
       }
+      if (participantUserId === uid) {
+        res.status(400).json({ error: 'The host cannot remove themselves.' });
+        return;
+      }
+      activeSessions.delete(sessionKey(meeting.id, participantUserId));
       await removeLiveKitParticipant(meeting.roomName, participantUserId).catch(() => false);
       await recordParticipantLeave({ meetingId: meeting.id, userId: participantUserId });
       res.json({ ok: true });
     } catch (error: unknown) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to remove participant' });
+    }
+  });
+
+  app.post('/api/meetings/:id/transfer-host', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      if (!checkRateLimit(`transfer-host:${uid}`, 10, 60_000)) {
+        res.status(429).json({ error: 'Too many host transfer requests. Please wait a moment.' });
+        return;
+      }
+      const meeting = await getMeetingById(req.params.id);
+      if (!meeting) {
+        res.status(404).json({ error: 'Meeting not found.' });
+        return;
+      }
+      if (meeting.hostId !== uid) {
+        res.status(403).json({ error: 'Only the current meeting host can transfer the host role.' });
+        return;
+      }
+      if (meeting.status === 'ended') {
+        res.status(400).json({ error: 'Cannot transfer host role on an ended meeting.' });
+        return;
+      }
+      const { newHostUserId } = req.body as { newHostUserId?: string };
+      if (!newHostUserId || typeof newHostUserId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(newHostUserId)) {
+        res.status(400).json({ error: 'A valid target participant ID is required.' });
+        return;
+      }
+      if (newHostUserId === uid) {
+        res.status(400).json({ error: 'You are already the host of this meeting.' });
+        return;
+      }
+
+      const targetMember = await isUserMeetingMember(meeting.id, newHostUserId);
+      if (!targetMember) {
+        res.status(400).json({ error: 'The selected user must be a participant in this meeting.' });
+        return;
+      }
+
+      const updated = await transferMeetingHost(meeting.id, uid, newHostUserId);
+      if (!updated) {
+        res.status(403).json({ error: 'Unable to transfer host role.' });
+        return;
+      }
+
+      // Sync in-memory active session roles immediately
+      const prevSession = activeSessions.get(sessionKey(meeting.id, uid));
+      if (prevSession) prevSession.role = 'participant';
+      const nextSession = activeSessions.get(sessionKey(meeting.id, newHostUserId));
+      if (nextSession) nextSession.role = 'host';
+
+      res.json({ meeting: updated, newHostId: newHostUserId });
+    } catch (error: unknown) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Failed to transfer host role',
+      });
     }
   });
 
@@ -821,11 +1469,19 @@ async function bootstrap() {
           : 'none',
       });
 
-      const appBaseUrl =
-        process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
+      const appBaseUrl = getPublicAppBaseUrl(req);
       const joinUrl = `${appBaseUrl}/?join=${meeting.meetingCode}`;
 
-      const invitationResults: Array<{ email: string; status: string; note: string }> = [];
+      const invitationResults: Array<{
+        email: string;
+        status: string;
+        sent: boolean;
+        inAppDelivered: boolean;
+        testingDomainRestricted: boolean;
+        joinUrl: string;
+        mailtoUrl: string;
+        note: string;
+      }> = [];
       const uniqueEmails = Array.from(
         new Set(
           (inviteEmails || [])
@@ -844,16 +1500,42 @@ async function bootstrap() {
           scheduledAt: parsedDate.toUTCString(),
           description: meeting.description,
         });
+
+        const recipientProfile = await findProfileByEmail(recipientEmail);
+        let inAppDelivered = false;
+        if (recipientProfile && recipientProfile.id !== uid) {
+          await createNotification({
+            userId: recipientProfile.id,
+            title: `Meeting invite: ${meeting.title}`,
+            message: `${profile.fullName} invited you to "${meeting.title}" on ${parsedDate.toLocaleString()} (ID: ${meeting.meetingCode}).`,
+            notificationType: 'invite',
+          }).catch(() => {});
+          inAppDelivered = true;
+        }
+
         await createInvitation({
           meetingId: meeting.id,
           senderId: uid,
           recipientEmail,
-          invitationStatus: delivery.status,
+          invitationStatus: delivery.sent ? 'sent' : inAppDelivered ? 'in_app' : delivery.status,
         });
+
+        const enrichedNote =
+          inAppDelivered && !delivery.sent
+            ? `Delivered inside MeetUp notifications for ${recipientEmail}. ${delivery.note}`
+            : inAppDelivered && delivery.sent
+              ? `Email sent via Resend and delivered inside MeetUp notifications for ${recipientEmail}.`
+              : delivery.note;
+
         invitationResults.push({
           email: recipientEmail,
-          status: delivery.status,
-          note: delivery.note,
+          status: delivery.sent ? 'sent' : inAppDelivered ? 'in_app' : delivery.status,
+          sent: delivery.sent,
+          inAppDelivered,
+          testingDomainRestricted: delivery.testingDomainRestricted,
+          joinUrl: delivery.joinUrl,
+          mailtoUrl: delivery.mailtoUrl,
+          note: enrichedNote,
         });
       }
 
@@ -947,26 +1629,56 @@ async function bootstrap() {
         return;
       }
 
-      const appBaseUrl = process.env.APP_URL || `${req.protocol}://${req.get('host')}`;
+      const normalizedRecipient = recipientEmail.trim().toLowerCase();
+      const appBaseUrl = getPublicAppBaseUrl(req);
       const joinUrl = `${appBaseUrl}/?join=${meeting.meetingCode}`;
+      const senderName = req.user!.name || 'MeetUp Host';
 
       const delivery = await sendMeetingInvitationEmail({
-        to: recipientEmail.trim().toLowerCase(),
-        senderName: req.user!.name || 'MeetUp Host',
+        to: normalizedRecipient,
+        senderName,
         meetingTitle: meeting.title,
         meetingCode: meeting.meetingCode,
         joinUrl,
         description: meeting.description,
       });
 
+      const recipientProfile = await findProfileByEmail(normalizedRecipient);
+      let inAppDelivered = false;
+      if (recipientProfile && recipientProfile.id !== uid) {
+        await createNotification({
+          userId: recipientProfile.id,
+          title: `Meeting invite: ${meeting.title}`,
+          message: `${senderName} invited you to join "${meeting.title}" now (ID: ${meeting.meetingCode}).`,
+          notificationType: 'invite',
+        }).catch(() => {});
+        inAppDelivered = true;
+      }
+
+      const finalStatus = delivery.sent ? 'sent' : inAppDelivered ? 'in_app' : delivery.status;
       const record = await createInvitation({
         meetingId: meeting.id,
         senderId: uid,
-        recipientEmail: recipientEmail.trim().toLowerCase(),
-        invitationStatus: delivery.status,
+        recipientEmail: normalizedRecipient,
+        invitationStatus: finalStatus,
       });
 
-      res.status(201).json({ invitation: record, delivery });
+      const enrichedNote =
+        inAppDelivered && !delivery.sent
+          ? `Delivered directly to ${normalizedRecipient}'s MeetUp notifications. ${delivery.note}`
+          : inAppDelivered && delivery.sent
+            ? `Email sent to ${normalizedRecipient} and delivered to their MeetUp notifications.`
+            : delivery.note;
+
+      res.status(201).json({
+        invitation: record,
+        delivery: {
+          ...delivery,
+          status: finalStatus,
+          inAppDelivered,
+          note: enrichedNote,
+        },
+      });
     } catch (error: unknown) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to send invitation' });
     }
@@ -1011,16 +1723,175 @@ async function bootstrap() {
     }
   });
 
-  // Recordings (LiveKit Egress only — honest server-side integration)
+  // Recordings (LiveKit Egress cloud recording + Built-in browser session recording)
   app.get('/api/recordings', requireAuth, async (req: AuthRequest, res) => {
     try {
       const list = await listUserRecordings(req.user!.uid);
+      const normalized = list.map((rec) => ({
+        ...rec,
+        recordingUrl:
+          rec.recordingUrl ||
+          (SAFE_RECORDING_FILENAME_RE.test(rec.storagePath || '')
+            ? `/api/recordings/${rec.id}/media`
+            : null),
+      }));
       res.json({
-        recordings: list,
+        recordings: normalized,
         egressConfigured: getIntegrationsStatus().livekit.configured,
       });
     } catch (error: unknown) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load recordings' });
+    }
+  });
+
+  app.post(
+    '/api/recordings/upload',
+    requireAuth,
+    express.raw({
+      type: ['video/webm', 'video/mp4', 'application/octet-stream'],
+      limit: MAX_RECORDING_BYTES,
+    }),
+    async (req: AuthRequest, res) => {
+      try {
+        const uid = req.user!.uid;
+        const meetingId = String(req.header('x-meeting-id') || req.query.meetingId || '').trim();
+        const rawDuration = Number(req.header('x-recording-duration') || req.query.duration || 0);
+        const duration = Number.isFinite(rawDuration) && rawDuration > 0 ? Math.min(86400, Math.round(rawDuration)) : 1;
+
+        if (!meetingId) {
+          res.status(400).json({ error: 'meetingId is required to save a recording.' });
+          return;
+        }
+
+        const meeting = await getMeetingById(meetingId);
+        if (!meeting) {
+          res.status(404).json({ error: 'Meeting not found.' });
+          return;
+        }
+
+        const allowed = await isUserMeetingMember(meeting.id, uid);
+        if (!allowed) {
+          res.status(403).json({ error: 'Only meeting participants can save session recordings.' });
+          return;
+        }
+
+        const bodyBuf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+        if (bodyBuf.length < 32) {
+          res.status(400).json({ error: 'Recording file is empty or too short.' });
+          return;
+        }
+        if (bodyBuf.length > MAX_RECORDING_BYTES) {
+          res.status(413).json({ error: 'Recording exceeds the 100 MB upload limit.' });
+          return;
+        }
+
+        const detected = detectValidatedVideoType(bodyBuf);
+        if (!detected) {
+          res.status(400).json({ error: 'Unsupported recording format. Only WebM and MP4 videos are accepted.' });
+          return;
+        }
+
+        const filename = `${safeUidPrefix(uid)}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${detected.ext}`;
+        const destPath = path.resolve(RECORDING_UPLOAD_DIR, filename);
+        if (!destPath.startsWith(`${RECORDING_UPLOAD_DIR}${path.sep}`)) {
+          res.status(400).json({ error: 'Invalid recording destination path.' });
+          return;
+        }
+
+        fs.mkdirSync(RECORDING_UPLOAD_DIR, { recursive: true });
+        fs.writeFileSync(destPath, bodyBuf);
+
+        const rawTitle = String(req.header('x-recording-title') || '').trim();
+        const safeTitle = (rawTitle || `${meeting.title} Recording`).slice(0, 140);
+
+        const record = await createRecordingRecord({
+          meetingId: meeting.id,
+          hostId: uid,
+          title: safeTitle,
+          storagePath: filename,
+          duration,
+          status: 'ready',
+        });
+
+        await createNotification({
+          userId: uid,
+          title: 'Recording ready',
+          message: `"${safeTitle}" (${duration}s) was saved to your Recordings library.`,
+          notificationType: 'recording',
+        }).catch(() => {});
+
+        res.status(201).json({
+          recording: {
+            ...record,
+            meetingTitle: meeting.title,
+            meetingCode: meeting.meetingCode,
+            recordingUrl: `/api/recordings/${record.id}/media`,
+          },
+        });
+      } catch (error: unknown) {
+        console.error('Recording upload error:', error);
+        res.status(500).json({
+          error: error instanceof Error ? error.message : 'Failed to save recording',
+        });
+      }
+    }
+  );
+
+  app.get('/api/recordings/:id/media', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const rec = await getRecordingById(req.params.id);
+      if (!rec) {
+        res.status(404).json({ error: 'Recording not found.' });
+        return;
+      }
+
+      const allowed = rec.hostId === uid || (await isUserMeetingMember(rec.meetingId, uid));
+      if (!allowed) {
+        res.status(403).json({ error: 'Access denied to this recording.' });
+        return;
+      }
+
+      if (!rec.storagePath || !SAFE_RECORDING_FILENAME_RE.test(rec.storagePath)) {
+        res.status(404).json({ error: 'Recording media file is not stored locally.' });
+        return;
+      }
+
+      const resolved = path.resolve(RECORDING_UPLOAD_DIR, rec.storagePath);
+      if (!resolved.startsWith(`${RECORDING_UPLOAD_DIR}${path.sep}`) || !fs.existsSync(resolved)) {
+        res.status(404).json({ error: 'Recording file not found on server.' });
+        return;
+      }
+
+      const stat = fs.statSync(resolved);
+      const mimeType = rec.storagePath.endsWith('.mp4') ? 'video/mp4' : 'video/webm';
+      res.setHeader('Content-Type', mimeType);
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+
+      const rangeHeader = req.headers.range;
+      if (rangeHeader) {
+        const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
+        if (match) {
+          const start = match[1] ? Number(match[1]) : 0;
+          const end = match[2] ? Math.min(stat.size - 1, Number(match[2])) : stat.size - 1;
+          if (start >= 0 && start <= end && start < stat.size) {
+            res.status(206);
+            res.setHeader('Content-Range', `bytes ${start}-${end}/${stat.size}`);
+            res.setHeader('Content-Length', String(end - start + 1));
+            fs.createReadStream(resolved, { start, end }).pipe(res);
+            return;
+          }
+        }
+      }
+
+      res.setHeader('Content-Length', String(stat.size));
+      fs.createReadStream(resolved).pipe(res);
+    } catch (error: unknown) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Failed to stream recording',
+      });
     }
   });
 
@@ -1085,6 +1956,7 @@ async function bootstrap() {
         res.status(404).json({ error: 'Recording not found.' });
         return;
       }
+      removeConfinedRecordingFile(deleted.storagePath);
       res.json({ ok: true });
     } catch (error: unknown) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to delete recording' });

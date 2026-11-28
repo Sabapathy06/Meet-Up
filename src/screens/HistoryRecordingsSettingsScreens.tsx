@@ -1,34 +1,88 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  Bell,
+  Bot,
+  Camera,
+  CameraOff,
+  Check,
   CheckCircle2,
   Clock,
+  Copy,
   Download,
+  Edit3,
   Film,
+  KeyRound,
   Loader2,
+  Lock,
   LogOut,
+  Mic,
   Moon,
+  Palette,
   Play,
   RefreshCw,
+  RotateCcw,
+  Save,
   Search,
   Shield,
+  Sliders,
   Sparkles,
   Star,
   Sun,
   Trash2,
+  Upload,
+  User,
+  Video,
   Volume2,
+  X,
 } from 'lucide-react';
 import { ConnectMeetLogo, formatDuration } from '../components/BrandLogo';
+import { ConfirmDialog } from '../components/ConfirmDialog';
+import {
+  DEFAULT_AVATAR_PRESETS,
+  ParticipantAvatar,
+  getInitials,
+} from '../components/ParticipantAvatar';
 import { useApp } from '../context/AppContext';
 import { api } from '../lib/api';
 import { enumerateMediaDevices, type MediaDevicesSnapshot } from '../lib/mediaEngine';
 import type {
+  AiPreferences,
   AppScreen,
   EndedMeetingSummary,
   MeetingHistoryRecord,
+  MeetingPreferences,
   MeetingRecord,
   RecordingRecord,
   StructuredMeetingSummary,
 } from '../types/connectmeet';
+
+function isSafeMediaUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  return /^(https?:\/\/|\/)/i.test(url.trim());
+}
+
+function formatSummaryAsPlainText(title: string, summary: StructuredMeetingSummary): string {
+  const sections: string[] = [`Meeting Notes: ${title}`, '', `Executive Summary:\n${summary.executiveSummary}`];
+  if (summary.keyDiscussionPoints.length > 0) {
+    sections.push('', 'Key Discussion Points:');
+    summary.keyDiscussionPoints.forEach((pt) => sections.push(`- ${pt}`));
+  }
+  if (summary.decisionsMade.length > 0) {
+    sections.push('', 'Decisions Made:');
+    summary.decisionsMade.forEach((dec) => sections.push(`- ${dec}`));
+  }
+  if (summary.actionItems.length > 0) {
+    sections.push('', 'Action Items:');
+    summary.actionItems.forEach((act) =>
+      sections.push(`- [${act.priority}] ${act.task} (Owner: ${act.owner})`)
+    );
+  }
+  if (summary.smartNotes.trim()) {
+    sections.push('', `Follow-Up Notes:\n${summary.smartNotes}`);
+  }
+  return sections.join('\n');
+}
 
 /* ============================================================================
  * SCREEN 12: MEETING HISTORY (with Gemini Summary & Spoken TTS Recap)
@@ -38,7 +92,7 @@ export function HistoryScreen({
 }: {
   onEnterLobby: (meeting: MeetingRecord) => void;
 }) {
-  const { pushToast } = useApp();
+  const { settings, pushToast } = useApp();
   const [history, setHistory] = useState<MeetingHistoryRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [queryText, setQueryText] = useState('');
@@ -48,9 +102,13 @@ export function HistoryScreen({
     Array<{ id: number; senderName: string; message: string; createdAt: string }>
   >([]);
   const [notesInput, setNotesInput] = useState('');
+  const [consentConfirmed, setConsentConfirmed] = useState(false);
   const [generatingAi, setGeneratingAi] = useState(false);
   const [generatingTts, setGeneratingTts] = useState(false);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
+
+  const requireConsent = settings?.aiPreferences?.requireConsentPrompt !== false;
+  const preferredVoice = settings?.aiPreferences?.recapVoice || 'Kore';
 
   useEffect(() => {
     api
@@ -65,6 +123,7 @@ export function HistoryScreen({
   const handleSelectRow = async (item: MeetingHistoryRecord) => {
     setSelected(item);
     setAudioUrl(null);
+    setConsentConfirmed(false);
     try {
       const msgRes = await api.listMeetingMessages(item.meetingId);
       setArchivedMessages(msgRes.messages);
@@ -73,8 +132,24 @@ export function HistoryScreen({
     }
   };
 
+  const handleCopySummary = async () => {
+    if (!selected?.aiSummary) return;
+    try {
+      await navigator.clipboard.writeText(
+        formatSummaryAsPlainText(selected.meetingTitle, selected.aiSummary)
+      );
+      pushToast('Meeting notes copied to clipboard', 'success');
+    } catch {
+      pushToast('Could not copy notes', 'error');
+    }
+  };
+
   const handleGenerateSummary = async () => {
     if (!selected) return;
+    if (requireConsent && !consentConfirmed) {
+      pushToast('Confirm participant consent before generating an AI summary', 'info');
+      return;
+    }
     setGeneratingAi(true);
     try {
       const res = await api.generateAiSummary({
@@ -110,9 +185,11 @@ export function HistoryScreen({
       const script = [
         s.executiveSummary,
         s.keyDiscussionPoints.length ? `Key points: ${s.keyDiscussionPoints.join('. ')}.` : '',
+        s.decisionsMade.length ? `Decisions made: ${s.decisionsMade.join('. ')}.` : '',
         s.actionItems.length
           ? `Action items: ${s.actionItems.map((a) => `${a.task} assigned to ${a.owner}`).join('. ')}.`
           : '',
+        s.smartNotes ? s.smartNotes : '',
       ]
         .filter(Boolean)
         .join(' ');
@@ -120,6 +197,7 @@ export function HistoryScreen({
         title: selected.meetingTitle,
         script,
         mode,
+        voiceName: preferredVoice,
       });
       setAudioUrl(`data:${res.mimeType};base64,${res.audioBase64}`);
       pushToast('Spoken audio recap ready', 'success');
@@ -130,14 +208,32 @@ export function HistoryScreen({
     }
   };
 
+  const statusCounts = {
+    all: history.length,
+    active: history.filter((h) => h.meetingStatus === 'active').length,
+    ended: history.filter((h) => h.meetingStatus === 'ended').length,
+  };
+
   const filtered = history.filter((h) => {
     if (statusFilter !== 'all' && h.meetingStatus !== statusFilter) return false;
     if (!queryText.trim()) return true;
     const q = queryText.toLowerCase();
+    const summaryText = h.aiSummary
+      ? [
+          h.aiSummary.executiveSummary,
+          ...h.aiSummary.keyDiscussionPoints,
+          ...h.aiSummary.decisionsMade,
+          ...h.aiSummary.actionItems.map((a) => `${a.task} ${a.owner}`),
+          h.aiSummary.smartNotes,
+        ]
+          .join(' ')
+          .toLowerCase()
+      : '';
     return (
       h.meetingTitle.toLowerCase().includes(q) ||
       h.meetingCode.toLowerCase().includes(q) ||
-      h.hostName.toLowerCase().includes(q)
+      h.hostName.toLowerCase().includes(q) ||
+      summaryText.includes(q)
     );
   });
 
@@ -150,7 +246,7 @@ export function HistoryScreen({
             type="text"
             value={queryText}
             onChange={(e) => setQueryText(e.target.value)}
-            placeholder="Search by title, meeting code, or host..."
+            placeholder="Search by title, code, host, or AI notes..."
             className="w-full rounded-full border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] pl-10 pr-4 py-2 text-sm text-[#0f2350] dark:text-white shadow-2xs dark:shadow-none focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
           />
         </div>
@@ -161,13 +257,13 @@ export function HistoryScreen({
               key={tab}
               type="button"
               onClick={() => setStatusFilter(tab)}
-              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold capitalize transition-colors cursor-pointer ${
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold capitalize whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 statusFilter === tab
                   ? 'bg-white dark:bg-[#2563eb] text-[#0f2350] dark:text-white shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-[#0f2350] dark:hover:text-white'
               }`}
             >
-              {tab}
+              {tab} <span className="tabular-nums opacity-75">({statusCounts[tab]})</span>
             </button>
           ))}
         </div>
@@ -221,7 +317,7 @@ export function HistoryScreen({
                         {item.meetingCode}
                       </p>
                       <p className="text-[11px] text-slate-500 capitalize mt-0.5">
-                        {item.aiSummary ? 'AI Summary Ready' : item.meetingStatus}
+                        {item.aiSummary ? 'AI Notes Ready' : item.meetingStatus}
                       </p>
                     </div>
                   </button>
@@ -240,14 +336,14 @@ export function HistoryScreen({
                 Select a meeting
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Inspect participant counts, archived chat, AI summaries, and spoken audio recaps.
+                Inspect participant counts, archived chat, AI summaries, decisions, and spoken audio recaps.
               </p>
             </div>
           ) : (
             <>
               <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+                <div className="min-w-0">
+                  <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-white truncate">
                     {selected.meetingTitle}
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
@@ -258,10 +354,14 @@ export function HistoryScreen({
                   <button
                     type="button"
                     onClick={async () => {
-                      const res = await api.lookupMeeting(selected.meetingCode);
-                      onEnterLobby(res.meeting);
+                      try {
+                        const res = await api.lookupMeeting(selected.meetingCode);
+                        onEnterLobby(res.meeting);
+                      } catch (err) {
+                        pushToast('Could not rejoin meeting', 'error', err instanceof Error ? err.message : undefined);
+                      }
                     }}
-                    className="rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-600 cursor-pointer shrink-0"
+                    className="rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-600 cursor-pointer shrink-0 whitespace-nowrap"
                   >
                     Rejoin
                   </button>
@@ -271,14 +371,22 @@ export function HistoryScreen({
               {/* AI Summary Output */}
               {selected.aiSummary ? (
                 <div className="space-y-4 border-t border-slate-200 dark:border-white/8 pt-4">
-                  <div>
-                    <p className="text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff] mb-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff]">
                       Executive Summary
                     </p>
-                    <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
-                      {selected.aiSummary.executiveSummary}
-                    </p>
+                    <button
+                      type="button"
+                      onClick={handleCopySummary}
+                      className="inline-flex items-center gap-1 rounded-full border border-slate-300 dark:border-white/12 px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Copy className="h-3 w-3" />
+                      Copy Notes
+                    </button>
                   </div>
+                  <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+                    {selected.aiSummary.executiveSummary}
+                  </p>
 
                   {selected.aiSummary.keyDiscussionPoints.length > 0 && (
                     <div>
@@ -288,6 +396,19 @@ export function HistoryScreen({
                       <ul className="list-disc pl-4 space-y-1 text-xs text-slate-600 dark:text-slate-300">
                         {selected.aiSummary.keyDiscussionPoints.map((pt, idx) => (
                           <li key={idx}>{pt}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {selected.aiSummary.decisionsMade.length > 0 && (
+                    <div>
+                      <p className="text-xs font-semibold text-slate-900 dark:text-white mb-1">
+                        Decisions Made
+                      </p>
+                      <ul className="list-disc pl-4 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+                        {selected.aiSummary.decisionsMade.map((dec, idx) => (
+                          <li key={idx}>{dec}</li>
                         ))}
                       </ul>
                     </div>
@@ -314,18 +435,34 @@ export function HistoryScreen({
                     </div>
                   )}
 
-                  {/* Spoken Audio Recap (Gemini 3.8 Flash TTS) */}
+                  {selected.aiSummary.smartNotes.trim() && (
+                    <div>
+                      <p className="text-xs font-semibold text-slate-900 dark:text-white mb-1">
+                        Smart Follow-Up Notes
+                      </p>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+                        {selected.aiSummary.smartNotes}
+                      </p>
+                    </div>
+                  )}
+
+                  {/* Spoken Audio Recap (Gemini TTS) */}
                   <div className="border-t border-slate-200 dark:border-white/8 pt-4 space-y-2.5">
-                    <p className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                      <Volume2 className="h-3.5 w-3.5 text-[#7c3aed]" />
-                      Spoken Audio Recap (Gemini TTS)
-                    </p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                        <Volume2 className="h-3.5 w-3.5 text-[#7c3aed]" />
+                        Spoken Audio Recap
+                      </p>
+                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Voice: {preferredVoice}
+                      </span>
+                    </div>
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
                         disabled={generatingTts}
                         onClick={() => handleGenerateSpokenRecap('single')}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-[#7c3aed] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-violet-600 disabled:opacity-60 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#7c3aed] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-violet-600 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
                       >
                         {generatingTts ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -338,7 +475,7 @@ export function HistoryScreen({
                         type="button"
                         disabled={generatingTts}
                         onClick={() => handleGenerateSpokenRecap('dual')}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 dark:border-white/15 px-3.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-white hover:bg-slate-100 dark:hover:bg-white/5 disabled:opacity-60 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 dark:border-white/15 px-3.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-white hover:bg-slate-100 dark:hover:bg-white/5 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
                       >
                         Dual-Host Audio Recap
                       </button>
@@ -350,22 +487,38 @@ export function HistoryScreen({
                 </div>
               ) : (
                 <div className="border-t border-slate-200 dark:border-white/8 pt-4 space-y-3">
-                  <p className="text-xs text-slate-600 dark:text-slate-300">
-                    Generate structured notes and action items from archived chat (
-                    {archivedMessages.length} messages) plus any meeting notes below.
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Generate structured notes, decisions, and action items from real archived chat (
+                    <span className="tabular-nums font-medium">{archivedMessages.length}</span>{' '}
+                    messages) plus any meeting notes you enter below. Summaries are never fabricated
+                    when no real discussion content exists.
                   </p>
                   <textarea
                     rows={3}
                     value={notesInput}
                     onChange={(e) => setNotesInput(e.target.value)}
-                    placeholder="Optional notes or key discussion takeaways..."
+                    placeholder="Add meeting notes, decisions, or key takeaways..."
                     className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3.5 py-2 text-xs text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
                   />
+                  {requireConsent && (
+                    <label className="flex items-start gap-2 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={consentConfirmed}
+                        onChange={(e) => setConsentConfirmed(e.target.checked)}
+                        className="mt-0.5 rounded border-slate-300 text-[#2563eb]"
+                      />
+                      <span>
+                        I confirm participants were informed that archived chat and meeting notes will
+                        be processed for AI summarization.
+                      </span>
+                    </label>
+                  )}
                   <button
                     type="button"
-                    disabled={generatingAi}
+                    disabled={generatingAi || (requireConsent && !consentConfirmed)}
                     onClick={handleGenerateSummary}
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#2563eb] px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-600 disabled:opacity-60 cursor-pointer"
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#2563eb] px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-600 disabled:opacity-50 cursor-pointer"
                   >
                     {generatingAi ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -380,7 +533,7 @@ export function HistoryScreen({
               {/* Archived Chat Messages */}
               {archivedMessages.length > 0 && (
                 <div className="border-t border-slate-200 dark:border-white/8 pt-4">
-                  <p className="text-xs font-semibold text-slate-900 dark:text-white mb-2">
+                  <p className="text-xs font-semibold text-slate-900 dark:text-white mb-2 tabular-nums">
                     Archived Chat ({archivedMessages.length})
                   </p>
                   <div className="max-h-44 overflow-y-auto space-y-2 pr-1">
@@ -412,7 +565,21 @@ export function RecordingsScreen() {
   const [egressConfigured, setEgressConfigured] = useState(false);
   const [loading, setLoading] = useState(true);
   const [playing, setPlaying] = useState<RecordingRecord | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [playingMediaUrl, setPlayingMediaUrl] = useState<string | null>(null);
+  const [loadingMediaId, setLoadingMediaId] = useState<string | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'ready' | 'processing' | 'recording' | 'failed'>('all');
+  const [deleteTarget, setDeleteTarget] = useState<RecordingRecord | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const blobUrlRef = useRef<string | null>(null);
+
+  const revokeActiveBlobUrl = () => {
+    if (blobUrlRef.current) {
+      URL.revokeObjectURL(blobUrlRef.current);
+      blobUrlRef.current = null;
+    }
+  };
 
   useEffect(() => {
     api
@@ -425,52 +592,192 @@ export function RecordingsScreen() {
         pushToast('Failed to load recordings', 'error', err instanceof Error ? err.message : undefined)
       )
       .finally(() => setLoading(false));
+
+    return () => {
+      revokeActiveBlobUrl();
+    };
   }, [pushToast]);
 
-  const handleDelete = async (id: string) => {
-    try {
-      await api.deleteRecording(id);
-      setRecordings((prev) => prev.filter((r) => r.id !== id));
-      if (playing?.id === id) setPlaying(null);
-      setConfirmDeleteId(null);
-      pushToast('Recording deleted', 'info');
-    } catch (err) {
-      pushToast('Delete failed', 'error', err instanceof Error ? err.message : undefined);
+  const handleClosePlayer = () => {
+    revokeActiveBlobUrl();
+    setPlaying(null);
+    setPlayingMediaUrl(null);
+  };
+
+  const handlePlayRecording = async (rec: RecordingRecord) => {
+    if (!rec.recordingUrl || !isSafeMediaUrl(rec.recordingUrl)) return;
+    if (rec.recordingUrl.startsWith('/api/')) {
+      setLoadingMediaId(rec.id);
+      try {
+        const blob = await api.fetchAuthenticatedMediaBlob(rec.recordingUrl);
+        revokeActiveBlobUrl();
+        const objectUrl = URL.createObjectURL(blob);
+        blobUrlRef.current = objectUrl;
+        setPlaying(rec);
+        setPlayingMediaUrl(objectUrl);
+      } catch (err) {
+        pushToast(
+          'Unable to play recording',
+          'error',
+          err instanceof Error ? err.message : undefined
+        );
+      } finally {
+        setLoadingMediaId(null);
+      }
+    } else {
+      revokeActiveBlobUrl();
+      setPlaying(rec);
+      setPlayingMediaUrl(rec.recordingUrl);
     }
   };
 
+  const handleDownloadRecording = async (rec: RecordingRecord) => {
+    if (!rec.recordingUrl || !isSafeMediaUrl(rec.recordingUrl)) return;
+    const safeSlug = (rec.title || rec.meetingCode || 'recording')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 48);
+
+    if (rec.recordingUrl.startsWith('/api/')) {
+      setDownloadingId(rec.id);
+      try {
+        const blob = await api.fetchAuthenticatedMediaBlob(rec.recordingUrl);
+        const ext = blob.type.includes('mp4') ? 'mp4' : 'webm';
+        const objectUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = objectUrl;
+        a.download = `${safeSlug || 'meetup-recording'}.${ext}`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 5000);
+      } catch (err) {
+        pushToast(
+          'Download failed',
+          'error',
+          err instanceof Error ? err.message : undefined
+        );
+      } finally {
+        setDownloadingId(null);
+      }
+    } else {
+      const a = document.createElement('a');
+      a.href = rec.recordingUrl;
+      a.download = `${safeSlug || 'meetup-recording'}.mp4`;
+      a.rel = 'noopener noreferrer';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+    try {
+      await api.deleteRecording(deleteTarget.id);
+      setRecordings((prev) => prev.filter((r) => r.id !== deleteTarget.id));
+      if (playing?.id === deleteTarget.id) handleClosePlayer();
+      setDeleteTarget(null);
+      pushToast('Recording deleted', 'info');
+    } catch (err) {
+      pushToast('Delete failed', 'error', err instanceof Error ? err.message : undefined);
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const statusCounts = {
+    all: recordings.length,
+    ready: recordings.filter((r) => r.status === 'ready').length,
+    processing: recordings.filter((r) => r.status === 'processing').length,
+    recording: recordings.filter((r) => r.status === 'recording').length,
+    failed: recordings.filter((r) => r.status === 'failed').length,
+  };
+
+  const filteredRecordings = recordings.filter((rec) => {
+    if (statusFilter !== 'all' && rec.status !== statusFilter) return false;
+    if (!searchQuery.trim()) return true;
+    const q = searchQuery.toLowerCase();
+    return (
+      rec.title.toLowerCase().includes(q) ||
+      rec.meetingTitle.toLowerCase().includes(q) ||
+      rec.meetingCode.toLowerCase().includes(q)
+    );
+  });
+
   return (
     <div className="space-y-6">
-      {!egressConfigured && (
-        <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-5">
-          <h3 className="font-display text-sm font-semibold text-amber-900 dark:text-amber-200 mb-1">
-            LiveKit Egress Configuration Required for Cloud Recording
-          </h3>
-          <p className="text-xs text-amber-800 dark:text-amber-100/80 leading-relaxed">
-            Server-side meeting recordings use LiveKit Room Composite Egress. Configure{' '}
-            <span className="font-mono">LIVEKIT_URL</span>,{' '}
-            <span className="font-mono">LIVEKIT_API_KEY</span>, and{' '}
-            <span className="font-mono">LIVEKIT_API_SECRET</span> in Settings &gt; Secrets with a
-            cloud storage output bucket to capture and archive MP4 meeting recordings.
-          </p>
-        </div>
-      )}
+      <div className="rounded-2xl border border-[#2563eb]/25 bg-[#2563eb]/8 p-5">
+        <h3 className="font-display text-sm font-semibold text-[#0f2350] dark:text-[#b4c5ff] mb-1">
+          Built-In Meeting Session Recording Ready
+        </h3>
+        <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+          Open <span className="font-semibold">More Controls (…) → Record Meeting Session</span>{' '}
+          inside any active call to capture meeting video, screen shares, and audio. Completed
+          sessions save directly here for streaming playback and download
+          {egressConfigured ? ' alongside LiveKit Egress archives.' : '.'}
+        </p>
+      </div>
 
-      {playing && playing.recordingUrl && (
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="relative flex-1 max-w-md">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search recordings by title or meeting code..."
+            className="w-full rounded-full border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] pl-10 pr-4 py-2 text-sm text-[#0f2350] dark:text-white shadow-2xs dark:shadow-none focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
+          />
+        </div>
+
+        <div className="inline-flex items-center gap-1 overflow-x-auto rounded-xl bg-[#e9eff8] dark:bg-[#131b2e] p-1 border border-[#0f2350]/8 dark:border-white/8">
+          {(['all', 'ready', 'processing', 'recording', 'failed'] as const).map((tab) => (
+            <button
+              key={tab}
+              type="button"
+              onClick={() => setStatusFilter(tab)}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold capitalize whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                statusFilter === tab
+                  ? 'bg-white dark:bg-[#2563eb] text-[#0f2350] dark:text-white shadow-xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-[#0f2350] dark:hover:text-white'
+              }`}
+            >
+              {tab} <span className="tabular-nums opacity-75">({statusCounts[tab]})</span>
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {playing && playingMediaUrl && (
         <div className="rounded-2xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#131b2e] p-5 space-y-3">
-          <div className="flex items-center justify-between">
-            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-              {playing.title}
-            </h3>
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white truncate">
+                {playing.title}
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                {new Date(playing.createdAt).toLocaleString()} · {formatDuration(playing.duration)} ·{' '}
+                <span className="font-mono">{playing.meetingCode}</span>
+              </p>
+            </div>
             <button
               type="button"
-              onClick={() => setPlaying(null)}
-              className="text-xs font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+              onClick={handleClosePlayer}
+              className="text-xs font-medium text-slate-500 hover:text-slate-900 dark:hover:text-white cursor-pointer whitespace-nowrap shrink-0"
             >
               Close player
             </button>
           </div>
-          <video controls src={playing.recordingUrl} className="w-full max-h-[420px] rounded-xl bg-black" />
+          <video
+            controls
+            autoPlay
+            playsInline
+            src={playingMediaUrl}
+            className="w-full max-h-[420px] rounded-xl bg-black"
+          />
         </div>
       )}
 
@@ -481,90 +788,102 @@ export function RecordingsScreen() {
               <div key={i} className="h-16 rounded-xl bg-slate-100 dark:bg-white/5 animate-pulse" />
             ))}
           </div>
-        ) : recordings.length === 0 ? (
+        ) : filteredRecordings.length === 0 ? (
           <div className="px-6 py-16 text-center">
             <Film className="h-8 w-8 mx-auto text-slate-400 mb-3" />
             <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white mb-1">
-              No cloud recordings yet
+              {recordings.length === 0 ? 'No recordings yet' : 'No matching recordings'}
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-              When a host starts LiveKit Egress recording during a meeting, completed recordings
-              appear here for streaming playback, download, and management.
+              {recordings.length === 0
+                ? 'Start a recording during any meeting via More Controls (…) → Record Meeting Session. Saved sessions appear here automatically for playback and download.'
+                : 'Try clearing your search query or switching the status filter.'}
             </p>
           </div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-white/6">
-            {recordings.map((rec) => (
-              <div
-                key={rec.id}
-                className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-              >
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
-                    {rec.title}
-                  </p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-                    {new Date(rec.createdAt).toLocaleString()} · {formatDuration(rec.duration)} ·{' '}
-                    <span className="capitalize">{rec.status}</span> ·{' '}
-                    <span className="font-mono">{rec.meetingCode}</span>
-                  </p>
-                </div>
+            {filteredRecordings.map((rec) => {
+              const safeUrl = isSafeMediaUrl(rec.recordingUrl);
+              const isLoadingPlay = loadingMediaId === rec.id;
+              const isDownloading = downloadingId === rec.id;
+              return (
+                <div
+                  key={rec.id}
+                  className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                      {rec.title}
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                      {new Date(rec.createdAt).toLocaleString()} · {formatDuration(rec.duration)} ·{' '}
+                      <span className="capitalize">{rec.status}</span> ·{' '}
+                      <span className="font-mono">{rec.meetingCode}</span>
+                    </p>
+                  </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  {rec.recordingUrl && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setPlaying(rec)}
-                        className="inline-flex items-center gap-1 rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-600 cursor-pointer"
-                      >
-                        <Play className="h-3 w-3" />
-                        Play
-                      </button>
-                      <a
-                        href={rec.recordingUrl}
-                        download
-                        className="inline-flex items-center gap-1 rounded-full border border-slate-300 dark:border-white/12 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5"
-                      >
-                        <Download className="h-3 w-3" />
-                        Download
-                      </a>
-                    </>
-                  )}
+                  <div className="flex items-center gap-2 shrink-0">
+                    {safeUrl && rec.recordingUrl && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={isLoadingPlay}
+                          onClick={() => handlePlayRecording(rec)}
+                          className="inline-flex items-center gap-1 rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-600 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          {isLoadingPlay ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Play className="h-3 w-3" />
+                          )}
+                          {isLoadingPlay ? 'Loading...' : 'Play'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isDownloading}
+                          onClick={() => handleDownloadRecording(rec)}
+                          className="inline-flex items-center gap-1 rounded-full border border-slate-300 dark:border-white/12 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+                        >
+                          {isDownloading ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Download className="h-3 w-3" />
+                          )}
+                          Download
+                        </button>
+                      </>
+                    )}
 
-                  {confirmDeleteId === rec.id ? (
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => handleDelete(rec.id)}
-                        className="rounded-full bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white cursor-pointer"
-                      >
-                        Confirm Delete
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(null)}
-                        className="text-xs text-slate-500 px-2 cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
                     <button
                       type="button"
-                      onClick={() => setConfirmDeleteId(rec.id)}
-                      className="inline-flex items-center gap-1 rounded-full border border-rose-500/20 px-3 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                      onClick={() => setDeleteTarget(rec)}
+                      className="inline-flex items-center gap-1 rounded-full border border-rose-500/20 px-3 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer whitespace-nowrap shrink-0"
                     >
                       <Trash2 className="h-3 w-3" />
                       Delete
                     </button>
-                  )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title="Delete recording?"
+        description={
+          deleteTarget
+            ? `This permanently removes "${deleteTarget.title}" from your recordings archive.`
+            : ''
+        }
+        confirmLabel="Delete Recording"
+        variant="danger"
+        busy={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 }
@@ -572,6 +891,57 @@ export function RecordingsScreen() {
 /* ============================================================================
  * SCREEN 14: USER SETTINGS
  * ========================================================================== */
+const ALLOWED_IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+const ALLOWED_IMAGE_EXT_RE = /\.(jpe?g|png|webp)$/i;
+const MAX_PROFILE_PHOTO_BYTES = 5 * 1024 * 1024;
+const USERNAME_PATTERN = /^[a-zA-Z0-9_.-]{3,30}$/;
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+type SettingsSectionId =
+  | 'profile'
+  | 'account'
+  | 'devices'
+  | 'appearance'
+  | 'notifications'
+  | 'meeting'
+  | 'privacy'
+  | 'ai';
+
+const SETTINGS_NAV_ITEMS: Array<{
+  id: SettingsSectionId;
+  label: string;
+  description: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'profile', label: 'Profile', description: 'Photo, avatar & bio', icon: User },
+  { id: 'account', label: 'Account & Security', description: 'Auth, room link & session', icon: KeyRound },
+  { id: 'devices', label: 'Audio & Video', description: 'Camera, mic & speaker', icon: Video },
+  { id: 'appearance', label: 'Appearance', description: 'Theme & language', icon: Palette },
+  { id: 'notifications', label: 'Notifications', description: 'Invites & alerts', icon: Bell },
+  { id: 'meeting', label: 'Meeting Preferences', description: 'Layout, presenter & captions', icon: Sliders },
+  { id: 'privacy', label: 'Privacy', description: 'Join defaults & waiting room', icon: Lock },
+  { id: 'ai', label: 'AI Preferences', description: 'Assistant & recap voice', icon: Bot },
+];
+
+const DEFAULT_MEETING_PREFS: MeetingPreferences = {
+  defaultLayout: 'grid',
+  defaultPresenterMode: 'slides',
+  autoCaptionsOnJoin: false,
+  showConnectionIndicators: true,
+};
+
+const DEFAULT_AI_PREFS: AiPreferences = {
+  defaultAssistantRole: 'meeting_coach',
+  defaultAssistantSpeed: 'balanced',
+  recapVoice: 'Kore',
+  requireConsentPrompt: true,
+};
+
 export function SettingsScreen({ onSignedOut }: { onSignedOut?: () => void }) {
   const {
     profile,
@@ -580,14 +950,37 @@ export function SettingsScreen({ onSignedOut }: { onSignedOut?: () => void }) {
     theme,
     setTheme,
     refreshProfile,
+    applyProfileUpdate,
     requestPasswordReset,
     logout,
     pushToast,
   } = useApp();
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>('profile');
   const [signingOut, setSigningOut] = useState(false);
+  const [copiedPersonalLink, setCopiedPersonalLink] = useState(false);
 
+  // --- Profile state ---
+  const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [fullName, setFullName] = useState(profile?.fullName || '');
-  const [avatarUrl, setAvatarUrl] = useState(profile?.avatarUrl || '');
+  const [displayName, setDisplayName] = useState(profile?.displayName || profile?.fullName || '');
+  const [username, setUsername] = useState(profile?.username || '');
+  const [bio, setBio] = useState(profile?.bio || '');
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(profile?.avatarUrl || null);
+  const [defaultAvatar, setDefaultAvatar] = useState<string | null>(profile?.defaultAvatar || null);
+
+  // --- Profile photo upload & preview state ---
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [pendingPhotoFile, setPendingPhotoFile] = useState<File | null>(null);
+  const [pendingPhotoPreviewUrl, setPendingPhotoPreviewUrl] = useState<string | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileStatus, setProfileStatus] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+
+  // --- Workspace settings state (preserved & extended) ---
   const [language, setLanguage] = useState(settings?.language || 'en');
   const [cameraPref, setCameraPref] = useState(settings?.cameraPreference || 'default');
   const [micPref, setMicPref] = useState(settings?.microphonePreference || 'default');
@@ -607,18 +1000,32 @@ export function SettingsScreen({ onSignedOut }: { onSignedOut?: () => void }) {
       waitingRoomByDefault: false,
     }
   );
+  const [meetingPrefs, setMeetingPrefs] = useState<MeetingPreferences>(
+    settings?.meetingPreferences || DEFAULT_MEETING_PREFS
+  );
+  const [aiPrefs, setAiPrefs] = useState<AiPreferences>(
+    settings?.aiPreferences || DEFAULT_AI_PREFS
+  );
   const [devices, setDevices] = useState<MediaDevicesSnapshot>({
     cameras: [],
     microphones: [],
     speakers: [],
   });
-  const [saving, setSaving] = useState(false);
+  const [savingPrefs, setSavingPrefs] = useState(false);
+
+  // Sync profile fields from context when not actively editing
+  useEffect(() => {
+    if (profile && !isEditingProfile) {
+      setFullName(profile.fullName);
+      setDisplayName(profile.displayName || profile.fullName);
+      setUsername(profile.username || '');
+      setBio(profile.bio || '');
+      setAvatarUrl(profile.avatarUrl || null);
+      setDefaultAvatar(profile.defaultAvatar || null);
+    }
+  }, [profile, isEditingProfile]);
 
   useEffect(() => {
-    if (profile) {
-      setFullName(profile.fullName);
-      setAvatarUrl(profile.avatarUrl || '');
-    }
     if (settings) {
       setLanguage(settings.language);
       setCameraPref(settings.cameraPreference);
@@ -626,319 +1033,1449 @@ export function SettingsScreen({ onSignedOut }: { onSignedOut?: () => void }) {
       setSpeakerPref(settings.speakerPreference);
       setNotifPrefs(settings.notificationPreferences);
       setPrivacyPrefs(settings.privacyPreferences);
+      if (settings.meetingPreferences) {
+        setMeetingPrefs({ ...DEFAULT_MEETING_PREFS, ...settings.meetingPreferences });
+      }
+      if (settings.aiPreferences) {
+        setAiPrefs({ ...DEFAULT_AI_PREFS, ...settings.aiPreferences });
+      }
     }
-  }, [profile, settings]);
+  }, [settings]);
 
   useEffect(() => {
     enumerateMediaDevices().then(setDevices).catch(() => {});
   }, []);
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      await Promise.all([
-        api.updateProfile({
-          fullName: fullName.trim(),
-          avatarUrl: avatarUrl.trim() || null,
-        }),
-        api.updateSettings({
-          theme,
-          language,
-          cameraPreference: cameraPref,
-          microphonePreference: micPref,
-          speakerPreference: speakerPref,
-          notificationPreferences: notifPrefs,
-          privacyPreferences: privacyPrefs,
-        }),
-      ]);
-      await refreshProfile();
-      pushToast('Settings saved to your profile', 'success');
-    } catch (err) {
-      pushToast('Could not save settings', 'error', err instanceof Error ? err.message : undefined);
-    } finally {
-      setSaving(false);
+  // Revoke object URL on change or unmount to avoid memory leaks
+  useEffect(() => {
+    return () => {
+      if (pendingPhotoPreviewUrl) {
+        URL.revokeObjectURL(pendingPhotoPreviewUrl);
+      }
+    };
+  }, [pendingPhotoPreviewUrl]);
+
+  const clearPendingPhoto = () => {
+    if (pendingPhotoPreviewUrl) {
+      URL.revokeObjectURL(pendingPhotoPreviewUrl);
+    }
+    setPendingPhotoFile(null);
+    setPendingPhotoPreviewUrl(null);
+    setUploadProgress(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
     }
   };
 
-  return (
-    <form onSubmit={handleSave} className="max-w-3xl space-y-6">
-      {/* Profile */}
-      <section className="rounded-2xl surface-card p-6 space-y-4">
-        <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
-          Profile Information
-        </h3>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              Full name
-            </label>
-            <input
-              type="text"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-4 py-2 text-sm text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
-            />
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              Email (verified)
-            </label>
-            <input
-              type="email"
-              disabled
-              value={profile?.email || firebaseUser?.email || ''}
-              className="w-full rounded-xl border border-[#0f2350]/8 dark:border-white/8 bg-[#edf2f9] dark:bg-[#0b1326]/40 px-4 py-2 text-sm text-slate-500"
-            />
-          </div>
-        </div>
-        <div>
-          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-            Profile image URL
-          </label>
-          <input
-            type="url"
-            value={avatarUrl}
-            onChange={(e) => setAvatarUrl(e.target.value)}
-            placeholder="https://..."
-            className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-4 py-2 text-sm text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
-          />
-        </div>
-      </section>
+  const handlePhotoFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setProfileStatus(null);
+    const file = e.target.files?.[0];
+    if (!file) return;
 
-      {/* Appearance & Language */}
-      <section className="rounded-2xl surface-card p-6 space-y-4">
-        <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
-          Appearance & Language
-        </h3>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-2">
-              Theme
-            </label>
-            <div className="grid grid-cols-2 gap-2.5">
+    const mimeValid = ALLOWED_IMAGE_MIME_TYPES.has(file.type.toLowerCase());
+    const extValid = ALLOWED_IMAGE_EXT_RE.test(file.name);
+    if (!mimeValid && !extValid) {
+      setProfileStatus({
+        type: 'error',
+        message: 'Unsupported image format. Please choose a JPG, JPEG, PNG, or WebP file.',
+      });
+      e.target.value = '';
+      return;
+    }
+
+    if (file.size > MAX_PROFILE_PHOTO_BYTES) {
+      setProfileStatus({
+        type: 'error',
+        message: `Image is too large (${formatFileSize(file.size)}). Maximum allowed size is 5 MB.`,
+      });
+      e.target.value = '';
+      return;
+    }
+
+    if (pendingPhotoPreviewUrl) {
+      URL.revokeObjectURL(pendingPhotoPreviewUrl);
+    }
+    const objectUrl = URL.createObjectURL(file);
+    setPendingPhotoFile(file);
+    setPendingPhotoPreviewUrl(objectUrl);
+    setUploadProgress(null);
+  };
+
+  const handleUploadPendingPhoto = async (): Promise<boolean> => {
+    if (!pendingPhotoFile) return true;
+    setPhotoBusy(true);
+    setUploadProgress(5);
+    setProfileStatus(null);
+    try {
+      const res = await api.uploadProfilePhoto(pendingPhotoFile, (pct) => {
+        setUploadProgress(pct);
+      });
+      applyProfileUpdate(res.profile);
+      setAvatarUrl(res.profile.avatarUrl);
+      clearPendingPhoto();
+      setProfileStatus({
+        type: 'success',
+        message: 'Profile photo uploaded and synced to your meetings.',
+      });
+      pushToast('Profile photo updated', 'success');
+      return true;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to upload profile photo.';
+      setProfileStatus({ type: 'error', message: msg });
+      setUploadProgress(null);
+      pushToast('Photo upload failed', 'error', msg);
+      return false;
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  const handleRemovePhoto = async () => {
+    setProfileStatus(null);
+    if (pendingPhotoFile && !avatarUrl) {
+      clearPendingPhoto();
+      return;
+    }
+    setPhotoBusy(true);
+    try {
+      clearPendingPhoto();
+      if (avatarUrl) {
+        const res = await api.deleteProfilePhoto();
+        applyProfileUpdate(res.profile);
+        setAvatarUrl(null);
+      }
+      setProfileStatus({
+        type: 'success',
+        message: 'Profile photo removed. Your default avatar or initials will appear in meetings.',
+      });
+      pushToast('Profile photo removed', 'info');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not remove profile photo.';
+      setProfileStatus({ type: 'error', message: msg });
+      pushToast('Could not remove photo', 'error', msg);
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  const handleResetToDefaultAvatar = async () => {
+    setProfileStatus(null);
+    setPhotoBusy(true);
+    try {
+      clearPendingPhoto();
+      if (avatarUrl) {
+        const delRes = await api.deleteProfilePhoto();
+        applyProfileUpdate(delRes.profile);
+        setAvatarUrl(null);
+      }
+      const fallbackPreset = defaultAvatar || DEFAULT_AVATAR_PRESETS[0].id;
+      const res = await api.updateProfile({ defaultAvatar: fallbackPreset });
+      applyProfileUpdate(res.profile);
+      setDefaultAvatar(res.profile.defaultAvatar);
+      setProfileStatus({
+        type: 'success',
+        message: 'Reset to default avatar. Active meetings updated immediately.',
+      });
+      pushToast('Switched to default avatar', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not reset avatar.';
+      setProfileStatus({ type: 'error', message: msg });
+      pushToast('Reset failed', 'error', msg);
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  const handleSelectDefaultAvatarPreset = async (presetId: string | null) => {
+    setDefaultAvatar(presetId);
+    setProfileStatus(null);
+    // If not in form edit mode, persist default avatar selection right away for instant feedback
+    if (!isEditingProfile) {
+      setPhotoBusy(true);
+      try {
+        const res = await api.updateProfile({ defaultAvatar: presetId });
+        applyProfileUpdate(res.profile);
+        setProfileStatus({
+          type: 'success',
+          message: presetId
+            ? 'Default avatar style saved.'
+            : 'Switched fallback to generated initials avatar.',
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Could not save default avatar.';
+        setProfileStatus({ type: 'error', message: msg });
+      } finally {
+        setPhotoBusy(false);
+      }
+    }
+  };
+
+  const handleCancelProfileEdits = () => {
+    clearPendingPhoto();
+    setProfileStatus(null);
+    if (profile) {
+      setFullName(profile.fullName);
+      setDisplayName(profile.displayName || profile.fullName);
+      setUsername(profile.username || '');
+      setBio(profile.bio || '');
+      setAvatarUrl(profile.avatarUrl || null);
+      setDefaultAvatar(profile.defaultAvatar || null);
+    }
+    setIsEditingProfile(false);
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setProfileStatus(null);
+
+    const trimmedFullName = fullName.trim();
+    const trimmedDisplayName = (displayName.trim() || trimmedFullName).trim();
+    const trimmedUsername = username.trim().replace(/^@+/, '');
+    const trimmedBio = bio.trim();
+
+    if (!trimmedFullName) {
+      setProfileStatus({ type: 'error', message: 'Full name cannot be empty.' });
+      return;
+    }
+    if (trimmedFullName.length > 80 || trimmedDisplayName.length > 80) {
+      setProfileStatus({
+        type: 'error',
+        message: 'Full name and display name must be 80 characters or fewer.',
+      });
+      return;
+    }
+    if (trimmedUsername && !USERNAME_PATTERN.test(trimmedUsername)) {
+      setProfileStatus({
+        type: 'error',
+        message: 'Username must be 3–30 characters using only letters, numbers, dots, underscores, or hyphens.',
+      });
+      return;
+    }
+    if (trimmedBio.length > 240) {
+      setProfileStatus({ type: 'error', message: 'Bio must be 240 characters or fewer.' });
+      return;
+    }
+
+    setSavingProfile(true);
+    try {
+      // Upload any pending photo preview first so both photo + details save seamlessly
+      if (pendingPhotoFile) {
+        const uploaded = await handleUploadPendingPhoto();
+        if (!uploaded) {
+          setSavingProfile(false);
+          return;
+        }
+      }
+
+      const res = await api.updateProfile({
+        fullName: trimmedFullName,
+        displayName: trimmedDisplayName,
+        username: trimmedUsername || null,
+        bio: trimmedBio,
+        defaultAvatar,
+      });
+      applyProfileUpdate(res.profile);
+      setFullName(res.profile.fullName);
+      setDisplayName(res.profile.displayName || res.profile.fullName);
+      setUsername(res.profile.username || '');
+      setBio(res.profile.bio || '');
+      setAvatarUrl(res.profile.avatarUrl);
+      setDefaultAvatar(res.profile.defaultAvatar);
+      setIsEditingProfile(false);
+      setProfileStatus({
+        type: 'success',
+        message: 'Profile changes saved and synced across active meetings.',
+      });
+      pushToast('Profile updated', 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not save profile changes.';
+      setProfileStatus({ type: 'error', message: msg });
+      pushToast('Could not save profile', 'error', msg);
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleSavePreferences = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingPrefs(true);
+    try {
+      await api.updateSettings({
+        theme,
+        language,
+        cameraPreference: cameraPref,
+        microphonePreference: micPref,
+        speakerPreference: speakerPref,
+        notificationPreferences: notifPrefs,
+        privacyPreferences: privacyPrefs,
+        meetingPreferences: meetingPrefs,
+        aiPreferences: aiPrefs,
+      });
+      await refreshProfile();
+      pushToast('Workspace preferences saved', 'success');
+    } catch (err) {
+      pushToast('Could not save preferences', 'error', err instanceof Error ? err.message : undefined);
+    } finally {
+      setSavingPrefs(false);
+    }
+  };
+
+  const handleCopyPersonalLink = async () => {
+    if (!profile?.personalMeetingCode) return;
+    const url = `${window.location.origin}/?join=${encodeURIComponent(profile.personalMeetingCode)}`;
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopiedPersonalLink(true);
+      pushToast('Personal meeting link copied', 'success');
+      window.setTimeout(() => setCopiedPersonalLink(false), 2000);
+    } catch {
+      pushToast('Could not copy personal link', 'error');
+    }
+  };
+
+  // Effective preview values (react immediately to edits & pending local photo preview)
+  const previewAvatarUrl = pendingPhotoPreviewUrl || avatarUrl;
+  const previewName = displayName.trim() || fullName.trim() || profile?.fullName || 'MeetUp User';
+  const previewEmail = profile?.email || firebaseUser?.email || '';
+  const previewUsername = username.trim().replace(/^@+/, '');
+  const previewInitials = getInitials(previewName);
+  const avatarTierLabel = previewAvatarUrl
+    ? pendingPhotoPreviewUrl
+      ? 'Unsaved photo preview'
+      : 'Uploaded profile photo'
+    : defaultAvatar
+      ? `Default avatar · ${DEFAULT_AVATAR_PRESETS.find((p) => p.id === defaultAvatar)?.label || 'Preset'}`
+      : `Generated initials (${previewInitials})`;
+
+  return (
+    <div className="max-w-6xl grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* Settings Section Navigation */}
+      <aside className="lg:col-span-3 lg:sticky lg:top-6">
+        <nav
+          aria-label="Settings sections"
+          className="flex lg:flex-col gap-1.5 overflow-x-auto lg:overflow-visible pb-1 lg:pb-0 rounded-2xl surface-card p-2"
+        >
+          {SETTINGS_NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeSection === item.id;
+            return (
               <button
+                key={item.id}
                 type="button"
-                onClick={() => setTheme('dark')}
-                className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-all cursor-pointer ${
-                  theme === 'dark'
-                    ? 'border-[#2563eb] bg-[#2563eb]/15 text-[#2563eb] dark:text-[#b4c5ff] ring-2 ring-[#2563eb]/20'
-                    : 'border-[#0f2350]/12 dark:border-white/10 bg-[#f8fafd] dark:bg-transparent text-slate-700 dark:text-slate-300 hover:bg-[#edf2f9] dark:hover:bg-white/5'
+                onClick={() => setActiveSection(item.id)}
+                className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors cursor-pointer shrink-0 lg:w-full ${
+                  active
+                    ? 'bg-[#2563eb] text-white shadow-xs'
+                    : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.05]'
                 }`}
               >
-                <Moon className="h-4 w-4" />
-                Luminous Dark
+                <Icon
+                  className={`h-4 w-4 shrink-0 ${
+                    active ? 'text-white' : 'text-slate-400 dark:text-slate-400'
+                  }`}
+                />
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold whitespace-nowrap">{item.label}</p>
+                  <p
+                    className={`hidden lg:block text-[11px] truncate ${
+                      active ? 'text-blue-100' : 'text-slate-500 dark:text-slate-400'
+                    }`}
+                  >
+                    {item.description}
+                  </p>
+                </div>
               </button>
-              <button
-                type="button"
-                onClick={() => setTheme('light')}
-                className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-semibold transition-all cursor-pointer ${
-                  theme === 'light'
-                    ? 'border-[#2563eb] bg-blue-50 text-[#1d4ed8] ring-2 ring-[#2563eb]/20'
-                    : 'border-[#0f2350]/12 dark:border-white/10 bg-[#f8fafd] dark:bg-transparent text-slate-700 dark:text-slate-300 hover:bg-[#edf2f9] dark:hover:bg-white/5'
-                }`}
-              >
-                <Sun className="h-4 w-4 text-amber-500" />
-                Daylight Light
-              </button>
+            );
+          })}
+        </nav>
+      </aside>
+
+      {/* Active Settings Content Panel */}
+      <div className="lg:col-span-9 space-y-6">
+        {/* ====================================================================
+         * 1. DEDICATED PROFILE SECTION
+         * ================================================================== */}
+        {activeSection === 'profile' && (
+          <section
+            id="settings-profile"
+            className="rounded-2xl surface-card overflow-hidden"
+          >
+        {/* Header bar */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200/80 dark:border-white/8 px-6 py-5">
+          <div className="flex items-center gap-3">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#2563eb]/12 text-[#2563eb] dark:text-[#b4c5ff]">
+              <User className="h-5 w-5" />
+            </div>
+            <div>
+              <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
+                Profile
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Manage how your name, photo, and avatar appear when your camera is off in meetings.
+              </p>
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-2">
-              Interface Language
-            </label>
-            <select
-              value={language}
-              onChange={(e) => setLanguage(e.target.value)}
-              className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-3.5 py-2.5 text-sm text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none"
-            >
-              <option value="en">English (US)</option>
-              <option value="es">Español</option>
-              <option value="fr">Français</option>
-              <option value="de">Deutsch</option>
-              <option value="ja">日本語</option>
-            </select>
-          </div>
-        </div>
-      </section>
-
-      {/* Audio & Video Hardware */}
-      <section className="rounded-2xl surface-card p-6 space-y-4">
-        <div className="flex items-center justify-between">
-          <h3 className="font-display text-base font-semibold text-slate-900 dark:text-white">
-            Audio, Video & Connected Devices
-          </h3>
-          <button
-            type="button"
-            onClick={() => enumerateMediaDevices().then(setDevices)}
-            className="inline-flex items-center gap-1 text-xs font-medium text-[#2563eb] dark:text-[#b4c5ff] hover:underline cursor-pointer"
-          >
-            <RefreshCw className="h-3.5 w-3.5" />
-            Refresh devices
-          </button>
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              Default camera
-            </label>
-            <select
-              value={cameraPref}
-              onChange={(e) => setCameraPref(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3 py-2 text-xs text-slate-900 dark:text-white"
-            >
-              <option value="default">System Default</option>
-              {devices.cameras.map((d, i) => (
-                <option key={d.deviceId || i} value={d.deviceId}>
-                  {d.label || `Camera ${i + 1}`}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              Default microphone
-            </label>
-            <select
-              value={micPref}
-              onChange={(e) => setMicPref(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3 py-2 text-xs text-slate-900 dark:text-white"
-            >
-              <option value="default">System Default</option>
-              {devices.microphones.map((d, i) => (
-                <option key={d.deviceId || i} value={d.deviceId}>
-                  {d.label || `Microphone ${i + 1}`}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              Default speaker
-            </label>
-            <select
-              value={speakerPref}
-              onChange={(e) => setSpeakerPref(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3 py-2 text-xs text-slate-900 dark:text-white"
-            >
-              <option value="default">System Default</option>
-              {devices.speakers.map((d, i) => (
-                <option key={d.deviceId || i} value={d.deviceId}>
-                  {d.label || `Speaker ${i + 1}`}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-      </section>
-
-      {/* Notifications, Privacy & Security */}
-      <section className="rounded-2xl surface-card p-6 space-y-5">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-          <div className="space-y-3">
-            <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-              Notifications
-            </h3>
-            {(
-              [
-                ['emailInvites', 'Email invitations'],
-                ['meetingReminders', 'Meeting reminders'],
-                ['chatSounds', 'In-meeting chat chimes'],
-                ['recordingReady', 'Recording ready alerts'],
-              ] as const
-            ).map(([key, label]) => (
-              <label
-                key={key}
-                className="flex items-center justify-between text-xs text-slate-700 dark:text-slate-300 cursor-pointer"
-              >
-                <span>{label}</span>
-                <input
-                  type="checkbox"
-                  checked={notifPrefs[key]}
-                  onChange={(e) => setNotifPrefs((p) => ({ ...p, [key]: e.target.checked }))}
-                  className="rounded border-slate-300 text-[#2563eb]"
-                />
-              </label>
-            ))}
-          </div>
-
-          <div className="space-y-3">
-            <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-white">
-              Privacy Defaults
-            </h3>
-            {(
-              [
-                ['autoMuteOnJoin', 'Mute microphone when entering lobby'],
-                ['autoCamOffOnJoin', 'Turn camera off when entering lobby'],
-                ['waitingRoomByDefault', 'Enable waiting room on new meetings'],
-              ] as const
-            ).map(([key, label]) => (
-              <label
-                key={key}
-                className="flex items-center justify-between text-xs text-slate-700 dark:text-slate-300 cursor-pointer"
-              >
-                <span>{label}</span>
-                <input
-                  type="checkbox"
-                  checked={privacyPrefs[key]}
-                  onChange={(e) => setPrivacyPrefs((p) => ({ ...p, [key]: e.target.checked }))}
-                  className="rounded border-slate-300 text-[#2563eb]"
-                />
-              </label>
-            ))}
-          </div>
-        </div>
-
-        <div className="border-t border-slate-200 dark:border-white/8 pt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
-            <Shield className="h-4 w-4 text-emerald-500" />
-            <span>Authenticated via Firebase Security ({firebaseUser?.providerData?.[0]?.providerId || 'google.com'})</span>
-          </div>
-          <div className="flex items-center gap-4">
-            {profile?.email && (
+          <div className="flex items-center gap-2">
+            {!isEditingProfile ? (
               <button
                 type="button"
-                onClick={async () => {
-                  await requestPasswordReset(profile.email).catch(() => {});
-                  pushToast('Password reset email requested', 'info');
+                onClick={() => {
+                  setProfileStatus(null);
+                  setIsEditingProfile(true);
                 }}
-                className="text-xs font-medium text-[#2563eb] dark:text-[#b4c5ff] hover:underline cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#2563eb]/30 bg-[#2563eb]/10 px-4 py-1.5 text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff] hover:bg-[#2563eb]/18 transition-colors cursor-pointer"
               >
-                Send password reset email
+                <Edit3 className="h-3.5 w-3.5" />
+                Edit Profile
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={handleCancelProfileEdits}
+                disabled={savingProfile || photoBusy}
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 dark:border-white/15 px-3.5 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/5 transition-colors disabled:opacity-50 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+                Cancel Changes
               </button>
             )}
-            <button
-              type="button"
-              disabled={signingOut}
-              onClick={async () => {
-                setSigningOut(true);
-                try {
-                  await logout();
-                  onSignedOut?.();
-                } finally {
-                  setSigningOut(false);
-                }
-              }}
-              className="inline-flex items-center gap-1.5 rounded-full border border-rose-300 dark:border-rose-500/35 bg-rose-50 dark:bg-rose-500/10 px-4 py-1.5 text-xs font-semibold text-rose-600 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-500/20 transition-colors disabled:opacity-60 cursor-pointer"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              {signingOut ? 'Signing out...' : 'Sign Out'}
-            </button>
           </div>
         </div>
-      </section>
 
-      <div className="flex justify-end">
-        <button
-          type="submit"
-          disabled={saving}
-          className="rounded-full bg-[#2563eb] px-6 py-2.5 text-sm font-semibold text-white hover:bg-blue-600 transition-colors disabled:opacity-60 cursor-pointer"
-        >
-          {saving ? 'Saving...' : 'Save Preferences'}
-        </button>
+        <div className="p-6 space-y-6">
+          {/* Inline Feedback Banner */}
+          {profileStatus && (
+            <div
+              role="status"
+              className={`flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-xs font-medium ${
+                profileStatus.type === 'success'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                  : 'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+              }`}
+            >
+              <div className="flex items-center gap-2">
+                {profileStatus.type === 'success' ? (
+                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                ) : (
+                  <AlertCircle className="h-4 w-4 shrink-0" />
+                )}
+                <span>{profileStatus.message}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setProfileStatus(null)}
+                aria-label="Dismiss message"
+                className="opacity-70 hover:opacity-100 cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
+          {/* Top Grid: Profile Photo & Default Avatar Controls + Live Meeting Preview */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            {/* A. Profile Picture & Default Avatar Controls */}
+            <div className="lg:col-span-7 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center gap-5">
+                <div className="relative shrink-0 self-start">
+                  <ParticipantAvatar
+                    name={previewName}
+                    userId={profile?.id}
+                    avatarUrl={previewAvatarUrl}
+                    defaultAvatar={defaultAvatar}
+                    size="2xl"
+                    className="ring-2 ring-[#2563eb]/25"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={photoBusy}
+                    title="Change Profile Photo"
+                    className="absolute -bottom-1 -right-1 flex h-9 w-9 items-center justify-center rounded-full bg-[#2563eb] text-white shadow-lg ring-2 ring-white dark:ring-[#131b2e] hover:bg-blue-600 transition-colors disabled:opacity-60 cursor-pointer"
+                  >
+                    <Camera className="h-4 w-4" />
+                  </button>
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                    onChange={handlePhotoFileChange}
+                    className="hidden"
+                  />
+                </div>
+
+                <div className="space-y-2.5 flex-1 min-w-0">
+                  <div>
+                    <h4 className="text-sm font-semibold text-[#0f2350] dark:text-white">
+                      Profile Picture
+                    </h4>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      JPG, JPEG, PNG, or WebP up to 5 MB. Shown immediately when your camera is off.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={photoBusy}
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-600 transition-colors disabled:opacity-60 cursor-pointer"
+                    >
+                      <Upload className="h-3.5 w-3.5" />
+                      {avatarUrl || pendingPhotoPreviewUrl ? 'Change Photo' : 'Upload Photo'}
+                    </button>
+
+                    {(avatarUrl || pendingPhotoPreviewUrl) && (
+                      <button
+                        type="button"
+                        onClick={handleRemovePhoto}
+                        disabled={photoBusy}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-rose-300 dark:border-rose-500/35 bg-rose-50 dark:bg-rose-500/10 px-3.5 py-1.5 text-xs font-semibold text-rose-600 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-500/20 transition-colors disabled:opacity-60 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Remove Photo
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={handleResetToDefaultAvatar}
+                      disabled={photoBusy}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-white/5 px-3.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors disabled:opacity-60 cursor-pointer"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Reset to Default Avatar
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Pending Image Preview Confirmation & Progress Bar */}
+              {pendingPhotoFile && pendingPhotoPreviewUrl && (
+                <div className="rounded-xl border border-[#2563eb]/30 bg-[#2563eb]/6 dark:bg-[#2563eb]/10 p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <img
+                        src={pendingPhotoPreviewUrl}
+                        alt="Selected preview"
+                        className="h-11 w-11 rounded-full object-cover ring-2 ring-[#2563eb]/40 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-[#0f2350] dark:text-white">
+                          Ready to upload: {pendingPhotoFile.name}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {formatFileSize(pendingPhotoFile.size)} · Preview updated live
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={clearPendingPhoto}
+                        disabled={photoBusy}
+                        className="rounded-full border border-slate-300 dark:border-white/15 px-3 py-1 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/10 disabled:opacity-50 cursor-pointer"
+                      >
+                        Discard
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleUploadPendingPhoto}
+                        disabled={photoBusy}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-3.5 py-1 text-xs font-semibold text-white hover:bg-emerald-500 transition-colors disabled:opacity-60 cursor-pointer"
+                      >
+                        {photoBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Check className="h-3.5 w-3.5" />
+                        )}
+                        {photoBusy ? 'Uploading...' : 'Save Photo'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {uploadProgress !== null && (
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px] font-medium text-[#2563eb] dark:text-[#b4c5ff]">
+                        <span>Uploading image...</span>
+                        <span>{uploadProgress}%</span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-white/10">
+                        <div
+                          className="h-full rounded-full bg-[#2563eb] transition-all duration-150"
+                          style={{ width: `${uploadProgress}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Default Avatar Picker */}
+              <div className="space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    Default Avatar Style
+                  </span>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {previewAvatarUrl
+                      ? 'Active when profile photo is removed'
+                      : 'Active in meetings right now'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  {DEFAULT_AVATAR_PRESETS.map((preset) => {
+                    const selected = defaultAvatar === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() => handleSelectDefaultAvatarPreset(preset.id)}
+                        disabled={photoBusy}
+                        title={preset.label}
+                        className={`group relative flex flex-col items-center gap-1 rounded-xl border p-2 transition-all cursor-pointer ${
+                          selected
+                            ? 'border-[#2563eb] bg-[#2563eb]/10 ring-2 ring-[#2563eb]/20'
+                            : 'border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20'
+                        }`}
+                      >
+                        <ParticipantAvatar
+                          name={previewName}
+                          userId={profile?.id}
+                          avatarUrl={null}
+                          defaultAvatar={preset.id}
+                          size="sm"
+                        />
+                        <span className="text-[10px] font-medium text-slate-600 dark:text-slate-300">
+                          {preset.label.split(' ')[0]}
+                        </span>
+                        {selected && (
+                          <span className="absolute -top-1.5 -right-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#2563eb] text-white">
+                            <Check className="h-2.5 w-2.5" />
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+
+                  {/* Generated Initials option */}
+                  <button
+                    type="button"
+                    onClick={() => handleSelectDefaultAvatarPreset(null)}
+                    disabled={photoBusy}
+                    title="Generated initials avatar"
+                    className={`group relative flex flex-col items-center gap-1 rounded-xl border p-2 transition-all cursor-pointer ${
+                      defaultAvatar === null
+                        ? 'border-[#2563eb] bg-[#2563eb]/10 ring-2 ring-[#2563eb]/20'
+                        : 'border-slate-200 dark:border-white/10 hover:border-slate-300 dark:hover:border-white/20'
+                    }`}
+                  >
+                    <ParticipantAvatar
+                      name={previewName}
+                      userId={profile?.id}
+                      avatarUrl={null}
+                      defaultAvatar={null}
+                      size="sm"
+                    />
+                    <span className="text-[10px] font-medium text-slate-600 dark:text-slate-300">
+                      Initials
+                    </span>
+                    {defaultAvatar === null && (
+                      <span className="absolute -top-1.5 -right-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-[#2563eb] text-white">
+                        <Check className="h-2.5 w-2.5" />
+                      </span>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* D. Live Meeting Tile Preview */}
+            <div className="lg:col-span-5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                  Meeting Preview (Camera Off)
+                </span>
+                <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                  Live preview
+                </span>
+              </div>
+
+              <div className="relative aspect-video w-full overflow-hidden rounded-2xl bg-[#0e1526] ring-1 ring-slate-900/15 dark:ring-white/12 shadow-lg">
+                {/* Ambient Luminous Immersion backdrop */}
+                <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_35%,rgba(37,99,235,0.22),transparent_68%)]" />
+
+                {/* Top-right Camera Off indicator */}
+                <div className="absolute top-2.5 right-2.5 flex items-center gap-1 rounded-full bg-slate-950/70 backdrop-blur-md px-2.5 py-1 text-[10px] font-medium text-slate-300 ring-1 ring-white/10">
+                  <CameraOff className="h-3 w-3 text-slate-400" />
+                  Camera off
+                </div>
+
+                {/* Centered Avatar & Name */}
+                <div className="relative flex h-full flex-col items-center justify-center gap-2.5 px-4 pb-6 text-center">
+                  <ParticipantAvatar
+                    name={previewName}
+                    userId={profile?.id}
+                    avatarUrl={previewAvatarUrl}
+                    defaultAvatar={defaultAvatar}
+                    size="xl"
+                  />
+                  <div className="max-w-full">
+                    <p className="truncate text-sm font-semibold text-white">
+                      {previewName}
+                    </p>
+                    {previewUsername && (
+                      <p className="truncate text-[11px] text-slate-400">
+                        @{previewUsername}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Bottom meeting tile badge */}
+                <div className="absolute bottom-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2">
+                  <div className="inline-flex max-w-[75%] items-center gap-1.5 rounded-full bg-slate-950/75 backdrop-blur-md px-2.5 py-1 text-[11px] font-medium text-white ring-1 ring-white/10">
+                    <Mic className="h-3 w-3 shrink-0 text-emerald-400" />
+                    <span className="truncate">{previewName} (You)</span>
+                  </div>
+                  <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-slate-200">
+                    {previewInitials}
+                  </span>
+                </div>
+              </div>
+
+              <div className="rounded-xl bg-slate-100/80 dark:bg-[#0b1326]/70 px-3.5 py-2.5 text-[11px] text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2">
+                <span className="truncate font-medium">{avatarTierLabel}</span>
+                {bio.trim() && (
+                  <span className="truncate max-w-[48%] text-slate-400 italic">
+                    “{bio.trim()}”
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* B. Personal Information Form */}
+          <form
+            onSubmit={handleSaveProfile}
+            className="border-t border-slate-200/80 dark:border-white/8 pt-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <h4 className="text-sm font-semibold text-[#0f2350] dark:text-white">
+                Personal Information
+              </h4>
+              {!isEditingProfile && (
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Click “Edit Profile” to update your details
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label
+                  htmlFor="profile-full-name"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Full Name <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  id="profile-full-name"
+                  type="text"
+                  required
+                  maxLength={80}
+                  disabled={!isEditingProfile}
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Your full name"
+                  className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-4 py-2.5 text-sm text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20 disabled:opacity-75 disabled:cursor-not-allowed"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="profile-display-name"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Display Name (shown in meetings)
+                </label>
+                <input
+                  id="profile-display-name"
+                  type="text"
+                  maxLength={80}
+                  disabled={!isEditingProfile}
+                  value={displayName}
+                  onChange={(e) => setDisplayName(e.target.value)}
+                  placeholder="How teammates see you in calls"
+                  className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-4 py-2.5 text-sm text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20 disabled:opacity-75 disabled:cursor-not-allowed"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="profile-email"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Email Address (verified)
+                </label>
+                <input
+                  id="profile-email"
+                  type="email"
+                  disabled
+                  value={previewEmail}
+                  className="w-full rounded-xl border border-[#0f2350]/8 dark:border-white/8 bg-[#edf2f9] dark:bg-[#0b1326]/40 px-4 py-2.5 text-sm text-slate-500 dark:text-slate-400 cursor-not-allowed"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="profile-username"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Username
+                </label>
+                <div className="relative">
+                  <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-slate-400">
+                    @
+                  </span>
+                  <input
+                    id="profile-username"
+                    type="text"
+                    maxLength={30}
+                    disabled={!isEditingProfile}
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value.replace(/^@+/, ''))}
+                    placeholder="your.handle"
+                    className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 pl-8 pr-4 py-2.5 text-sm text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20 disabled:opacity-75 disabled:cursor-not-allowed"
+                  />
+                </div>
+                <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  3–30 characters: letters, numbers, dots, underscores, or hyphens.
+                </p>
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label
+                  htmlFor="profile-bio"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+                >
+                  Bio / About Me (optional)
+                </label>
+                <span className="text-[11px] text-slate-400">
+                  {bio.length}/240
+                </span>
+              </div>
+              <textarea
+                id="profile-bio"
+                rows={3}
+                maxLength={240}
+                disabled={!isEditingProfile}
+                value={bio}
+                onChange={(e) => setBio(e.target.value)}
+                placeholder="Role, team, or a short intro for meeting participants..."
+                className="w-full resize-none rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-4 py-2.5 text-sm text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20 disabled:opacity-75 disabled:cursor-not-allowed"
+              />
+            </div>
+
+            {isEditingProfile && (
+              <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={handleCancelProfileEdits}
+                  disabled={savingProfile || photoBusy}
+                  className="rounded-full border border-slate-300 dark:border-white/15 px-5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 transition-colors disabled:opacity-50 cursor-pointer"
+                >
+                  Cancel Changes
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingProfile || photoBusy}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#2563eb] px-5 py-2 text-xs font-semibold text-white hover:bg-blue-600 transition-colors disabled:opacity-60 cursor-pointer"
+                >
+                  {savingProfile ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
+                  {savingProfile ? 'Saving Changes...' : 'Save Changes'}
+                </button>
+              </div>
+            )}
+          </form>
+        </div>
+          </section>
+        )}
+
+        {/* ====================================================================
+         * 2. ACCOUNT & SECURITY
+         * ================================================================== */}
+        {activeSection === 'account' && (
+          <section className="rounded-2xl surface-card overflow-hidden">
+            <div className="border-b border-slate-200/80 dark:border-white/8 px-6 py-5">
+              <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
+                Account & Security
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Review your authentication method, personal meeting room link, and active session.
+              </p>
+            </div>
+            <div className="p-6 space-y-6">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="rounded-xl border border-slate-200/80 dark:border-white/8 bg-slate-50/80 dark:bg-[#0b1326]/60 p-4">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Verified Email
+                  </p>
+                  <p className="text-sm font-semibold text-[#0f2350] dark:text-white mt-1 truncate">
+                    {previewEmail || 'Not available'}
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-1.5">
+                    <Shield className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
+                    Sign-in provider: {firebaseUser?.providerData?.[0]?.providerId || 'google.com'}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-slate-200/80 dark:border-white/8 bg-slate-50/80 dark:bg-[#0b1326]/60 p-4 flex flex-col justify-between gap-2">
+                  <div>
+                    <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Personal Meeting Code
+                    </p>
+                    <p className="font-mono text-sm font-semibold text-[#2563eb] dark:text-[#b4c5ff] mt-1">
+                      {profile?.personalMeetingCode || 'Generating...'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!profile?.personalMeetingCode}
+                    onClick={handleCopyPersonalLink}
+                    className="self-start inline-flex items-center gap-1.5 rounded-full border border-slate-300 dark:border-white/15 px-3 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  >
+                    {copiedPersonalLink ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                    {copiedPersonalLink ? 'Link Copied' : 'Copy Personal Link'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="border-t border-slate-200 dark:border-white/8 pt-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <p className="text-sm font-semibold text-[#0f2350] dark:text-white">
+                    Password & Session Controls
+                  </p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Request a password reset email or sign out of MeetUp on this device.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-3">
+                  {profile?.email && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await requestPasswordReset(profile.email);
+                          pushToast('Password reset email requested', 'info');
+                        } catch (err) {
+                          pushToast(
+                            'Could not send reset email',
+                            'error',
+                            err instanceof Error ? err.message : undefined
+                          );
+                        }
+                      }}
+                      className="rounded-full border border-slate-300 dark:border-white/15 px-4 py-2 text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff] hover:bg-slate-100 dark:hover:bg-white/5 transition-colors cursor-pointer whitespace-nowrap"
+                    >
+                      Send Password Reset
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={signingOut}
+                    onClick={async () => {
+                      setSigningOut(true);
+                      try {
+                        await logout();
+                        onSignedOut?.();
+                      } finally {
+                        setSigningOut(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-rose-300 dark:border-rose-500/35 bg-rose-50 dark:bg-rose-500/10 px-4 py-2 text-xs font-semibold text-rose-600 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-500/20 transition-colors disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    {signingOut ? 'Signing out...' : 'Sign Out'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* ====================================================================
+         * 3–8. WORKSPACE PREFERENCES FORM
+         * ================================================================== */}
+        {activeSection !== 'profile' && activeSection !== 'account' && (
+          <form onSubmit={handleSavePreferences} className="space-y-6">
+            {/* 3. Audio & Video Devices */}
+            {activeSection === 'devices' && (
+              <section className="rounded-2xl surface-card overflow-hidden">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200/80 dark:border-white/8 px-6 py-5">
+                  <div>
+                    <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
+                      Audio & Video Devices
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                      Detected {devices.cameras.length} camera(s) · {devices.microphones.length}{' '}
+                      microphone(s) · {devices.speakers.length} speaker(s)
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      enumerateMediaDevices()
+                        .then((snap) => {
+                          setDevices(snap);
+                          pushToast('Hardware devices refreshed', 'info');
+                        })
+                        .catch(() => {})
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 dark:border-white/15 px-3.5 py-1.5 text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff] hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    Refresh Devices
+                  </button>
+                </div>
+                <div className="p-6 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      Default Camera
+                    </label>
+                    <select
+                      value={cameraPref}
+                      onChange={(e) => setCameraPref(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3 py-2.5 text-xs text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+                    >
+                      <option value="default">System Default</option>
+                      {devices.cameras.map((d, i) => (
+                        <option key={d.deviceId || i} value={d.deviceId}>
+                          {d.label || `Camera ${i + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      Default Microphone
+                    </label>
+                    <select
+                      value={micPref}
+                      onChange={(e) => setMicPref(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3 py-2.5 text-xs text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+                    >
+                      <option value="default">System Default</option>
+                      {devices.microphones.map((d, i) => (
+                        <option key={d.deviceId || i} value={d.deviceId}>
+                          {d.label || `Microphone ${i + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      Default Speaker
+                    </label>
+                    <select
+                      value={speakerPref}
+                      onChange={(e) => setSpeakerPref(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3 py-2.5 text-xs text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+                    >
+                      <option value="default">System Default</option>
+                      {devices.speakers.map((d, i) => (
+                        <option key={d.deviceId || i} value={d.deviceId}>
+                          {d.label || `Speaker ${i + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* 4. Appearance */}
+            {activeSection === 'appearance' && (
+              <section className="rounded-2xl surface-card overflow-hidden">
+                <div className="border-b border-slate-200/80 dark:border-white/8 px-6 py-5">
+                  <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
+                    Appearance & Language
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Switch between Luminous Immersion dark mode and Daylight light mode.
+                  </p>
+                </div>
+                <div className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-6">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-2">
+                      Workspace Theme
+                    </label>
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => setTheme('dark')}
+                        className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-3 text-xs font-semibold transition-all cursor-pointer ${
+                          theme === 'dark'
+                            ? 'border-[#2563eb] bg-[#2563eb]/15 text-[#2563eb] dark:text-[#b4c5ff] ring-2 ring-[#2563eb]/20'
+                            : 'border-[#0f2350]/12 dark:border-white/10 bg-[#f8fafd] dark:bg-transparent text-slate-700 dark:text-slate-300 hover:bg-[#edf2f9] dark:hover:bg-white/5'
+                        }`}
+                      >
+                        <Moon className="h-4 w-4" />
+                        Luminous Dark
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTheme('light')}
+                        className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-3 text-xs font-semibold transition-all cursor-pointer ${
+                          theme === 'light'
+                            ? 'border-[#2563eb] bg-blue-50 text-[#1d4ed8] ring-2 ring-[#2563eb]/20'
+                            : 'border-[#0f2350]/12 dark:border-white/10 bg-[#f8fafd] dark:bg-transparent text-slate-700 dark:text-slate-300 hover:bg-[#edf2f9] dark:hover:bg-white/5'
+                        }`}
+                      >
+                        <Sun className="h-4 w-4 text-amber-500" />
+                        Daylight Light
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-2">
+                      Interface Language
+                    </label>
+                    <select
+                      value={language}
+                      onChange={(e) => setLanguage(e.target.value)}
+                      className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-3.5 py-2.5 text-sm text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none"
+                    >
+                      <option value="en">English (US)</option>
+                      <option value="es">Español</option>
+                      <option value="fr">Français</option>
+                      <option value="de">Deutsch</option>
+                      <option value="ja">日本語</option>
+                    </select>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* 5. Notifications */}
+            {activeSection === 'notifications' && (
+              <section className="rounded-2xl surface-card overflow-hidden">
+                <div className="border-b border-slate-200/80 dark:border-white/8 px-6 py-5">
+                  <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
+                    Notifications
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Choose which invitations, reminders, and in-meeting sounds are enabled.
+                  </p>
+                </div>
+                <div className="p-6 divide-y divide-slate-100 dark:divide-white/6">
+                  {(
+                    [
+                      ['emailInvites', 'Email invitations', 'Receive meeting invite emails and calendar details.'],
+                      ['meetingReminders', 'Meeting reminders', 'Show workspace alerts for upcoming scheduled calls.'],
+                      ['chatSounds', 'In-meeting chat chimes', 'Play subtle audio cues when messages arrive in a call.'],
+                      ['recordingReady', 'Recording ready alerts', 'Notify when a cloud recording finishes processing.'],
+                    ] as const
+                  ).map(([key, title, desc]) => (
+                    <label
+                      key={key}
+                      className="flex items-center justify-between gap-4 py-3.5 first:pt-0 last:pb-0 cursor-pointer"
+                    >
+                      <div>
+                        <p className="text-sm font-medium text-[#0f2350] dark:text-white">{title}</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">{desc}</p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={notifPrefs[key]}
+                        onChange={(e) => setNotifPrefs((p) => ({ ...p, [key]: e.target.checked }))}
+                        className="h-4 w-4 rounded border-slate-300 text-[#2563eb]"
+                      />
+                    </label>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* 6. Meeting Preferences */}
+            {activeSection === 'meeting' && (
+              <section className="rounded-2xl surface-card overflow-hidden">
+                <div className="border-b border-slate-200/80 dark:border-white/8 px-6 py-5">
+                  <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
+                    Meeting Preferences
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Configure your default room layout, presenter mode, captions, and network indicators.
+                  </p>
+                </div>
+                <div className="p-6 space-y-6">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        Default Video Layout
+                      </label>
+                      <select
+                        value={meetingPrefs.defaultLayout}
+                        onChange={(e) =>
+                          setMeetingPrefs((p) => ({
+                            ...p,
+                            defaultLayout: e.target.value === 'speaker' ? 'speaker' : 'grid',
+                          }))
+                        }
+                        className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+                      >
+                        <option value="grid">Gallery Grid</option>
+                        <option value="speaker">Active Speaker Focus</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        Default Screen-Share Optimization
+                      </label>
+                      <select
+                        value={meetingPrefs.defaultPresenterMode}
+                        onChange={(e) =>
+                          setMeetingPrefs((p) => ({
+                            ...p,
+                            defaultPresenterMode: e.target.value === 'video' ? 'video' : 'slides',
+                          }))
+                        }
+                        className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3.5 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+                      >
+                        <option value="slides">Sharp Text & Slides</option>
+                        <option value="video">Smooth Motion & Video</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="divide-y divide-slate-100 dark:divide-white/6 border-t border-slate-200/80 dark:border-white/8 pt-4">
+                    <label className="flex items-center justify-between gap-4 py-3 first:pt-0 cursor-pointer">
+                      <div>
+                        <p className="text-sm font-medium text-[#0f2350] dark:text-white">
+                          Auto-enable live captions on join
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          Start browser speech captions automatically when entering an active room.
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={meetingPrefs.autoCaptionsOnJoin}
+                        onChange={(e) =>
+                          setMeetingPrefs((p) => ({ ...p, autoCaptionsOnJoin: e.target.checked }))
+                        }
+                        className="h-4 w-4 rounded border-slate-300 text-[#2563eb]"
+                      />
+                    </label>
+
+                    <label className="flex items-center justify-between gap-4 py-3 last:pb-0 cursor-pointer">
+                      <div>
+                        <p className="text-sm font-medium text-[#0f2350] dark:text-white">
+                          Show connection quality indicators
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          Display real-time network health bars in the meeting top bar.
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={meetingPrefs.showConnectionIndicators}
+                        onChange={(e) =>
+                          setMeetingPrefs((p) => ({
+                            ...p,
+                            showConnectionIndicators: e.target.checked,
+                          }))
+                        }
+                        className="h-4 w-4 rounded border-slate-300 text-[#2563eb]"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            {/* 7. Privacy */}
+            {activeSection === 'privacy' && (
+              <section className="rounded-2xl surface-card overflow-hidden">
+                <div className="border-b border-slate-200/80 dark:border-white/8 px-6 py-5">
+                  <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
+                    Privacy Defaults
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Control your microphone, camera, and admission defaults when joining or hosting.
+                  </p>
+                </div>
+                <div className="p-6 divide-y divide-slate-100 dark:divide-white/6">
+                  {(
+                    [
+                      [
+                        'autoMuteOnJoin',
+                        'Mute microphone when entering lobby',
+                        'Join pre-join previews with your microphone muted by default.',
+                      ],
+                      [
+                        'autoCamOffOnJoin',
+                        'Turn camera off when entering lobby',
+                        'Display your profile photo or avatar until you manually turn video on.',
+                      ],
+                      [
+                        'waitingRoomByDefault',
+                        'Enable waiting room on new meetings',
+                        'Require host approval before guests enter newly created meetings.',
+                      ],
+                    ] as const
+                  ).map(([key, title, desc]) => (
+                    <label
+                      key={key}
+                      className="flex items-center justify-between gap-4 py-3.5 first:pt-0 last:pb-0 cursor-pointer"
+                    >
+                      <div>
+                        <p className="text-sm font-medium text-[#0f2350] dark:text-white">{title}</p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">{desc}</p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={privacyPrefs[key]}
+                        onChange={(e) =>
+                          setPrivacyPrefs((p) => ({ ...p, [key]: e.target.checked }))
+                        }
+                        className="h-4 w-4 rounded border-slate-300 text-[#2563eb]"
+                      />
+                    </label>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* 8. AI Preferences */}
+            {activeSection === 'ai' && (
+              <section className="rounded-2xl surface-card overflow-hidden">
+                <div className="border-b border-slate-200/80 dark:border-white/8 px-6 py-5">
+                  <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
+                    AI Assistant & Recap Preferences
+                  </h3>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    Customize the MeetUp Assistant persona, response speed, spoken recap voice, and consent prompts.
+                  </p>
+                </div>
+                <div className="p-6 space-y-6">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        Default Assistant Role
+                      </label>
+                      <select
+                        value={aiPrefs.defaultAssistantRole}
+                        onChange={(e) =>
+                          setAiPrefs((p) => ({
+                            ...p,
+                            defaultAssistantRole: e.target.value as AiPreferences['defaultAssistantRole'],
+                          }))
+                        }
+                        className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3 py-2.5 text-xs text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+                      >
+                        <option value="meeting_coach">Meeting Coach</option>
+                        <option value="agenda_planner">Agenda Planner</option>
+                        <option value="tech_support">AV & Tech Support</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        Response Speed
+                      </label>
+                      <select
+                        value={aiPrefs.defaultAssistantSpeed}
+                        onChange={(e) =>
+                          setAiPrefs((p) => ({
+                            ...p,
+                            defaultAssistantSpeed: e.target.value === 'fast' ? 'fast' : 'balanced',
+                          }))
+                        }
+                        className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3 py-2.5 text-xs text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+                      >
+                        <option value="balanced">Balanced Reasoning</option>
+                        <option value="fast">Fast Replies</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                        Spoken Recap Voice
+                      </label>
+                      <select
+                        value={aiPrefs.recapVoice}
+                        onChange={(e) =>
+                          setAiPrefs((p) => ({
+                            ...p,
+                            recapVoice: e.target.value as AiPreferences['recapVoice'],
+                          }))
+                        }
+                        className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3 py-2.5 text-xs text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+                      >
+                        <option value="Kore">Kore (Clear & Neutral)</option>
+                        <option value="Puck">Puck (Conversational)</option>
+                        <option value="Fenrir">Fenrir (Deep & Steady)</option>
+                        <option value="Aoede">Aoede (Warm & Expressive)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="border-t border-slate-200/80 dark:border-white/8 pt-4">
+                    <label className="flex items-center justify-between gap-4 cursor-pointer">
+                      <div>
+                        <p className="text-sm font-medium text-[#0f2350] dark:text-white">
+                          Require participant consent confirmation before AI summaries
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          Show a consent confirmation checkbox in Meeting History before generating AI recaps.
+                        </p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={aiPrefs.requireConsentPrompt}
+                        onChange={(e) =>
+                          setAiPrefs((p) => ({ ...p, requireConsentPrompt: e.target.checked }))
+                        }
+                        className="h-4 w-4 rounded border-slate-300 text-[#2563eb]"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </section>
+            )}
+
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={savingPrefs}
+                className="inline-flex items-center gap-2 rounded-full bg-[#2563eb] px-6 py-2.5 text-sm font-semibold text-white hover:bg-blue-600 transition-colors disabled:opacity-60 cursor-pointer"
+              >
+                {savingPrefs ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Save className="h-4 w-4" />
+                )}
+                {savingPrefs ? 'Saving Preferences...' : 'Save Preferences'}
+              </button>
+            </div>
+          </form>
+        )}
       </div>
-    </form>
+    </div>
   );
 }
 
@@ -954,7 +2491,7 @@ export function MeetingEndedScreen({
   onNavigate: (screen: AppScreen) => void;
   onRejoin: (meeting: MeetingRecord) => void;
 }) {
-  const { pushToast } = useApp();
+  const { settings, pushToast } = useApp();
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
   const [feedbackSent, setFeedbackSent] = useState(false);
@@ -962,6 +2499,8 @@ export function MeetingEndedScreen({
   const [loadingSummary, setLoadingSummary] = useState(false);
   const [audioUrl, setAudioUrl] = useState<string | null>(null);
   const [loadingAudio, setLoadingAudio] = useState(false);
+
+  const preferredVoice = settings?.aiPreferences?.recapVoice || 'Kore';
 
   const handleFeedback = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -997,14 +2536,32 @@ export function MeetingEndedScreen({
     }
   };
 
+  const handleCopyEndedNotes = async () => {
+    if (!summary) return;
+    try {
+      await navigator.clipboard.writeText(formatSummaryAsPlainText(ended.meeting.title, summary));
+      pushToast('Meeting notes copied to clipboard', 'success');
+    } catch {
+      pushToast('Could not copy notes', 'error');
+    }
+  };
+
   const handlePlayAudioBriefing = async () => {
     if (!summary) return;
     setLoadingAudio(true);
     try {
+      const script = [
+        summary.executiveSummary,
+        summary.decisionsMade.length ? `Decisions made: ${summary.decisionsMade.join('. ')}.` : '',
+        summary.smartNotes,
+      ]
+        .filter(Boolean)
+        .join(' ');
       const res = await api.generateSpokenRecap({
         title: ended.meeting.title,
-        script: `${summary.executiveSummary} ${summary.smartNotes}`,
+        script,
         mode: 'single',
+        voiceName: preferredVoice,
       });
       setAudioUrl(`data:${res.mimeType};base64,${res.audioBase64}`);
     } catch (err) {
@@ -1069,13 +2626,55 @@ export function MeetingEndedScreen({
 
         {summary && (
           <div className="rounded-xl border border-slate-200 dark:border-white/8 bg-slate-50 dark:bg-[#0b1326]/70 p-4 space-y-3">
-            <p className="text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff]">
-              AI Meeting Summary
-            </p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff]">
+                AI Meeting Summary
+              </p>
+              <button
+                type="button"
+                onClick={handleCopyEndedNotes}
+                className="inline-flex items-center gap-1 rounded-full border border-slate-300 dark:border-white/12 px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer"
+              >
+                <Copy className="h-3 w-3" />
+                Copy Notes
+              </button>
+            </div>
             <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
               {summary.executiveSummary}
             </p>
-            <div className="flex items-center gap-2">
+            {summary.decisionsMade.length > 0 && (
+              <div>
+                <p className="text-[11px] font-semibold text-slate-900 dark:text-white mb-1">
+                  Decisions Made
+                </p>
+                <ul className="list-disc pl-4 space-y-0.5 text-xs text-slate-600 dark:text-slate-300">
+                  {summary.decisionsMade.map((dec, idx) => (
+                    <li key={idx}>{dec}</li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {summary.actionItems.length > 0 && (
+              <div>
+                <p className="text-[11px] font-semibold text-slate-900 dark:text-white mb-1">
+                  Action Items
+                </p>
+                <ul className="space-y-1 text-xs text-slate-600 dark:text-slate-300">
+                  {summary.actionItems.map((act, idx) => (
+                    <li key={idx}>
+                      <span className="font-medium text-slate-900 dark:text-white">{act.task}</span>{' '}
+                      <span className="text-slate-500">({act.owner} · {act.priority})</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {summary.smartNotes.trim() && (
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line border-t border-slate-200/70 dark:border-white/8 pt-2">
+                {summary.smartNotes}
+              </p>
+            )}
+            <div className="flex items-center gap-2 pt-1">
               <button
                 type="button"
                 disabled={loadingAudio}
@@ -1083,7 +2682,7 @@ export function MeetingEndedScreen({
                 className="inline-flex items-center gap-1.5 rounded-full bg-[#7c3aed] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-violet-600 cursor-pointer"
               >
                 <Volume2 className="h-3.5 w-3.5" />
-                {loadingAudio ? 'Synthesizing...' : 'Listen to Spoken Recap'}
+                {loadingAudio ? 'Synthesizing...' : `Listen to Spoken Recap (${preferredVoice})`}
               </button>
             </div>
             {audioUrl && <audio controls src={audioUrl} className="w-full h-9" />}

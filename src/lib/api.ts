@@ -77,10 +77,73 @@ export const api = {
   getProfile: () =>
     requestJson<{ profile: UserProfile | null; settings: UserSettings | null }>('/api/profile'),
 
-  updateProfile: (body: { fullName?: string; avatarUrl?: string | null }) =>
+  updateProfile: (body: {
+    fullName?: string;
+    displayName?: string | null;
+    username?: string | null;
+    bio?: string;
+    avatarUrl?: string | null;
+    defaultAvatar?: string | null;
+  }) =>
     requestJson<{ profile: UserProfile }>('/api/profile', {
       method: 'PUT',
       body: JSON.stringify(body),
+    }),
+
+  uploadProfilePhoto: async (
+    file: File,
+    onProgress?: (percent: number) => void
+  ): Promise<{ avatarUrl: string; profile: UserProfile }> => {
+    const user = auth.currentUser;
+    if (!user) {
+      throw new Error('Please sign in to upload a profile photo.');
+    }
+    const token = await user.getIdToken();
+    cachedIdToken = token;
+
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', '/api/profile/photo');
+      xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      xhr.setRequestHeader('Content-Type', file.type || 'image/jpeg');
+
+      xhr.upload.onprogress = (event) => {
+        if (event.lengthComputable && onProgress) {
+          const pct = Math.min(99, Math.round((event.loaded / event.total) * 100));
+          onProgress(pct);
+        }
+      };
+
+      xhr.onload = () => {
+        let parsed: { avatarUrl?: string; profile?: UserProfile; error?: string } = {};
+        try {
+          parsed = JSON.parse(xhr.responseText || '{}');
+        } catch {
+          parsed = {};
+        }
+        if (xhr.status >= 200 && xhr.status < 300 && parsed.avatarUrl && parsed.profile) {
+          onProgress?.(100);
+          resolve({ avatarUrl: parsed.avatarUrl, profile: parsed.profile });
+        } else {
+          reject(new Error(parsed.error || `Photo upload failed (${xhr.status})`));
+        }
+      };
+
+      xhr.onerror = () => {
+        reject(new Error('Network error while uploading profile photo. Please try again.'));
+      };
+
+      xhr.onabort = () => {
+        reject(new Error('Photo upload was cancelled.'));
+      };
+
+      xhr.send(file);
+    });
+  },
+
+  deleteProfilePhoto: () =>
+    requestJson<{ profile: UserProfile }>('/api/profile/photo', {
+      method: 'DELETE',
     }),
 
   updateSettings: (body: Partial<UserSettings>) =>
@@ -132,6 +195,63 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
+  requestWaitingRoom: (meetingId: string, body: { displayName: string }) =>
+    requestJson<{
+      request: {
+        id: string;
+        meetingId: string;
+        roomId: string;
+        userId: string;
+        displayName: string;
+        avatarUrl: string | null;
+        defaultAvatar: string | null;
+        status: 'pending' | 'admitted' | 'denied';
+        requestedAt: number;
+      };
+    }>(`/api/meetings/${encodeURIComponent(meetingId)}/waiting-room`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  getWaitingRoomStatus: (meetingId: string) =>
+    requestJson<{
+      status: 'pending' | 'admitted' | 'denied' | 'ended' | 'none';
+      meetingStatus: string;
+      isPrivate: boolean;
+      isLocked: boolean;
+    }>(`/api/meetings/${encodeURIComponent(meetingId)}/waiting-room/status`),
+
+  listWaitingRoom: (meetingId: string) =>
+    requestJson<{
+      requests: Array<{
+        id: string;
+        meetingId: string;
+        roomId: string;
+        userId: string;
+        displayName: string;
+        avatarUrl: string | null;
+        defaultAvatar: string | null;
+        status: 'pending' | 'admitted' | 'denied';
+        requestedAt: number;
+      }>;
+    }>(`/api/meetings/${encodeURIComponent(meetingId)}/waiting-room`),
+
+  resolveWaitingRoom: (meetingId: string, targetUserId: string, status: 'admitted' | 'denied') =>
+    requestJson<{
+      request: {
+        id: string;
+        userId: string;
+        displayName: string;
+        status: 'admitted' | 'denied';
+      };
+    }>(
+      `/api/meetings/${encodeURIComponent(meetingId)}/waiting-room/${encodeURIComponent(targetUserId)}`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ status }),
+      }
+    ),
+
   leaveMeeting: (meetingId: string, body: { historyId?: number; durationSeconds?: number }) =>
     requestJson<{ ok: boolean }>(`/api/meetings/${encodeURIComponent(meetingId)}/leave`, {
       method: 'POST',
@@ -175,11 +295,14 @@ export const api = {
 
   getActiveSessions: (meetingId: string) =>
     requestJson<{
+      hostId?: string;
       activeUserIds: string[];
       livekitParticipantIds: string[] | null;
       participants: Array<{
         userId: string;
         displayName: string;
+        avatarUrl?: string | null;
+        defaultAvatar?: string | null;
         role: 'host' | 'co_host' | 'participant';
         isMuted: boolean;
         cameraEnabled: boolean;
@@ -208,6 +331,15 @@ export const api = {
       {
         method: 'POST',
         body: JSON.stringify({ participantUserId }),
+      }
+    ),
+
+  transferHost: (meetingId: string, newHostUserId: string) =>
+    requestJson<{ meeting: MeetingRecord; newHostId: string }>(
+      `/api/meetings/${encodeURIComponent(meetingId)}/transfer-host`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ newHostUserId }),
       }
     ),
 
@@ -248,7 +380,16 @@ export const api = {
     requestJson<{
       schedule: ScheduledMeetingRecord;
       meeting: MeetingRecord;
-      invitations: Array<{ email: string; status: string; note: string }>;
+      invitations: Array<{
+        email: string;
+        status: string;
+        sent: boolean;
+        inAppDelivered: boolean;
+        testingDomainRestricted: boolean;
+        joinUrl: string;
+        mailtoUrl: string;
+        note: string;
+      }>;
     }>('/api/schedules', {
       method: 'POST',
       body: JSON.stringify(body),
@@ -278,7 +419,15 @@ export const api = {
   sendInvitation: (meetingId: string, recipientEmail: string) =>
     requestJson<{
       invitation: unknown;
-      delivery: { sent: boolean; status: string; note: string };
+      delivery: {
+        sent: boolean;
+        status: string;
+        inAppDelivered: boolean;
+        testingDomainRestricted: boolean;
+        joinUrl: string;
+        mailtoUrl: string;
+        note: string;
+      };
     }>(`/api/meetings/${encodeURIComponent(meetingId)}/invitations`, {
       method: 'POST',
       body: JSON.stringify({ recipientEmail }),
@@ -294,6 +443,59 @@ export const api = {
 
   listRecordings: () =>
     requestJson<{ recordings: RecordingRecord[]; egressConfigured: boolean }>('/api/recordings'),
+
+  uploadRecording: async (input: {
+    meetingId: string;
+    title: string;
+    durationSeconds: number;
+    blob: Blob;
+    mimeType: string;
+  }): Promise<{ recording: RecordingRecord }> => {
+    const user = auth.currentUser;
+    if (!user) {
+      throw new Error('Please sign in to save recordings.');
+    }
+    const token = await user.getIdToken();
+    cachedIdToken = token;
+
+    const cleanMime = (input.mimeType || input.blob.type || 'video/webm').split(';')[0];
+    const res = await fetch('/api/recordings/upload', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': cleanMime === 'video/mp4' ? 'video/mp4' : 'video/webm',
+        'x-meeting-id': input.meetingId,
+        'x-recording-title': input.title.slice(0, 140),
+        'x-recording-duration': String(Math.max(1, Math.round(input.durationSeconds))),
+      },
+      body: input.blob,
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      recording?: RecordingRecord;
+      error?: string;
+    };
+    if (!res.ok || !data.recording) {
+      throw new Error(data.error || `Failed to save recording (${res.status})`);
+    }
+    return { recording: data.recording };
+  },
+
+  fetchAuthenticatedMediaBlob: async (url: string): Promise<Blob> => {
+    const user = auth.currentUser;
+    if (!user) {
+      throw new Error('Please sign in to access this recording.');
+    }
+    const token = await user.getIdToken();
+    cachedIdToken = token;
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      const errData = (await res.json().catch(() => ({}))) as { error?: string };
+      throw new Error(errData.error || `Unable to load recording (${res.status})`);
+    }
+    return res.blob();
+  },
 
   startRecording: (meetingId: string) =>
     requestJson<{ recording: RecordingRecord }>('/api/recordings/start', {

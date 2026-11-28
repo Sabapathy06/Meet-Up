@@ -51,6 +51,9 @@ export function getIntegrationsStatus() {
   const resendConfigured = Boolean(process.env.RESEND_API_KEY);
   const geminiConfigured = Boolean(process.env.GEMINI_API_KEY);
 
+  const resendFrom = process.env.RESEND_FROM_EMAIL || 'MeetUp <onboarding@resend.dev>';
+  const resendTestingDomain = /@resend\.dev>?$/i.test(resendFrom.trim());
+
   return {
     livekit: {
       configured: livekitConfigured,
@@ -58,6 +61,8 @@ export function getIntegrationsStatus() {
     },
     resend: {
       configured: resendConfigured,
+      testingDomain: resendTestingDomain,
+      fromAddress: resendFrom,
     },
     gemini: {
       configured: geminiConfigured,
@@ -224,6 +229,29 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
+export function buildInviteMailtoUrl(input: {
+  to: string;
+  senderName: string;
+  meetingTitle: string;
+  meetingCode: string;
+  joinUrl: string;
+  scheduledAt?: string;
+  description?: string;
+}): string {
+  const subject = `MeetUp Invitation: ${input.meetingTitle}`;
+  const bodyLines = [
+    `Hi,`,
+    ``,
+    `${input.senderName} invited you to join "${input.meetingTitle}" on MeetUp.`,
+    input.scheduledAt ? `When: ${input.scheduledAt}` : '',
+    input.description ? `Agenda: ${input.description}` : '',
+    ``,
+    `Join Meeting: ${input.joinUrl}`,
+    `Meeting ID: ${input.meetingCode}`,
+  ].filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''));
+  return `mailto:${encodeURIComponent(input.to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(bodyLines.join('\n'))}`;
+}
+
 // Resend Email Integration
 export async function sendMeetingInvitationEmail(input: {
   to: string;
@@ -234,12 +262,16 @@ export async function sendMeetingInvitationEmail(input: {
   scheduledAt?: string;
   description?: string;
 }) {
+  const mailtoUrl = buildInviteMailtoUrl(input);
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) {
     return {
       sent: false,
       status: 'pending' as const,
-      note: 'RESEND_API_KEY not configured; invitation saved with shareable link.',
+      testingDomainRestricted: false,
+      joinUrl: input.joinUrl,
+      mailtoUrl,
+      note: 'Email service (RESEND_API_KEY) is not configured. Use Open Email App or Copy Link to share.',
     };
   }
 
@@ -260,23 +292,54 @@ export async function sendMeetingInvitationEmail(input: {
       ${safeDesc ? `<p style="margin: 0 0 16px; color: #c3c6d7;">${safeDesc}</p>` : ''}
       <p style="margin: 0 0 20px; font-family: monospace; color: #4edea3;">Meeting ID: ${safeCode}</p>
       <a href="${safeJoinUrl}" style="display: inline-block; background: #2563eb; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 999px; font-weight: 600;">Join Meeting</a>
+      <p style="margin: 18px 0 0; font-size: 12px; color: #94a3b8; word-break: break-all;">Or open directly: ${safeJoinUrl}</p>
     </div>
   `;
 
   try {
-    await resend.emails.send({
+    const result = await resend.emails.send({
       from,
       to: [input.to],
-      subject: `MeetUp Invite: ${safeTitle}`,
+      subject: `MeetUp Invite: ${input.meetingTitle.replace(/[\r\n]+/g, ' ').slice(0, 140)}`,
       html,
     });
-    return { sent: true, status: 'sent' as const, note: 'Email invitation delivered via Resend.' };
+    if (result && typeof result === 'object' && 'error' in result && result.error) {
+      const errMsg =
+        typeof (result.error as { message?: string }).message === 'string'
+          ? (result.error as { message: string }).message
+          : 'Resend rejected delivery on the testing domain.';
+      const isTestingRestriction =
+        /testing emails|verify a domain|onboarding@resend\.dev/i.test(errMsg) ||
+        /@resend\.dev>?$/i.test(from.trim());
+      console.warn('Resend delivery warning:', errMsg);
+      return {
+        sent: false,
+        status: 'pending' as const,
+        testingDomainRestricted: isTestingRestriction,
+        joinUrl: input.joinUrl,
+        mailtoUrl,
+        note: isTestingRestriction
+          ? 'Resend is using its testing sender (onboarding@resend.dev), which only delivers to your own Resend account email. Verify a domain in Resend (RESEND_FROM_EMAIL) or click Open Email App below to send right away.'
+          : `Email could not be delivered via Resend (${errMsg}).`,
+      };
+    }
+    return {
+      sent: true,
+      status: 'sent' as const,
+      testingDomainRestricted: false,
+      joinUrl: input.joinUrl,
+      mailtoUrl,
+      note: `Email invitation sent to ${input.to} via Resend.`,
+    };
   } catch (error) {
     console.error('Resend email delivery error:', error);
     return {
       sent: false,
       status: 'pending' as const,
-      note: 'Invitation saved; email delivery requires a verified Resend sender domain.',
+      testingDomainRestricted: /@resend\.dev>?$/i.test(from.trim()),
+      joinUrl: input.joinUrl,
+      mailtoUrl,
+      note: 'Email delivery failed on the current sender configuration. Use Open Email App or Copy Link below.',
     };
   }
 }

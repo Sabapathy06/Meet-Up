@@ -15,6 +15,7 @@ import {
 } from 'firebase/auth';
 import { api, clearCachedAuthToken } from '../lib/api';
 import { auth, githubAuthProvider, googleAuthProvider } from '../lib/firebase';
+import { syncUserProfileToFirestore } from '../lib/roomRealtime';
 import type {
   IntegrationsStatus,
   NotificationRecord,
@@ -46,6 +47,7 @@ interface AppContextValue {
   requestPasswordReset: (email: string) => Promise<void>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
+  applyProfileUpdate: (nextProfile: UserProfile) => void;
   refreshNotifications: () => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
   toasts: ToastItem[];
@@ -123,12 +125,25 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setTheme(theme === 'dark' ? 'light' : 'dark');
   }, [theme, setTheme]);
 
+  const applyProfileUpdate = useCallback((nextProfile: UserProfile) => {
+    setProfile(nextProfile);
+    syncUserProfileToFirestore(nextProfile).catch(() => {});
+    if (auth.currentUser && nextProfile.displayName) {
+      updateFirebaseProfile(auth.currentUser, {
+        displayName: nextProfile.displayName,
+      }).catch(() => {});
+    }
+  }, []);
+
   const refreshProfile = useCallback(async () => {
     if (!auth.currentUser) return;
     try {
       const data = await api.getProfile();
       setProfile(data.profile);
       setSettings(data.settings);
+      if (data.profile) {
+        syncUserProfileToFirestore(data.profile).catch(() => {});
+      }
       if (data.settings?.theme === 'light' || data.settings?.theme === 'dark') {
         setThemeState(data.settings.theme);
         applyThemeClass(data.settings.theme);
@@ -291,6 +306,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         requestPasswordReset,
         logout,
         refreshProfile,
+        applyProfileUpdate,
         refreshNotifications,
         markAllNotificationsRead,
         toasts,

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Bot, Loader2, RotateCcw, Send, Sparkles, X, Zap } from 'lucide-react';
 import { api } from '../lib/api';
+import { useApp } from '../context/AppContext';
 
 type RolePreset = 'meeting_coach' | 'agenda_planner' | 'tech_support';
 type SpeedMode = 'balanced' | 'fast';
@@ -54,14 +55,31 @@ const STARTER_PROMPTS: Record<RolePreset, string[]> = {
 };
 
 export function GeminiChatDrawer({ open, onClose }: GeminiChatDrawerProps) {
-  const [rolePreset, setRolePreset] = useState<RolePreset>('meeting_coach');
-  const [speedMode, setSpeedMode] = useState<SpeedMode>('balanced');
+  const { settings } = useApp();
+  const [rolePreset, setRolePreset] = useState<RolePreset>(
+    settings?.aiPreferences?.defaultAssistantRole || 'meeting_coach'
+  );
+  const [speedMode, setSpeedMode] = useState<SpeedMode>(
+    settings?.aiPreferences?.defaultAssistantSpeed || 'balanced'
+  );
   const [messages, setMessages] = useState<ChatTurn[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const threadEndRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    if (settings?.aiPreferences?.defaultAssistantRole) {
+      setRolePreset(settings.aiPreferences.defaultAssistantRole);
+    }
+    if (settings?.aiPreferences?.defaultAssistantSpeed) {
+      setSpeedMode(settings.aiPreferences.defaultAssistantSpeed);
+    }
+  }, [
+    settings?.aiPreferences?.defaultAssistantRole,
+    settings?.aiPreferences?.defaultAssistantSpeed,
+  ]);
 
   useEffect(() => {
     if (open) {

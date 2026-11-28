@@ -16,11 +16,38 @@ export type AppScreen =
 export interface UserProfile {
   id: string;
   fullName: string;
+  displayName: string;
+  username: string | null;
+  bio: string;
   email: string;
   avatarUrl: string | null;
+  defaultAvatar: string | null;
   personalMeetingCode: string;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface LiveUserProfile {
+  userId: string;
+  fullName: string;
+  displayName: string;
+  avatarUrl?: string;
+  defaultAvatar?: string;
+  updatedAt?: unknown;
+}
+
+export interface MeetingPreferences {
+  defaultLayout: 'grid' | 'speaker';
+  defaultPresenterMode: 'slides' | 'video';
+  autoCaptionsOnJoin: boolean;
+  showConnectionIndicators: boolean;
+}
+
+export interface AiPreferences {
+  defaultAssistantRole: 'meeting_coach' | 'agenda_planner' | 'tech_support';
+  defaultAssistantSpeed: 'balanced' | 'fast';
+  recapVoice: 'Kore' | 'Puck' | 'Fenrir' | 'Aoede';
+  requireConsentPrompt: boolean;
 }
 
 export interface UserSettings {
@@ -42,6 +69,8 @@ export interface UserSettings {
     autoCamOffOnJoin: boolean;
     waitingRoomByDefault: boolean;
   };
+  meetingPreferences?: MeetingPreferences;
+  aiPreferences?: AiPreferences;
 }
 
 export interface IntegrationsStatus {
@@ -51,6 +80,8 @@ export interface IntegrationsStatus {
   };
   resend: {
     configured: boolean;
+    testingDomain?: boolean;
+    fromAddress?: string;
   };
   gemini: {
     configured: boolean;
@@ -150,6 +181,42 @@ export interface NotificationRecord {
 
 export type BackgroundEffect = 'none' | 'blur' | 'office' | 'skyline' | 'studio';
 
+export type BackgroundEffectMode = 'none' | 'blur' | 'virtual' | 'custom';
+
+export type BlurIntensity = 'light' | 'standard' | 'strong';
+
+export type EffectsQualityMode = 'performance' | 'balanced' | 'quality';
+
+export type VirtualBackgroundId =
+  | 'office'
+  | 'meeting-room'
+  | 'studio'
+  | 'home-office'
+  | 'library'
+  | 'nature'
+  | 'mountain'
+  | 'beach'
+  | 'gradient'
+  | 'tech-workspace';
+
+export interface VisualEffectsConfig {
+  mode: BackgroundEffectMode;
+  blurIntensity: BlurIntensity;
+  virtualBackgroundId: VirtualBackgroundId;
+  customBackgroundUrl: string | null;
+  customBackgroundName: string | null;
+  qualityMode: EffectsQualityMode;
+  softLighting: boolean;
+  backgroundColorCorrection: boolean;
+  edgeEnhancement: boolean;
+}
+
+export interface VisualEffectsStatus {
+  state: 'idle' | 'loading' | 'ready' | 'error' | 'unsupported';
+  delegate: 'GPU' | 'CPU' | null;
+  message: string | null;
+}
+
 export type PresenterMode = 'slides' | 'video';
 
 export type ConnectionQualityLevel = 'excellent' | 'good' | 'poor' | 'reconnecting';
@@ -162,7 +229,7 @@ export interface LobbyJoinConfig {
   cameraDeviceId: string;
   micDeviceId: string;
   speakerDeviceId: string;
-  backgroundEffect: BackgroundEffect;
+  visualEffects: VisualEffectsConfig;
   startWithScreenShare: boolean;
   initialScreenStream?: MediaStream | null;
   initialPresenterMode?: PresenterMode;
@@ -196,6 +263,7 @@ export interface RoomPresence {
   userId: string;
   displayName: string;
   avatarUrl?: string;
+  defaultAvatar?: string;
   role: 'host' | 'co_host' | 'participant';
   isMuted: boolean;
   cameraEnabled: boolean;
@@ -226,6 +294,8 @@ export interface WaitingRoomRequest {
   hostId: string;
   userId: string;
   displayName: string;
+  avatarUrl?: string;
+  defaultAvatar?: string;
   status: 'pending' | 'admitted' | 'denied';
 }
 

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { ConnectMeetLogo } from './BrandLogo';
 import { GeminiChatDrawer } from './GeminiChatDrawer';
+import { ParticipantAvatar } from './ParticipantAvatar';
 import { useApp } from '../context/AppContext';
 import type { AppScreen } from '../types/connectmeet';
 
@@ -25,6 +26,7 @@ interface WorkspaceLayoutProps {
   activeScreen: AppScreen;
   title: string;
   onNavigate: (screen: AppScreen) => void;
+  onQuickJoinCode?: (code: string) => void;
   onSignedOut?: () => void;
   children: React.ReactNode;
 }
@@ -43,6 +45,7 @@ export function WorkspaceLayout({
   activeScreen,
   title,
   onNavigate,
+  onQuickJoinCode,
   onSignedOut,
   children,
 }: WorkspaceLayoutProps) {
@@ -63,14 +66,9 @@ export function WorkspaceLayout({
   const [signingOut, setSigningOut] = useState(false);
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
-  const displayName = profile?.fullName || firebaseUser?.displayName || 'MeetUp User';
+  const displayName =
+    profile?.displayName || profile?.fullName || firebaseUser?.displayName || 'MeetUp User';
   const email = profile?.email || firebaseUser?.email || '';
-  const initials = displayName
-    .split(' ')
-    .map((p) => p[0])
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
 
   const handleNav = (screen: AppScreen) => {
     onNavigate(screen);
@@ -138,18 +136,13 @@ export function WorkspaceLayout({
             onClick={() => handleNav('settings')}
             className="w-full flex items-center gap-3 rounded-xl p-2 text-left hover:bg-[#f1f5fb] dark:hover:bg-white/5 transition-colors cursor-pointer"
           >
-            {profile?.avatarUrl ? (
-              <img
-                src={profile.avatarUrl}
-                alt={displayName}
-                referrerPolicy="no-referrer"
-                className="h-9 w-9 rounded-full object-cover ring-1 ring-[#0f2350]/10 dark:ring-white/15 shrink-0"
-              />
-            ) : (
-              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-[#2563eb] to-[#0891b2] text-xs font-bold text-white shadow-xs shrink-0">
-                {initials}
-              </div>
-            )}
+            <ParticipantAvatar
+              name={displayName}
+              userId={profile?.id || firebaseUser?.uid}
+              avatarUrl={profile?.avatarUrl}
+              defaultAvatar={profile?.defaultAvatar}
+              size="md"
+            />
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold text-[#0f2350] dark:text-white truncate">
                 {displayName}
@@ -210,18 +203,13 @@ export function WorkspaceLayout({
             </nav>
             <div className="border-t border-[#0f2350]/8 dark:border-white/8 p-4">
               <div className="flex items-center gap-3 px-2 py-1.5 mb-2">
-                {profile?.avatarUrl ? (
-                  <img
-                    src={profile.avatarUrl}
-                    alt={displayName}
-                    referrerPolicy="no-referrer"
-                    className="h-8 w-8 rounded-full object-cover ring-1 ring-[#0f2350]/10 dark:ring-white/15 shrink-0"
-                  />
-                ) : (
-                  <div className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-[#2563eb] to-[#0891b2] text-xs font-bold text-white shrink-0">
-                    {initials}
-                  </div>
-                )}
+                <ParticipantAvatar
+                  name={displayName}
+                  userId={profile?.id || firebaseUser?.uid}
+                  avatarUrl={profile?.avatarUrl}
+                  defaultAvatar={profile?.defaultAvatar}
+                  size="sm"
+                />
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-semibold text-[#0f2350] dark:text-white truncate">
                     {displayName}
@@ -327,19 +315,67 @@ export function WorkspaceLayout({
                           No notifications yet.
                         </p>
                       ) : (
-                        notifications.map((n) => (
-                          <div
-                            key={n.id}
-                            className={`px-4 py-3 ${n.isRead ? 'opacity-70' : 'bg-blue-50/60 dark:bg-[#2563eb]/10'}`}
-                          >
-                            <p className="text-xs font-semibold text-[#0f2350] dark:text-white">
-                              {n.title}
-                            </p>
-                            <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
-                              {n.message}
-                            </p>
-                          </div>
-                        ))
+                        notifications.map((n) => {
+                          const codeMatch = n.message.match(/ID:\s*([a-z0-9-]{6,24})/i);
+                          const inviteCode = codeMatch ? codeMatch[1] : null;
+                          const targetScreen: AppScreen =
+                            n.notificationType === 'reminder' || n.notificationType === 'invite'
+                              ? 'schedule'
+                              : n.notificationType === 'recording'
+                                ? 'recordings'
+                                : 'dashboard';
+                          return (
+                            <div
+                              key={n.id}
+                              className={`px-4 py-3 hover:bg-[#f1f5fb] dark:hover:bg-white/5 transition-colors ${
+                                n.isRead ? 'opacity-80' : 'bg-blue-50/60 dark:bg-[#2563eb]/10'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setNotifOpen(false);
+                                  if (inviteCode && onQuickJoinCode) {
+                                    onQuickJoinCode(inviteCode);
+                                  } else {
+                                    onNavigate(targetScreen);
+                                  }
+                                }}
+                                className="w-full text-left cursor-pointer"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <p className="text-xs font-semibold text-[#0f2350] dark:text-white truncate">
+                                    {n.title}
+                                  </p>
+                                  <span className="text-[10px] text-slate-400 tabular-nums shrink-0">
+                                    {new Date(n.createdAt).toLocaleDateString(undefined, {
+                                      month: 'short',
+                                      day: 'numeric',
+                                    })}
+                                  </span>
+                                </div>
+                                <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
+                                  {n.message}
+                                </p>
+                              </button>
+                              {inviteCode && onQuickJoinCode && (
+                                <div className="mt-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setNotifOpen(false);
+                                      onQuickJoinCode(inviteCode);
+                                    }}
+                                    className="inline-flex items-center gap-1.5 rounded-full bg-[#2563eb] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#1d4ed8] transition-colors cursor-pointer"
+                                  >
+                                    <LogIn className="h-3 w-3" />
+                                    Join Meeting ({inviteCode})
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })
                       )}
                     </div>
                   </div>
@@ -368,18 +404,14 @@ export function WorkspaceLayout({
                 aria-expanded={profileMenuOpen}
                 className="inline-flex items-center gap-2 rounded-full border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] pl-1.5 pr-2.5 py-1 text-xs font-semibold text-[#0f2350] dark:text-slate-200 shadow-2xs dark:shadow-none hover:bg-[#f1f5fb] dark:hover:bg-[#1e2942] transition-colors cursor-pointer"
               >
-                {profile?.avatarUrl ? (
-                  <img
-                    src={profile.avatarUrl}
-                    alt={displayName}
-                    referrerPolicy="no-referrer"
-                    className="h-7 w-7 rounded-full object-cover ring-1 ring-[#0f2350]/10 dark:ring-white/15 shrink-0"
-                  />
-                ) : (
-                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-[#2563eb] to-[#0891b2] text-[11px] font-bold text-white shrink-0">
-                    {initials}
-                  </span>
-                )}
+                <ParticipantAvatar
+                  name={displayName}
+                  userId={profile?.id || firebaseUser?.uid}
+                  avatarUrl={profile?.avatarUrl}
+                  defaultAvatar={profile?.defaultAvatar}
+                  size="sm"
+                  className="h-7 w-7"
+                />
                 <span className="hidden sm:inline max-w-[110px] truncate">
                   {displayName.split(' ')[0]}
                 </span>
@@ -389,11 +421,16 @@ export function WorkspaceLayout({
               {profileMenuOpen && (
                 <>
                   <div className="fixed inset-0 z-10" onClick={() => setProfileMenuOpen(false)} />
-                  <div className="absolute right-0 mt-2 z-20 w-60 rounded-2xl border border-[#0f2350]/10 dark:border-white/10 bg-white dark:bg-[#131b2e] shadow-xl shadow-slate-900/10 dark:shadow-black/40 overflow-hidden">
+                  <div className="absolute right-0 mt-2 z-20 w-64 rounded-2xl border border-[#0f2350]/10 dark:border-white/10 bg-white dark:bg-[#131b2e] shadow-xl shadow-slate-900/10 dark:shadow-black/40 overflow-hidden">
                     <div className="px-4 py-3 border-b border-[#0f2350]/8 dark:border-white/8">
                       <p className="text-xs font-semibold text-[#0f2350] dark:text-white truncate">
                         {displayName}
                       </p>
+                      {profile?.username && (
+                        <p className="text-[11px] font-mono text-[#2563eb] dark:text-[#b4c5ff] truncate mt-0.5">
+                          @{profile.username}
+                        </p>
+                      )}
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                         {email}
                       </p>
@@ -405,7 +442,7 @@ export function WorkspaceLayout({
                         className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-[#f1f5fb] dark:hover:bg-white/6 transition-colors cursor-pointer"
                       >
                         <Settings className="h-3.5 w-3.5 text-slate-400" />
-                        Account Settings
+                        Profile & Settings
                       </button>
                       <button
                         type="button"

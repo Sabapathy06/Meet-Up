@@ -4,6 +4,7 @@ import {
   Calendar,
   Check,
   Copy,
+  ExternalLink,
   Link2,
   Lock,
   Mail,
@@ -34,6 +35,13 @@ export function NewMeetingScreen({ onNavigate, onEnterLobby }: NewMeetingScreenP
   const [copied, setCopied] = useState(false);
   const [inviteEmail, setInviteEmail] = useState('');
   const [sendingInvite, setSendingInvite] = useState(false);
+  const [lastInviteDelivery, setLastInviteDelivery] = useState<{
+    email: string;
+    sent: boolean;
+    inAppDelivered: boolean;
+    mailtoUrl: string;
+    note: string;
+  } | null>(null);
 
   const createInstant = async () => {
     setSubmitting(true);
@@ -84,11 +92,26 @@ export function NewMeetingScreen({ onNavigate, onEnterLobby }: NewMeetingScreenP
 
   const handleSendInvite = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!createdForLater || !inviteEmail.trim()) return;
+    const targetEmail = inviteEmail.trim();
+    if (!createdForLater || !targetEmail) return;
     setSendingInvite(true);
+    setLastInviteDelivery(null);
     try {
-      const res = await api.sendInvitation(createdForLater.id, inviteEmail.trim());
-      pushToast('Invitation recorded', 'success', res.delivery.note);
+      const res = await api.sendInvitation(createdForLater.id, targetEmail);
+      setLastInviteDelivery({
+        email: targetEmail,
+        sent: res.delivery.sent,
+        inAppDelivered: res.delivery.inAppDelivered,
+        mailtoUrl: res.delivery.mailtoUrl,
+        note: res.delivery.note,
+      });
+      if (res.delivery.sent) {
+        pushToast('Invitation email sent', 'success', res.delivery.note);
+      } else if (res.delivery.inAppDelivered) {
+        pushToast('Invite delivered in MeetUp', 'success', res.delivery.note);
+      } else {
+        pushToast('Invite saved — open Email App or copy link', 'info', res.delivery.note);
+      }
       setInviteEmail('');
     } catch (err) {
       pushToast('Invitation failed', 'error', err instanceof Error ? err.message : undefined);
@@ -265,24 +288,48 @@ export function NewMeetingScreen({ onNavigate, onEnterLobby }: NewMeetingScreenP
             </button>
           </div>
 
-          <form onSubmit={handleSendInvite} className="flex flex-col sm:flex-row gap-2 pt-1">
-            <div className="relative flex-1">
-              <Mail className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-              <input
-                type="email"
-                value={inviteEmail}
-                onChange={(e) => setInviteEmail(e.target.value)}
-                placeholder="Invite participant by email..."
-                className="w-full rounded-full border border-slate-300 dark:border-white/12 bg-white dark:bg-[#0b1326]/70 pl-10 pr-4 py-2 text-xs text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
-              />
+          <form onSubmit={handleSendInvite} className="space-y-2.5 pt-1">
+            <div className="flex flex-col sm:flex-row gap-2">
+              <div className="relative flex-1">
+                <Mail className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                <input
+                  type="email"
+                  value={inviteEmail}
+                  onChange={(e) => setInviteEmail(e.target.value)}
+                  placeholder="Invite participant by email..."
+                  className="w-full rounded-full border border-slate-300 dark:border-white/12 bg-white dark:bg-[#0b1326]/70 pl-10 pr-4 py-2 text-xs text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={sendingInvite}
+                className="rounded-full border border-slate-300 dark:border-white/15 px-4 py-2 text-xs font-semibold text-slate-800 dark:text-white hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer"
+              >
+                {sendingInvite ? 'Sending...' : 'Send Invite'}
+              </button>
             </div>
-            <button
-              type="submit"
-              disabled={sendingInvite}
-              className="rounded-full border border-slate-300 dark:border-white/15 px-4 py-2 text-xs font-semibold text-slate-800 dark:text-white hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer"
-            >
-              {sendingInvite ? 'Sending...' : 'Send Invite'}
-            </button>
+            {lastInviteDelivery && (
+              <div
+                className={`rounded-xl border px-3.5 py-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                  lastInviteDelivery.sent
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-200'
+                    : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-100'
+                }`}
+              >
+                <span>
+                  <strong>{lastInviteDelivery.email}:</strong> {lastInviteDelivery.note}
+                </span>
+                {!lastInviteDelivery.sent && (
+                  <a
+                    href={lastInviteDelivery.mailtoUrl}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#2563eb] px-3 py-1 text-[11px] font-semibold text-white hover:bg-blue-600 shrink-0 w-fit"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    Open Email App
+                  </a>
+                )}
+              </div>
+            )}
           </form>
 
           <div className="flex items-center justify-between pt-2 border-t border-slate-200 dark:border-white/8">

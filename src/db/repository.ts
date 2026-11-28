@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, isNull, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import crypto from 'node:crypto';
 import { db } from './index.ts';
 import {
@@ -23,6 +23,16 @@ function generateMeetingCode(): string {
   return `${seg(3)}-${seg(4)}-${seg(3)}`;
 }
 
+function normalizeProfile<T extends typeof profiles.$inferSelect>(row: T) {
+  return {
+    ...row,
+    displayName: (row.displayName && row.displayName.trim()) || row.fullName,
+    username: row.username || null,
+    bio: row.bio || '',
+    defaultAvatar: row.defaultAvatar || null,
+  };
+}
+
 export async function getOrCreateProfile(
   uid: string,
   email: string,
@@ -39,7 +49,10 @@ export async function getOrCreateProfile(
         id: uid,
         email,
         fullName: safeName,
+        displayName: safeName,
+        bio: '',
         avatarUrl: avatarUrl || null,
+        defaultAvatar: null,
         personalMeetingCode: personalCode,
       })
       .onConflictDoUpdate({
@@ -57,11 +70,39 @@ export async function getOrCreateProfile(
       .values({ userId: uid })
       .onConflictDoNothing({ target: userSettings.userId });
 
-    return profile;
+    return normalizeProfile(profile);
   } catch (error) {
     console.error('Database query failed (getOrCreateProfile):', error);
     throw new Error('Failed to synchronize user profile.', { cause: error });
   }
+}
+
+const DEFAULT_MEETING_PREFS = {
+  defaultLayout: 'grid' as const,
+  defaultPresenterMode: 'slides' as const,
+  autoCaptionsOnJoin: false,
+  showConnectionIndicators: true,
+};
+
+const DEFAULT_AI_PREFS = {
+  defaultAssistantRole: 'meeting_coach' as const,
+  defaultAssistantSpeed: 'balanced' as const,
+  recapVoice: 'Kore' as const,
+  requireConsentPrompt: true,
+};
+
+function normalizeSettings<T extends typeof userSettings.$inferSelect>(row: T) {
+  return {
+    ...row,
+    meetingPreferences: {
+      ...DEFAULT_MEETING_PREFS,
+      ...((row.meetingPreferences as Record<string, unknown> | null) || {}),
+    },
+    aiPreferences: {
+      ...DEFAULT_AI_PREFS,
+      ...((row.aiPreferences as Record<string, unknown> | null) || {}),
+    },
+  };
 }
 
 export async function getProfileWithSettings(uid: string) {
@@ -72,29 +113,117 @@ export async function getProfileWithSettings(uid: string) {
       .from(userSettings)
       .where(eq(userSettings.userId, uid))
       .limit(1);
-    return { profile: profile || null, settings: settings || null };
+    return {
+      profile: profile ? normalizeProfile(profile) : null,
+      settings: settings ? normalizeSettings(settings) : null,
+    };
   } catch (error) {
     console.error('Database query failed (getProfileWithSettings):', error);
     throw new Error('Failed to load profile settings.', { cause: error });
   }
 }
 
+export async function getProfilesByIds(userIds: string[]) {
+  if (!userIds.length) return new Map<string, { fullName: string; displayName: string; avatarUrl: string | null; defaultAvatar: string | null }>();
+  try {
+    const uniqueIds = Array.from(new Set(userIds.filter(Boolean)));
+    const rows = await db
+      .select({
+        id: profiles.id,
+        fullName: profiles.fullName,
+        displayName: profiles.displayName,
+        avatarUrl: profiles.avatarUrl,
+        defaultAvatar: profiles.defaultAvatar,
+      })
+      .from(profiles)
+      .where(inArray(profiles.id, uniqueIds));
+
+    const map = new Map<
+      string,
+      { fullName: string; displayName: string; avatarUrl: string | null; defaultAvatar: string | null }
+    >();
+    rows.forEach((r) => {
+      map.set(r.id, {
+        fullName: r.fullName,
+        displayName: (r.displayName && r.displayName.trim()) || r.fullName,
+        avatarUrl: r.avatarUrl || null,
+        defaultAvatar: r.defaultAvatar || null,
+      });
+    });
+    return map;
+  } catch (error) {
+    console.error('Database query failed (getProfilesByIds):', error);
+    return new Map();
+  }
+}
+
+export async function findProfileByEmail(email: string) {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return null;
+  try {
+    const [row] = await db
+      .select()
+      .from(profiles)
+      .where(sql`lower(${profiles.email}) = ${normalized}`)
+      .limit(1);
+    return row ? normalizeProfile(row) : null;
+  } catch (error) {
+    console.error('Database query failed (findProfileByEmail):', error);
+    return null;
+  }
+}
+
 export async function updateProfile(
   uid: string,
-  updates: { fullName?: string; avatarUrl?: string | null }
+  updates: {
+    fullName?: string;
+    displayName?: string | null;
+    username?: string | null;
+    bio?: string;
+    avatarUrl?: string | null;
+    defaultAvatar?: string | null;
+  }
 ) {
   try {
+    if (updates.username !== undefined && updates.username !== null && updates.username !== '') {
+      const normalizedUsername = updates.username.trim().toLowerCase();
+      const [conflict] = await db
+        .select({ id: profiles.id })
+        .from(profiles)
+        .where(
+          and(
+            sql`lower(${profiles.username}) = ${normalizedUsername}`,
+            ne(profiles.id, uid)
+          )
+        )
+        .limit(1);
+      if (conflict) {
+        const conflictErr = new Error('That username is already taken. Please choose another.');
+        (conflictErr as Error & { statusCode?: number }).statusCode = 409;
+        throw conflictErr;
+      }
+    }
+
     const [updated] = await db
       .update(profiles)
       .set({
         ...(updates.fullName !== undefined ? { fullName: updates.fullName } : {}),
+        ...(updates.displayName !== undefined ? { displayName: updates.displayName } : {}),
+        ...(updates.username !== undefined
+          ? { username: updates.username ? updates.username.trim().toLowerCase() : null }
+          : {}),
+        ...(updates.bio !== undefined ? { bio: updates.bio } : {}),
         ...(updates.avatarUrl !== undefined ? { avatarUrl: updates.avatarUrl } : {}),
+        ...(updates.defaultAvatar !== undefined ? { defaultAvatar: updates.defaultAvatar } : {}),
         updatedAt: new Date(),
       })
       .where(eq(profiles.id, uid))
       .returning();
-    return updated || null;
+    return updated ? normalizeProfile(updated) : null;
   } catch (error) {
+    if ((error as { statusCode?: number })?.statusCode === 409) {
+      throw error;
+    }
     console.error('Database query failed (updateProfile):', error);
     throw new Error('Failed to update profile.', { cause: error });
   }
@@ -110,6 +239,8 @@ export async function updateUserSettings(
     speakerPreference?: string;
     notificationPreferences?: Record<string, boolean>;
     privacyPreferences?: Record<string, boolean>;
+    meetingPreferences?: Record<string, unknown>;
+    aiPreferences?: Record<string, unknown>;
   }
 ) {
   try {
@@ -133,6 +264,8 @@ export async function updateUserSettings(
           autoCamOffOnJoin: false,
           waitingRoomByDefault: false,
         },
+        meetingPreferences: updates.meetingPreferences ?? DEFAULT_MEETING_PREFS,
+        aiPreferences: updates.aiPreferences ?? DEFAULT_AI_PREFS,
       })
       .onConflictDoUpdate({
         target: userSettings.userId,
@@ -154,11 +287,17 @@ export async function updateUserSettings(
           ...(updates.privacyPreferences !== undefined
             ? { privacyPreferences: updates.privacyPreferences }
             : {}),
+          ...(updates.meetingPreferences !== undefined
+            ? { meetingPreferences: updates.meetingPreferences }
+            : {}),
+          ...(updates.aiPreferences !== undefined
+            ? { aiPreferences: updates.aiPreferences }
+            : {}),
           updatedAt: new Date(),
         },
       })
       .returning();
-    return updated;
+    return normalizeSettings(updated);
   } catch (error) {
     console.error('Database query failed (updateUserSettings):', error);
     throw new Error('Failed to update user settings.', { cause: error });
@@ -341,6 +480,50 @@ export async function updateMeeting(
   } catch (error) {
     console.error('Database query failed (updateMeeting):', error);
     throw new Error('Failed to update meeting.', { cause: error });
+  }
+}
+
+export async function transferMeetingHost(
+  meetingId: string,
+  currentHostId: string,
+  newHostUserId: string
+) {
+  try {
+    const [updated] = await db
+      .update(meetings)
+      .set({ hostId: newHostUserId })
+      .where(and(eq(meetings.id, meetingId), eq(meetings.hostId, currentHostId)))
+      .returning();
+
+    if (!updated) return null;
+
+    // Demote old host's active participant rows and promote new host's active participant rows
+    await db
+      .update(participants)
+      .set({ role: 'participant' })
+      .where(
+        and(
+          eq(participants.meetingId, meetingId),
+          eq(participants.userId, currentHostId),
+          isNull(participants.leftAt)
+        )
+      );
+
+    await db
+      .update(participants)
+      .set({ role: 'host' })
+      .where(
+        and(
+          eq(participants.meetingId, meetingId),
+          eq(participants.userId, newHostUserId),
+          isNull(participants.leftAt)
+        )
+      );
+
+    return updated;
+  } catch (error) {
+    console.error('Database query failed (transferMeetingHost):', error);
+    throw new Error('Failed to transfer meeting host role.', { cause: error });
   }
 }
 
@@ -903,6 +1086,20 @@ export async function getRecordingByEgressId(egressId: string) {
     return row || null;
   } catch (error) {
     console.error('Database query failed (getRecordingByEgressId):', error);
+    return null;
+  }
+}
+
+export async function getRecordingById(recordingId: string) {
+  try {
+    const [row] = await db
+      .select()
+      .from(recordings)
+      .where(eq(recordings.id, recordingId))
+      .limit(1);
+    return row || null;
+  } catch (error) {
+    console.error('Database query failed (getRecordingById):', error);
     return null;
   }
 }

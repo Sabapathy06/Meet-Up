@@ -1,14 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
   Copy,
   Edit3,
+  ExternalLink,
+  Info,
   Mail,
   Play,
   Repeat,
   Shield,
   Trash2,
 } from 'lucide-react';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { useApp } from '../context/AppContext';
 import { api } from '../lib/api';
 import { ensureFirestoreRoom } from '../lib/roomRealtime';
@@ -31,19 +34,90 @@ const TIMEZONES = [
   'Australia/Sydney',
 ];
 
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+/**
+ * Convert a wall-clock date/time in a specific IANA timezone into a UTC ISO string.
+ */
+function zonedDateTimeToIso(dateStr: string, timeStr: string, timeZone: string): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const [hh, mm] = timeStr.split(':').map(Number);
+  if (!y || !m || !d || Number.isNaN(hh) || Number.isNaN(mm)) {
+    return new Date(`${dateStr}T${timeStr}`).toISOString();
+  }
+  try {
+    const desiredUtcMs = Date.UTC(y, m - 1, d, hh, mm, 0);
+    const fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    });
+    const getZoneOffsetMs = (utcMs: number) => {
+      const parts = fmt.formatToParts(new Date(utcMs));
+      const num = (type: string) => Number(parts.find((p) => p.type === type)?.value || 0);
+      const hour = num('hour') === 24 ? 0 : num('hour');
+      const asUtc = Date.UTC(num('year'), num('month') - 1, num('day'), hour, num('minute'), num('second'));
+      return asUtc - utcMs;
+    };
+    const firstPass = desiredUtcMs - getZoneOffsetMs(desiredUtcMs);
+    const refined = desiredUtcMs - getZoneOffsetMs(firstPass);
+    return new Date(refined).toISOString();
+  } catch {
+    return new Date(`${dateStr}T${timeStr}`).toISOString();
+  }
+}
+
+/**
+ * Extract wall-clock YYYY-MM-DD and HH:mm in a target IANA timezone for editing.
+ */
+function isoToZonedDateTime(iso: string, timeZone: string): { date: string; time: string } {
+  const d = new Date(iso);
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(d);
+    const val = (type: string) => parts.find((p) => p.type === type)?.value || '00';
+    const hour = val('hour') === '24' ? '00' : val('hour');
+    return {
+      date: `${val('year')}-${val('month')}-${val('day')}`,
+      time: `${hour}:${val('minute')}`,
+    };
+  } catch {
+    return {
+      date: `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`,
+      time: `${pad2(d.getHours())}:${pad2(d.getMinutes())}`,
+    };
+  }
+}
+
 export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
-  const { pushToast, integrations, refreshNotifications } = useApp();
-  const uniqueTimezones = Array.from(new Set(TIMEZONES));
+  const { pushToast, integrations, settings, refreshNotifications } = useApp();
+  const uniqueTimezones = useMemo(() => Array.from(new Set(TIMEZONES)), []);
 
   const defaultDate = new Date(Date.now() + 3600_000);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const initialDateStr = `${defaultDate.getFullYear()}-${pad(defaultDate.getMonth() + 1)}-${pad(defaultDate.getDate())}`;
-  const initialTimeStr = `${pad(defaultDate.getHours())}:00`;
+  const initialDateStr = `${defaultDate.getFullYear()}-${pad2(defaultDate.getMonth() + 1)}-${pad2(defaultDate.getDate())}`;
+  const initialTimeStr = `${pad2(defaultDate.getHours())}:00`;
 
   const [schedules, setSchedules] = useState<ScheduledMeetingRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [listFilter, setListFilter] = useState<'upcoming' | 'past'>('upcoming');
+  const [cancelTarget, setCancelTarget] = useState<ScheduledMeetingRecord | null>(null);
+  const [canceling, setCanceling] = useState(false);
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
@@ -52,9 +126,21 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
   const [duration, setDuration] = useState(60);
   const [timezone, setTimezone] = useState(uniqueTimezones[0]);
   const [recurringRule, setRecurringRule] = useState<'none' | 'daily' | 'weekly' | 'monthly'>('none');
-  const [isPrivate, setIsPrivate] = useState(false);
+  const [isPrivate, setIsPrivate] = useState(
+    Boolean(settings?.privacyPreferences?.waitingRoomByDefault)
+  );
   const [passcode, setPasscode] = useState('');
   const [inviteEmailsRaw, setInviteEmailsRaw] = useState('');
+  const [lastDeliveryNotes, setLastDeliveryNotes] = useState<
+    Array<{
+      email: string;
+      status: string;
+      sent?: boolean;
+      inAppDelivered?: boolean;
+      mailtoUrl?: string;
+      note: string;
+    }>
+  >([]);
 
   const loadSchedules = async () => {
     try {
@@ -68,7 +154,7 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
   };
 
   useEffect(() => {
-    loadSchedules();
+    void loadSchedules();
   }, []);
 
   const resetForm = () => {
@@ -79,7 +165,7 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
     setTime(initialTimeStr);
     setDuration(60);
     setRecurringRule('none');
-    setIsPrivate(false);
+    setIsPrivate(Boolean(settings?.privacyPreferences?.waitingRoomByDefault));
     setPasscode('');
     setInviteEmailsRaw('');
   };
@@ -90,8 +176,9 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
       pushToast('Enter a meeting title', 'error');
       return;
     }
-    const iso = new Date(`${date}T${time}`).toISOString();
+    const iso = zonedDateTimeToIso(date, time, timezone);
     setSaving(true);
+    setLastDeliveryNotes([]);
     try {
       if (editingId) {
         await api.updateSchedule(editingId, {
@@ -120,12 +207,13 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
           inviteEmails,
         });
         await ensureFirestoreRoom(res.meeting).catch(() => {});
+        setLastDeliveryNotes(res.invitations || []);
         const sentCount = res.invitations.filter((i) => i.status === 'sent').length;
         const msg =
           inviteEmails.length > 0
             ? sentCount > 0
-              ? `Meeting scheduled and ${sentCount} email invite(s) sent via Resend.`
-              : `Meeting scheduled and ${res.invitations.length} invite(s) saved. Copy link to share.`
+              ? `Meeting scheduled and ${sentCount} email invite(s) delivered via Resend.`
+              : `Meeting scheduled and ${res.invitations.length} invite(s) saved with shareable join link.`
             : `Meeting scheduled (Code: ${res.meeting.meetingCode}).`;
         pushToast('Meeting scheduled', 'success', msg);
         refreshNotifications();
@@ -140,24 +228,32 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
   };
 
   const handleEdit = (item: ScheduledMeetingRecord) => {
-    const d = new Date(item.scheduledAt);
+    const tz = item.timezone || uniqueTimezones[0];
+    const parts = isoToZonedDateTime(item.scheduledAt, tz);
     setEditingId(item.id);
     setTitle(item.title);
     setDescription(item.description);
-    setDate(`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`);
-    setTime(`${pad(d.getHours())}:${pad(d.getMinutes())}`);
+    setDate(parts.date);
+    setTime(parts.time);
     setDuration(item.duration);
-    setTimezone(item.timezone || uniqueTimezones[0]);
+    setTimezone(tz);
     setRecurringRule(item.recurringRule);
+    setLastDeliveryNotes([]);
   };
 
-  const handleCancelSchedule = async (id: string) => {
+  const handleConfirmCancelSchedule = async () => {
+    if (!cancelTarget) return;
+    setCanceling(true);
     try {
-      await api.deleteSchedule(id);
-      setSchedules((prev) => prev.filter((s) => s.id !== id));
+      await api.deleteSchedule(cancelTarget.id);
+      setSchedules((prev) => prev.filter((s) => s.id !== cancelTarget.id));
+      if (editingId === cancelTarget.id) resetForm();
       pushToast('Scheduled meeting canceled', 'info');
+      setCancelTarget(null);
     } catch (err) {
       pushToast('Cancel failed', 'error', err instanceof Error ? err.message : undefined);
+    } finally {
+      setCanceling(false);
     }
   };
 
@@ -170,6 +266,20 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
       pushToast('Unable to join room', 'error', err instanceof Error ? err.message : undefined);
     }
   };
+
+  const cutoffMs = Date.now() - 3600_000;
+  const upcomingSchedules = useMemo(
+    () => schedules.filter((s) => new Date(s.scheduledAt).getTime() >= cutoffMs),
+    [schedules, cutoffMs]
+  );
+  const pastSchedules = useMemo(
+    () =>
+      schedules
+        .filter((s) => new Date(s.scheduledAt).getTime() < cutoffMs)
+        .sort((a, b) => new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime()),
+    [schedules, cutoffMs]
+  );
+  const visibleSchedules = listFilter === 'upcoming' ? upcomingSchedules : pastSchedules;
 
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
@@ -216,7 +326,7 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="Share agenda notes or preparation links"
-            className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-4 py-2 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none resize-none"
+            className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-4 py-2 text-sm text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none resize-none"
           />
         </div>
 
@@ -230,7 +340,7 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
               required
               value={date}
               onChange={(e) => setDate(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3.5 py-2 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+              className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-3.5 py-2 text-sm text-[#0f2350] dark:text-white focus:border-[#2563eb] focus:outline-none"
             />
           </div>
           <div>
@@ -242,12 +352,12 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
               required
               value={time}
               onChange={(e) => setTime(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3.5 py-2 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+              className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-3.5 py-2 text-sm text-[#0f2350] dark:text-white focus:border-[#2563eb] focus:outline-none"
             />
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               Duration
@@ -255,7 +365,7 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
             <select
               value={duration}
               onChange={(e) => setDuration(Number(e.target.value))}
-              className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+              className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-3 py-2 text-sm text-[#0f2350] dark:text-white focus:border-[#2563eb] focus:outline-none"
             >
               <option value={15}>15 min</option>
               <option value={30}>30 min</option>
@@ -272,7 +382,7 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
             <select
               value={timezone}
               onChange={(e) => setTimezone(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+              className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-3 py-2 text-sm text-[#0f2350] dark:text-white focus:border-[#2563eb] focus:outline-none"
             >
               {uniqueTimezones.map((tz) => (
                 <option key={tz} value={tz}>
@@ -290,7 +400,7 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
               onChange={(e) =>
                 setRecurringRule(e.target.value as 'none' | 'daily' | 'weekly' | 'monthly')
               }
-              className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3 py-2 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+              className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-3 py-2 text-sm text-[#0f2350] dark:text-white focus:border-[#2563eb] focus:outline-none"
             >
               <option value="none">One-time</option>
               <option value="daily">Daily</option>
@@ -312,15 +422,24 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
                 value={inviteEmailsRaw}
                 onChange={(e) => setInviteEmailsRaw(e.target.value)}
                 placeholder="alex@company.com, maya@company.com"
-                className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-4 py-2.5 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+                className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-4 py-2.5 text-sm text-[#0f2350] dark:text-white focus:border-[#2563eb] focus:outline-none"
               />
-              {integrations && !integrations.resend.configured && (
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1">
-                  Invitations are saved to PostgreSQL with shareable links. Add{' '}
+              {integrations && !integrations.resend.configured ? (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5">
+                  Invitations are saved to PostgreSQL with shareable links. Configure{' '}
                   <span className="font-mono">RESEND_API_KEY</span> in Secrets to dispatch emails
                   automatically.
                 </p>
-              )}
+              ) : integrations?.resend.testingDomain ? (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 flex items-start gap-1.5">
+                  <Info className="h-3.5 w-3.5 text-[#2563eb] shrink-0 mt-0.5" />
+                  <span>
+                    Email invites send from <span className="font-mono">onboarding@resend.dev</span>{' '}
+                    (Resend testing domain). You can email your verified Resend address or share the
+                    meeting link directly until a custom domain is verified.
+                  </span>
+                </p>
+              ) : null}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center pt-1">
@@ -339,10 +458,56 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
                 value={passcode}
                 onChange={(e) => setPasscode(e.target.value)}
                 placeholder="Optional passcode"
-                className="rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3.5 py-2 text-xs text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+                className="rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-3.5 py-2 text-xs text-[#0f2350] dark:text-white focus:border-[#2563eb] focus:outline-none"
               />
             </div>
           </>
+        )}
+
+        {lastDeliveryNotes.length > 0 && (
+          <div className="rounded-xl border border-[#0f2350]/10 dark:border-white/10 bg-[#f8fafd] dark:bg-[#0b1326]/60 p-3.5 space-y-2">
+            <p className="text-xs font-semibold text-[#0f2350] dark:text-white">
+              Invitation Delivery Status
+            </p>
+            {lastDeliveryNotes.map((item) => (
+              <div
+                key={item.email}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed"
+              >
+                <p>
+                  <span className="font-mono font-medium text-[#0f2350] dark:text-white">
+                    {item.email}
+                  </span>{' '}
+                  ·{' '}
+                  <span
+                    className={
+                      item.status === 'sent'
+                        ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                        : item.inAppDelivered
+                          ? 'text-[#2563eb] dark:text-[#93c5fd] font-semibold'
+                          : 'text-amber-600 dark:text-amber-300 font-semibold'
+                    }
+                  >
+                    {item.status === 'sent'
+                      ? 'Email Sent'
+                      : item.inAppDelivered
+                        ? 'In-App Sent'
+                        : 'Saved'}
+                  </span>{' '}
+                  — {item.note}
+                </p>
+                {item.status !== 'sent' && item.mailtoUrl && (
+                  <a
+                    href={item.mailtoUrl}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#2563eb] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-600 shrink-0 w-fit"
+                  >
+                    <ExternalLink className="h-3 w-3" />
+                    Open Email App
+                  </a>
+                )}
+              </div>
+            ))}
+          </div>
         )}
 
         <button
@@ -358,15 +523,46 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
         </button>
       </form>
 
-      {/* Scheduled List */}
+      {/* Scheduled List with Upcoming / Past Filter */}
       <div className="lg:col-span-6 rounded-2xl surface-card overflow-hidden">
-        <div className="px-6 py-4 border-b border-[#0f2350]/8 dark:border-white/8 flex items-center justify-between">
-          <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
-            Your Calendar
-          </h3>
-          <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            {schedules.length} {schedules.length === 1 ? 'event' : 'events'}
-          </span>
+        <div className="px-6 py-4 border-b border-[#0f2350]/8 dark:border-white/8 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
+              Scheduled Meetings
+            </h3>
+          </div>
+          <div
+            role="tablist"
+            aria-label="Filter scheduled meetings"
+            className="inline-flex items-center rounded-lg bg-[#edf2f9] dark:bg-[#0b1326] p-1 text-xs"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={listFilter === 'upcoming'}
+              onClick={() => setListFilter('upcoming')}
+              className={`rounded-md px-3 py-1 font-medium transition-colors whitespace-nowrap shrink-0 tabular-nums cursor-pointer ${
+                listFilter === 'upcoming'
+                  ? 'bg-white dark:bg-[#2563eb] text-[#0f2350] dark:text-white shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-[#0f2350] dark:hover:text-white'
+              }`}
+            >
+              Upcoming ({upcomingSchedules.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={listFilter === 'past'}
+              onClick={() => setListFilter('past')}
+              className={`rounded-md px-3 py-1 font-medium transition-colors whitespace-nowrap shrink-0 tabular-nums cursor-pointer ${
+                listFilter === 'past'
+                  ? 'bg-white dark:bg-[#2563eb] text-[#0f2350] dark:text-white shadow-2xs'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-[#0f2350] dark:hover:text-white'
+              }`}
+            >
+              Past ({pastSchedules.length})
+            </button>
+          </div>
         </div>
 
         {loading ? (
@@ -375,28 +571,35 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
               <div key={n} className="h-20 rounded-xl bg-slate-100 dark:bg-white/5 animate-pulse" />
             ))}
           </div>
-        ) : schedules.length === 0 ? (
+        ) : visibleSchedules.length === 0 ? (
           <div className="px-6 py-14 text-center">
             <Calendar className="h-7 w-7 mx-auto text-slate-400 mb-2" />
-            <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
-              No scheduled meetings yet
+            <p className="text-sm font-semibold text-[#0f2350] dark:text-slate-200">
+              {listFilter === 'upcoming'
+                ? 'No upcoming scheduled meetings'
+                : 'No past scheduled meetings'}
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Use the form on the left to schedule a one-time or recurring meeting.
+              {listFilter === 'upcoming'
+                ? 'Use the form on the left to schedule a one-time or recurring session.'
+                : 'Completed scheduled meetings will appear here for reference.'}
             </p>
           </div>
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-white/6">
-            {schedules.map((item) => (
+            {visibleSchedules.map((item) => (
               <div key={item.id} className="p-5 space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <h4 className="font-display text-sm font-semibold text-slate-900 dark:text-white truncate">
+                    <h4 className="font-display text-sm font-semibold text-[#0f2350] dark:text-white truncate">
                       {item.title}
                     </h4>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-                      {new Date(item.scheduledAt).toLocaleString()} · {item.duration} min ·{' '}
-                      {item.timezone}
+                      {new Date(item.scheduledAt).toLocaleString(undefined, {
+                        dateStyle: 'medium',
+                        timeStyle: 'short',
+                      })}{' '}
+                      · {item.duration} min · {item.timezone}
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 flex items-center gap-2">
                       <span className="font-mono text-[#2563eb] dark:text-[#b4c5ff]">
@@ -404,7 +607,7 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
                       </span>
                       {item.recurringRule !== 'none' && (
                         <span className="inline-flex items-center gap-1 capitalize">
-                          <Repeat className="h-3 w-3" />
+                          · <Repeat className="h-3 w-3" />
                           {item.recurringRule}
                         </span>
                       )}
@@ -419,14 +622,16 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
                 )}
 
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() => handleJoin(item.meetingCode)}
-                    className="inline-flex items-center gap-1 rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-600 cursor-pointer"
-                  >
-                    <Play className="h-3 w-3" />
-                    Start / Join
-                  </button>
+                  {listFilter === 'upcoming' && (
+                    <button
+                      type="button"
+                      onClick={() => handleJoin(item.meetingCode)}
+                      className="inline-flex items-center gap-1 rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-600 whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Play className="h-3 w-3" />
+                      Start / Join
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -435,7 +640,7 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
                         .catch(() => {});
                       pushToast('Invite link copied', 'success');
                     }}
-                    className="inline-flex items-center gap-1 rounded-full border border-slate-200 dark:border-white/12 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-full border border-[#0f2350]/12 dark:border-white/12 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-[#edf2f9] dark:hover:bg-white/5 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Copy className="h-3 w-3" />
                     Copy Link
@@ -443,15 +648,15 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
                   <button
                     type="button"
                     onClick={() => handleEdit(item)}
-                    className="inline-flex items-center gap-1 rounded-full border border-slate-200 dark:border-white/12 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-full border border-[#0f2350]/12 dark:border-white/12 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-[#edf2f9] dark:hover:bg-white/5 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Edit3 className="h-3 w-3" />
                     Edit
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleCancelSchedule(item.id)}
-                    className="inline-flex items-center gap-1 rounded-full border border-rose-500/20 px-3 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                    onClick={() => setCancelTarget(item)}
+                    className="inline-flex items-center gap-1 rounded-full border border-rose-500/20 px-3 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Trash2 className="h-3 w-3" />
                     Cancel
@@ -462,6 +667,22 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
           </div>
         )}
       </div>
+
+      <ConfirmDialog
+        open={Boolean(cancelTarget)}
+        title="Cancel scheduled meeting?"
+        description={
+          cancelTarget
+            ? `This will remove "${cancelTarget.title}" from your schedule. Guests who already have the link will no longer see it as scheduled.`
+            : ''
+        }
+        confirmLabel="Cancel Meeting"
+        cancelLabel="Keep Scheduled"
+        variant="danger"
+        busy={canceling}
+        onConfirm={handleConfirmCancelSchedule}
+        onCancel={() => setCancelTarget(null)}
+      />
     </div>
   );
 }

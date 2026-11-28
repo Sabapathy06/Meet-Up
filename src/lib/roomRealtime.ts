@@ -16,6 +16,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import type {
+  LiveUserProfile,
   MeetingRecord,
   RoomChatMessage,
   RoomDoc,
@@ -36,6 +37,84 @@ function canUseFirestore(): boolean {
 
 const inFlightRoomEnsure = new Map<string, Promise<void>>();
 const inFlightPresenceJoin = new Map<string, Promise<void>>();
+
+/**
+ * Sync the authenticated user's public display profile (name, photo URL, default avatar)
+ * to Firestore `/users/{uid}` so all active meetings reflect changes in real time.
+ */
+export async function syncUserProfileToFirestore(profile: {
+  id: string;
+  fullName: string;
+  displayName?: string | null;
+  avatarUrl?: string | null;
+  defaultAvatar?: string | null;
+}): Promise<void> {
+  if (!canUseFirestore() || auth.currentUser?.uid !== profile.id) return;
+  const ref = doc(db, 'users', profile.id);
+  const safeFullName = (profile.fullName?.trim() || 'MeetUp User').slice(0, 80);
+  const safeDisplayName = (profile.displayName?.trim() || safeFullName).slice(0, 80);
+  const safeAvatarUrl = (profile.avatarUrl?.trim() || '').slice(0, 500);
+  const safeDefaultAvatar = (profile.defaultAvatar?.trim() || '').slice(0, 64);
+
+  try {
+    await setDoc(ref, {
+      userId: profile.id,
+      fullName: safeFullName,
+      displayName: safeDisplayName,
+      avatarUrl: safeAvatarUrl,
+      defaultAvatar: safeDefaultAvatar,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    // Best-effort real-time sync; PostgreSQL remains the authoritative database
+    console.warn('Firestore profile sync skipped:', error instanceof Error ? error.message : error);
+  }
+}
+
+/**
+ * Subscribe in real time to `/users/{uid}` docs for a bounded list of active meeting participants.
+ * Uses direct document listeners (`get` permission) without ever listing the `/users` collection.
+ */
+export function subscribeUserProfiles(
+  userIds: string[],
+  onUpdate: (profiles: Record<string, LiveUserProfile>) => void
+): () => void {
+  if (!canUseFirestore()) {
+    onUpdate({});
+    return () => {};
+  }
+  const uniqueIds = Array.from(new Set(userIds.filter((id) => /^[a-zA-Z0-9_-]{1,128}$/.test(id))));
+  if (uniqueIds.length === 0) {
+    onUpdate({});
+    return () => {};
+  }
+
+  const state: Record<string, LiveUserProfile> = {};
+  const emit = () => {
+    onUpdate({ ...state });
+  };
+
+  const unsubscribers = uniqueIds.map((uid) =>
+    onSnapshot(
+      doc(db, 'users', uid),
+      (snap) => {
+        if (snap.exists()) {
+          state[uid] = snap.data() as LiveUserProfile;
+        } else {
+          delete state[uid];
+        }
+        emit();
+      },
+      () => {
+        // Ignore transient permission/network glitches for individual profile docs
+      }
+    )
+  );
+
+  return () => {
+    unsubscribers.forEach((unsub) => unsub());
+  };
+}
 
 export async function ensureFirestoreRoom(meeting: MeetingRecord): Promise<void> {
   if (!canUseFirestore() || !auth.currentUser) return;
@@ -110,7 +189,7 @@ export async function updateFirestoreRoom(
   updates: Partial<
     Pick<
       RoomDoc,
-      'title' | 'coHostIds' | 'status' | 'isLocked' | 'isPrivate' | 'allowChat' | 'allowScreenShare' | 'activeSpeakerId'
+      'title' | 'hostId' | 'coHostIds' | 'status' | 'isLocked' | 'isPrivate' | 'allowChat' | 'allowScreenShare' | 'activeSpeakerId'
     >
   >
 ) {
@@ -138,6 +217,7 @@ export async function joinRoomPresence(input: {
   userId: string;
   displayName: string;
   avatarUrl?: string | null;
+  defaultAvatar?: string | null;
   role: 'host' | 'co_host' | 'participant';
   isMuted: boolean;
   cameraEnabled: boolean;
@@ -171,6 +251,8 @@ export async function joinRoomPresence(input: {
           // Preserve immutable fields (joinedAt, role, kicked) so Firestore update rules always pass
           const updatePayload: Record<string, unknown> = {
             displayName: safeDisplayName,
+            avatarUrl: input.avatarUrl ? input.avatarUrl.slice(0, 500) : '',
+            defaultAvatar: input.defaultAvatar ? input.defaultAvatar.slice(0, 64) : '',
             isMuted: input.isMuted,
             cameraEnabled: input.cameraEnabled,
             isScreenSharing: Boolean(input.isScreenSharing),
@@ -178,9 +260,6 @@ export async function joinRoomPresence(input: {
             muteRequested: false,
             updatedAt: serverTimestamp(),
           };
-          if (input.avatarUrl) {
-            updatePayload.avatarUrl = input.avatarUrl.slice(0, 500);
-          }
           tx.update(presenceRef, updatePayload);
           return;
         }
@@ -189,6 +268,8 @@ export async function joinRoomPresence(input: {
           roomId: input.roomId,
           userId: input.userId,
           displayName: safeDisplayName,
+          avatarUrl: input.avatarUrl ? input.avatarUrl.slice(0, 500) : '',
+          defaultAvatar: input.defaultAvatar ? input.defaultAvatar.slice(0, 64) : '',
           role: input.role,
           isMuted: input.isMuted,
           cameraEnabled: input.cameraEnabled,
@@ -199,9 +280,6 @@ export async function joinRoomPresence(input: {
           joinedAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         };
-        if (input.avatarUrl) {
-          payload.avatarUrl = input.avatarUrl.slice(0, 500);
-        }
         tx.set(presenceRef, payload);
       });
     } catch (error) {
@@ -222,6 +300,8 @@ export async function updateOwnPresence(
     Pick<
       RoomPresence,
       | 'displayName'
+      | 'avatarUrl'
+      | 'defaultAvatar'
       | 'isMuted'
       | 'cameraEnabled'
       | 'isScreenSharing'
@@ -414,7 +494,6 @@ export async function requestWaitingRoomEntry(
   displayName: string
 ) {
   if (!canUseFirestore() || auth.currentUser?.uid !== userId) return;
-  const path = `rooms/${roomId}/waiting_room/${userId}`;
   const roomRef = doc(db, 'rooms', roomId);
   const reqRef = doc(db, 'rooms', roomId, 'waiting_room', userId);
   try {
@@ -422,7 +501,10 @@ export async function requestWaitingRoomEntry(
       const roomSnap = await tx.get(roomRef);
       if (!roomSnap.exists() || roomSnap.data()?.status !== 'active') return;
       const existingReq = await tx.get(reqRef);
-      if (existingReq.exists()) return;
+      if (existingReq.exists()) {
+        const currentStatus = existingReq.data()?.status;
+        if (currentStatus === 'pending' || currentStatus === 'admitted') return;
+      }
       tx.set(reqRef, {
         roomId,
         hostId: String(roomSnap.data()?.hostId || hostId),
@@ -433,8 +515,8 @@ export async function requestWaitingRoomEntry(
         updatedAt: serverTimestamp(),
       });
     });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
+  } catch {
+    // Non-fatal: server-authoritative /api/meetings/:id/waiting-room handles delivery
   }
 }
 
@@ -444,14 +526,13 @@ export async function resolveWaitingRoomRequest(
   status: 'admitted' | 'denied'
 ) {
   if (!canUseFirestore()) return;
-  const path = `rooms/${roomId}/waiting_room/${userId}`;
   try {
     await updateDoc(doc(db, 'rooms', roomId, 'waiting_room', userId), {
       status,
       updatedAt: serverTimestamp(),
     });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+  } catch {
+    // Non-fatal: server-authoritative /api/meetings/:id/waiting-room/:targetUserId resolves admission
   }
 }
 
@@ -464,10 +545,8 @@ export function subscribeWaitingRoom(
     onUpdate([]);
     return () => {};
   }
-  const path = `rooms/${roomId}/waiting_room`;
   const q = query(
     collection(db, 'rooms', roomId, 'waiting_room'),
-    where('roomId', '==', roomId),
     where('hostId', '==', hostId)
   );
   return onSnapshot(
@@ -480,8 +559,8 @@ export function subscribeWaitingRoom(
         }))
       );
     },
-    (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
+    () => {
+      // Non-fatal: server-authoritative waiting room polling feeds host and co-hosts
     }
   );
 }

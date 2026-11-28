@@ -2,30 +2,64 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { CheckCircle2, Info, X, AlertCircle } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { WorkspaceLayout } from './components/WorkspaceLayout';
 import { AppProvider, useApp } from './context/AppContext';
-import { ActiveMeetingScreen } from './screens/ActiveMeetingScreen';
 import { AuthScreens } from './screens/AuthScreens';
 import { DashboardScreen } from './screens/DashboardScreen';
-import {
-  HistoryScreen,
-  MeetingEndedScreen,
-  RecordingsScreen,
-  SettingsScreen,
-} from './screens/HistoryRecordingsSettingsScreens';
 import { LandingScreen } from './screens/LandingScreen';
-import { JoinMeetingScreen, NewMeetingScreen } from './screens/MeetingEntryScreens';
-import { PreJoinLobbyScreen } from './screens/PreJoinLobbyScreen';
-import { ScheduleScreen } from './screens/ScheduleScreen';
 import type {
   AppScreen,
   EndedMeetingSummary,
   LobbyJoinConfig,
   MeetingRecord,
 } from './types/connectmeet';
+
+const ActiveMeetingScreen = lazy(() =>
+  import('./screens/ActiveMeetingScreen').then((m) => ({ default: m.ActiveMeetingScreen }))
+);
+const PreJoinLobbyScreen = lazy(() =>
+  import('./screens/PreJoinLobbyScreen').then((m) => ({ default: m.PreJoinLobbyScreen }))
+);
+const ScheduleScreen = lazy(() =>
+  import('./screens/ScheduleScreen').then((m) => ({ default: m.ScheduleScreen }))
+);
+const NewMeetingScreen = lazy(() =>
+  import('./screens/MeetingEntryScreens').then((m) => ({ default: m.NewMeetingScreen }))
+);
+const JoinMeetingScreen = lazy(() =>
+  import('./screens/MeetingEntryScreens').then((m) => ({ default: m.JoinMeetingScreen }))
+);
+const HistoryScreen = lazy(() =>
+  import('./screens/HistoryRecordingsSettingsScreens').then((m) => ({ default: m.HistoryScreen }))
+);
+const RecordingsScreen = lazy(() =>
+  import('./screens/HistoryRecordingsSettingsScreens').then((m) => ({ default: m.RecordingsScreen }))
+);
+const SettingsScreen = lazy(() =>
+  import('./screens/HistoryRecordingsSettingsScreens').then((m) => ({ default: m.SettingsScreen }))
+);
+const MeetingEndedScreen = lazy(() =>
+  import('./screens/HistoryRecordingsSettingsScreens').then((m) => ({
+    default: m.MeetingEndedScreen,
+  }))
+);
+
+function ScreenLoadingFallback({ fullScreen = false }: { fullScreen?: boolean }) {
+  return (
+    <div
+      className={
+        fullScreen
+          ? 'min-h-screen meetup-canvas flex items-center justify-center'
+          : 'flex min-h-[280px] items-center justify-center'
+      }
+    >
+      <div className="h-7 w-7 rounded-full border-2 border-[#2563eb] border-t-transparent animate-spin" />
+    </div>
+  );
+}
 
 const PROTECTED_SCREENS = new Set<AppScreen>([
   'dashboard',
@@ -204,44 +238,50 @@ function ConnectMeetRouter() {
 
   if (screen === 'lobby' && lobbyMeeting) {
     return (
-      <PreJoinLobbyScreen
-        meeting={lobbyMeeting}
-        initialPasscode={lobbyPasscode}
-        onBack={() => setScreen('dashboard')}
-        onJoinReady={(config) => {
-          setActiveJoinConfig(config);
-          setScreen('active-meeting');
-        }}
-      />
+      <Suspense fallback={<ScreenLoadingFallback fullScreen />}>
+        <PreJoinLobbyScreen
+          meeting={lobbyMeeting}
+          initialPasscode={lobbyPasscode}
+          onBack={() => setScreen('dashboard')}
+          onJoinReady={(config) => {
+            setActiveJoinConfig(config);
+            setScreen('active-meeting');
+          }}
+        />
+      </Suspense>
     );
   }
 
   if (screen === 'active-meeting' && activeJoinConfig) {
     return (
-      <ActiveMeetingScreen
-        joinConfig={activeJoinConfig}
-        onMeetingEnded={(summary) => {
-          setActiveJoinConfig(null);
-          setEndedSummary(summary);
-          setScreen('meeting-ended');
-        }}
-      />
+      <Suspense fallback={<ScreenLoadingFallback fullScreen />}>
+        <ActiveMeetingScreen
+          joinConfig={activeJoinConfig}
+          onMeetingEnded={(summary) => {
+            setActiveJoinConfig(null);
+            setEndedSummary(summary);
+            setScreen('meeting-ended');
+          }}
+        />
+      </Suspense>
     );
   }
 
   if (screen === 'meeting-ended' && endedSummary) {
     return (
-      <MeetingEndedScreen
-        ended={endedSummary}
-        onNavigate={(next) => {
-          setEndedSummary(null);
-          navigate(next);
-        }}
-        onRejoin={(meeting) => {
-          setEndedSummary(null);
-          handleEnterLobby(meeting);
-        }}
-      />
+      <Suspense fallback={<ScreenLoadingFallback fullScreen />}>
+        <MeetingEndedScreen
+          ended={endedSummary}
+          onNavigate={(next) => {
+            setEndedSummary(null);
+            navigate(next);
+          }}
+          onRejoin={(meeting) => {
+            setEndedSummary(null);
+            handleEnterLobby(meeting);
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -270,31 +310,34 @@ function ConnectMeetRouter() {
       activeScreen={screen}
       title={screenTitles[screen] || 'MeetUp'}
       onNavigate={navigate}
+      onQuickJoinCode={handleQuickJoinCode}
       onSignedOut={handleSignedOut}
     >
-      {screen === 'dashboard' && (
-        <DashboardScreen
-          onNavigate={navigate}
-          onEnterLobby={handleEnterLobby}
-          onQuickJoinCode={handleQuickJoinCode}
-        />
-      )}
-      {screen === 'new-meeting' && (
-        <NewMeetingScreen onNavigate={navigate} onEnterLobby={handleEnterLobby} />
-      )}
-      {screen === 'join-meeting' && (
-        <JoinMeetingScreen
-          initialCode={pendingJoinCode}
-          onEnterLobby={(m, pass) => {
-            setPendingJoinCode('');
-            handleEnterLobby(m, pass);
-          }}
-        />
-      )}
-      {screen === 'schedule' && <ScheduleScreen onEnterLobby={handleEnterLobby} />}
-      {screen === 'history' && <HistoryScreen onEnterLobby={handleEnterLobby} />}
-      {screen === 'recordings' && <RecordingsScreen />}
-      {screen === 'settings' && <SettingsScreen onSignedOut={handleSignedOut} />}
+      <Suspense fallback={<ScreenLoadingFallback />}>
+        {screen === 'dashboard' && (
+          <DashboardScreen
+            onNavigate={navigate}
+            onEnterLobby={handleEnterLobby}
+            onQuickJoinCode={handleQuickJoinCode}
+          />
+        )}
+        {screen === 'new-meeting' && (
+          <NewMeetingScreen onNavigate={navigate} onEnterLobby={handleEnterLobby} />
+        )}
+        {screen === 'join-meeting' && (
+          <JoinMeetingScreen
+            initialCode={pendingJoinCode}
+            onEnterLobby={(m, pass) => {
+              setPendingJoinCode('');
+              handleEnterLobby(m, pass);
+            }}
+          />
+        )}
+        {screen === 'schedule' && <ScheduleScreen onEnterLobby={handleEnterLobby} />}
+        {screen === 'history' && <HistoryScreen onEnterLobby={handleEnterLobby} />}
+        {screen === 'recordings' && <RecordingsScreen />}
+        {screen === 'settings' && <SettingsScreen onSignedOut={handleSignedOut} />}
+      </Suspense>
     </WorkspaceLayout>
   );
 }
