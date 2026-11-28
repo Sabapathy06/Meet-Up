@@ -13,7 +13,7 @@ import {
   signOut,
   updateProfile as updateFirebaseProfile,
 } from 'firebase/auth';
-import { api } from '../lib/api';
+import { api, clearCachedAuthToken } from '../lib/api';
 import { auth, githubAuthProvider, googleAuthProvider } from '../lib/firebase';
 import type {
   IntegrationsStatus,
@@ -258,7 +258,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
+    clearCachedAuthToken();
+    try {
+      sessionStorage.removeItem('meetup_refresh_leave');
+    } catch {
+      // Ignore storage access errors
+    }
     await signOut(auth);
+    setFirebaseUser(null);
     setProfile(null);
     setSettings(null);
     setNotifications([]);

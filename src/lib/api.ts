@@ -34,6 +34,10 @@ export function getCachedIdToken(): string | null {
   return cachedIdToken;
 }
 
+export function clearCachedAuthToken(): void {
+  cachedIdToken = null;
+}
+
 async function getAuthHeaders(): Promise<Record<string, string>> {
   const user = auth.currentUser;
   if (!user) {
@@ -331,6 +335,17 @@ export const api = {
     voiceName?: string;
   }) =>
     requestJson<{ audioBase64: string; mimeType: string }>('/api/ai/tts', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  sendAiChat: (body: {
+    history: Array<{ role: 'user' | 'model'; text: string }>;
+    message: string;
+    rolePreset?: 'meeting_coach' | 'agenda_planner' | 'tech_support';
+    speedMode?: 'balanced' | 'fast';
+  }) =>
+    requestJson<{ reply: string; model: string }>('/api/ai/chat', {
       method: 'POST',
       body: JSON.stringify(body),
     }),

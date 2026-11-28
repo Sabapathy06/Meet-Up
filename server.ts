@@ -43,6 +43,9 @@ import {
   attachGeminiLiveBridge,
   generateMeetingSummary,
   generateSpokenRecap,
+  sendAssistantChatMessage,
+  type AssistantRolePreset,
+  type AssistantSpeedMode,
 } from './src/server/gemini.ts';
 import {
   checkRateLimit,
@@ -1186,6 +1189,43 @@ async function bootstrap() {
       console.error('AI TTS error:', error);
       res.status(500).json({
         error: error instanceof Error ? error.message : 'Failed to generate spoken recap.',
+      });
+    }
+  });
+
+  app.post('/api/ai/chat', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      if (!checkRateLimit(`ai-chat:${uid}`, 30, 60_000)) {
+        res.status(429).json({ error: 'Chat rate limit reached. Please wait a minute.' });
+        return;
+      }
+
+      const { history, message, rolePreset, speedMode } = req.body as {
+        history?: Array<{ role: 'user' | 'model'; text: string }>;
+        message?: string;
+        rolePreset?: AssistantRolePreset;
+        speedMode?: AssistantSpeedMode;
+      };
+
+      if (!message || !message.trim()) {
+        res.status(400).json({ error: 'Message text is required.' });
+        return;
+      }
+
+      const result = await sendAssistantChatMessage({
+        history: Array.isArray(history) ? history : [],
+        message,
+        rolePreset,
+        speedMode,
+        userName: req.user?.name,
+      });
+
+      res.json(result);
+    } catch (error: unknown) {
+      console.error('AI chat error:', error);
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Failed to get response from MeetUp Assistant.',
       });
     }
   });

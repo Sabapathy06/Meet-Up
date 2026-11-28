@@ -256,11 +256,21 @@ function ConnectMeetRouter() {
     settings: 'Account & Preferences',
   };
 
+  const handleSignedOut = () => {
+    setPendingJoinCode('');
+    setLobbyMeeting(null);
+    setLobbyPasscode('');
+    setActiveJoinConfig(null);
+    setEndedSummary(null);
+    setScreen('login');
+  };
+
   return (
     <WorkspaceLayout
       activeScreen={screen}
       title={screenTitles[screen] || 'MeetUp'}
       onNavigate={navigate}
+      onSignedOut={handleSignedOut}
     >
       {screen === 'dashboard' && (
         <DashboardScreen
@@ -284,7 +294,7 @@ function ConnectMeetRouter() {
       {screen === 'schedule' && <ScheduleScreen onEnterLobby={handleEnterLobby} />}
       {screen === 'history' && <HistoryScreen onEnterLobby={handleEnterLobby} />}
       {screen === 'recordings' && <RecordingsScreen />}
-      {screen === 'settings' && <SettingsScreen />}
+      {screen === 'settings' && <SettingsScreen onSignedOut={handleSignedOut} />}
     </WorkspaceLayout>
   );
 }

@@ -222,6 +222,68 @@ export async function generateSpokenRecap(input: {
   return { audioBase64: base64Audio, mimeType: 'audio/wav' };
 }
 
+export type AssistantRolePreset = 'meeting_coach' | 'agenda_planner' | 'tech_support';
+export type AssistantSpeedMode = 'balanced' | 'fast';
+
+const ASSISTANT_SYSTEM_INSTRUCTIONS: Record<AssistantRolePreset, string> = {
+  meeting_coach:
+    'You are MeetUp AI Assistant, a helpful, concise video-conferencing and team collaboration partner. Help users prepare for meetings, draft follow-up emails, organize talking points, and collaborate effectively. Keep responses structured, practical, and easy to scan.',
+  agenda_planner:
+    'You are MeetUp Agenda & Notes Planner. Your role is to turn rough topics into crisp, time-boxed meeting agendas, clear decision checklists, and owner-assigned action items. Prefer bullet points and clear time allocations.',
+  tech_support:
+    'You are MeetUp Quick Helper. Give fast, direct, friendly answers about running smooth video calls, sharing browser tabs with audio, managing participants, scheduling recurring meetings, and fixing mic or camera hiccups.',
+};
+
+export async function sendAssistantChatMessage(input: {
+  history: Array<{ role: 'user' | 'model'; text: string }>;
+  message: string;
+  rolePreset?: AssistantRolePreset;
+  speedMode?: AssistantSpeedMode;
+  userName?: string;
+}): Promise<{ reply: string; model: string }> {
+  const ai = getAiClient();
+  const cleanMessage = input.message.trim().slice(0, 4000);
+  if (!cleanMessage) {
+    throw new Error('Please enter a message to send.');
+  }
+
+  const preset: AssistantRolePreset =
+    input.rolePreset && input.rolePreset in ASSISTANT_SYSTEM_INSTRUCTIONS
+      ? input.rolePreset
+      : 'meeting_coach';
+  const model = input.speedMode === 'fast' ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen';
+
+  const sanitizedHistory = (input.history || [])
+    .slice(-24)
+    .filter((m) => (m.role === 'user' || m.role === 'model') && typeof m.text === 'string' && m.text.trim())
+    .map((m) => ({
+      role: m.role,
+      parts: [{ text: m.text.trim().slice(0, 4000) }],
+    }));
+
+  const userContext = input.userName ? ` The signed-in user's name is ${input.userName}.` : '';
+  const systemInstruction = `${ASSISTANT_SYSTEM_INSTRUCTIONS[preset]}${userContext}`;
+
+  const chat = ai.chats.create({
+    model,
+    history: sanitizedHistory,
+    config: {
+      systemInstruction,
+    },
+  });
+
+  const response = await chat.sendMessage({
+    message: cleanMessage,
+  });
+
+  const reply = (response.text ?? '').trim();
+  if (!reply) {
+    throw new Error('The assistant returned an empty response. Please try again.');
+  }
+
+  return { reply, model };
+}
+
 export function attachGeminiLiveBridge(httpServer: HttpServer) {
   const wss = new WebSocketServer({ noServer: true });
 

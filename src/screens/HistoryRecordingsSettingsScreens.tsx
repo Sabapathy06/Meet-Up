@@ -5,6 +5,7 @@ import {
   Download,
   Film,
   Loader2,
+  LogOut,
   Moon,
   Play,
   RefreshCw,
@@ -571,7 +572,7 @@ export function RecordingsScreen() {
 /* ============================================================================
  * SCREEN 14: USER SETTINGS
  * ========================================================================== */
-export function SettingsScreen() {
+export function SettingsScreen({ onSignedOut }: { onSignedOut?: () => void }) {
   const {
     profile,
     settings,
@@ -580,8 +581,10 @@ export function SettingsScreen() {
     setTheme,
     refreshProfile,
     requestPasswordReset,
+    logout,
     pushToast,
   } = useApp();
+  const [signingOut, setSigningOut] = useState(false);
 
   const [fullName, setFullName] = useState(profile?.fullName || '');
   const [avatarUrl, setAvatarUrl] = useState(profile?.avatarUrl || '');
@@ -892,18 +895,37 @@ export function SettingsScreen() {
             <Shield className="h-4 w-4 text-emerald-500" />
             <span>Authenticated via Firebase Security ({firebaseUser?.providerData?.[0]?.providerId || 'google.com'})</span>
           </div>
-          {profile?.email && (
+          <div className="flex items-center gap-4">
+            {profile?.email && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await requestPasswordReset(profile.email).catch(() => {});
+                  pushToast('Password reset email requested', 'info');
+                }}
+                className="text-xs font-medium text-[#2563eb] dark:text-[#b4c5ff] hover:underline cursor-pointer"
+              >
+                Send password reset email
+              </button>
+            )}
             <button
               type="button"
+              disabled={signingOut}
               onClick={async () => {
-                await requestPasswordReset(profile.email).catch(() => {});
-                pushToast('Password reset email requested', 'info');
+                setSigningOut(true);
+                try {
+                  await logout();
+                  onSignedOut?.();
+                } finally {
+                  setSigningOut(false);
+                }
               }}
-              className="text-xs font-medium text-[#2563eb] dark:text-[#b4c5ff] hover:underline cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-full border border-rose-300 dark:border-rose-500/35 bg-rose-50 dark:bg-rose-500/10 px-4 py-1.5 text-xs font-semibold text-rose-600 dark:text-rose-300 hover:bg-rose-100 dark:hover:bg-rose-500/20 transition-colors disabled:opacity-60 cursor-pointer"
             >
-              Send password reset email
+              <LogOut className="h-3.5 w-3.5" />
+              {signingOut ? 'Signing out...' : 'Sign Out'}
             </button>
-          )}
+          </div>
         </div>
       </section>
 

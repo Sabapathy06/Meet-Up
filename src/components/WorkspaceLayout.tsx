@@ -2,12 +2,14 @@ import React, { useState } from 'react';
 import {
   Bell,
   Calendar,
+  ChevronDown,
   Clock,
   Film,
   Home,
   LogIn,
   LogOut,
   Menu,
+  MessageSquare,
   Moon,
   PlusCircle,
   Settings,
@@ -15,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { ConnectMeetLogo } from './BrandLogo';
+import { GeminiChatDrawer } from './GeminiChatDrawer';
 import { useApp } from '../context/AppContext';
 import type { AppScreen } from '../types/connectmeet';
 
@@ -22,6 +25,7 @@ interface WorkspaceLayoutProps {
   activeScreen: AppScreen;
   title: string;
   onNavigate: (screen: AppScreen) => void;
+  onSignedOut?: () => void;
   children: React.ReactNode;
 }
 
@@ -39,6 +43,7 @@ export function WorkspaceLayout({
   activeScreen,
   title,
   onNavigate,
+  onSignedOut,
   children,
 }: WorkspaceLayoutProps) {
   const {
@@ -53,7 +58,9 @@ export function WorkspaceLayout({
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
-  const [loggingOut, setLoggingOut] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const [chatOpen, setChatOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
   const displayName = profile?.fullName || firebaseUser?.displayName || 'MeetUp User';
@@ -68,18 +75,25 @@ export function WorkspaceLayout({
   const handleNav = (screen: AppScreen) => {
     onNavigate(screen);
     setMobileMenuOpen(false);
+    setProfileMenuOpen(false);
   };
 
-  const handleLogout = async () => {
-    if (loggingOut) return;
-    setLoggingOut(true);
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
     setMobileMenuOpen(false);
     setNotifOpen(false);
+    setProfileMenuOpen(false);
+    setChatOpen(false);
     try {
       await logout();
-      onNavigate('login');
+      if (onSignedOut) {
+        onSignedOut();
+      } else {
+        onNavigate('login');
+      }
     } finally {
-      setLoggingOut(false);
+      setSigningOut(false);
     }
   };
 
@@ -145,12 +159,12 @@ export function WorkspaceLayout({
           </button>
           <button
             type="button"
-            disabled={loggingOut}
-            onClick={handleLogout}
+            disabled={signingOut}
+            onClick={handleSignOut}
             className="mt-2 w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors disabled:opacity-60 cursor-pointer"
           >
             <LogOut className="h-3.5 w-3.5" />
-            {loggingOut ? 'Logging out...' : 'Log out'}
+            {signingOut ? 'Signing out...' : 'Sign Out'}
           </button>
         </div>
       </aside>
@@ -168,6 +182,7 @@ export function WorkspaceLayout({
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
+                aria-label="Close navigation"
                 className="p-2 rounded-lg text-slate-500 hover:text-[#0f2350] dark:hover:text-white hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer"
               >
                 <X className="h-5 w-5" />
@@ -216,12 +231,12 @@ export function WorkspaceLayout({
               </div>
               <button
                 type="button"
-                disabled={loggingOut}
-                onClick={handleLogout}
+                disabled={signingOut}
+                onClick={handleSignOut}
                 className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors disabled:opacity-60 cursor-pointer"
               >
                 <LogOut className="h-4 w-4" />
-                {loggingOut ? 'Logging out...' : 'Log out'}
+                {signingOut ? 'Signing out...' : 'Sign Out'}
               </button>
             </div>
           </div>
@@ -248,6 +263,20 @@ export function WorkspaceLayout({
           <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
+              onClick={() => {
+                setNotifOpen(false);
+                setProfileMenuOpen(false);
+                setChatOpen(true);
+              }}
+              aria-label="Open MeetUp Assistant"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#0f2350]/10 dark:border-white/12 bg-white dark:bg-[#131b2e] px-3.5 py-2 text-xs font-semibold text-[#0f2350] dark:text-slate-200 shadow-2xs dark:shadow-none hover:border-[#2563eb]/35 hover:bg-blue-50/50 dark:hover:bg-[#1e2942] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <MessageSquare className="h-3.5 w-3.5 text-[#2563eb] dark:text-[#b4c5ff]" />
+              <span className="hidden sm:inline">Assistant</span>
+            </button>
+
+            <button
+              type="button"
               onClick={toggleTheme}
               title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
               aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
@@ -259,7 +288,10 @@ export function WorkspaceLayout({
             <div className="relative">
               <button
                 type="button"
-                onClick={() => setNotifOpen((o) => !o)}
+                onClick={() => {
+                  setProfileMenuOpen(false);
+                  setNotifOpen((o) => !o);
+                }}
                 aria-label="Notifications"
                 className="relative flex h-9 w-9 items-center justify-center rounded-full border border-[#0f2350]/10 dark:border-white/10 bg-white dark:bg-[#131b2e] text-slate-700 dark:text-slate-200 shadow-2xs dark:shadow-none hover:bg-[#f1f5fb] dark:hover:bg-[#1e2942] transition-colors cursor-pointer"
               >
@@ -318,27 +350,85 @@ export function WorkspaceLayout({
             <button
               type="button"
               onClick={() => handleNav('new-meeting')}
-              className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-[#2563eb] px-4 py-2 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-[#1d4ed8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="hidden md:inline-flex items-center gap-1.5 rounded-full bg-[#2563eb] px-4 py-2 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-[#1d4ed8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <PlusCircle className="h-3.5 w-3.5" />
               New Meeting
             </button>
 
-            <button
-              type="button"
-              disabled={loggingOut}
-              onClick={handleLogout}
-              aria-label="Log out"
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] px-3.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 shadow-2xs dark:shadow-none hover:border-rose-300 dark:hover:border-rose-500/40 hover:bg-rose-50 dark:hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-400 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 cursor-pointer"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>{loggingOut ? 'Logging out...' : 'Log out'}</span>
-            </button>
+            {/* User Profile Dropdown Menu with Sign Out */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setNotifOpen(false);
+                  setProfileMenuOpen((o) => !o);
+                }}
+                aria-label="Open account menu"
+                aria-expanded={profileMenuOpen}
+                className="inline-flex items-center gap-2 rounded-full border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] pl-1.5 pr-2.5 py-1 text-xs font-semibold text-[#0f2350] dark:text-slate-200 shadow-2xs dark:shadow-none hover:bg-[#f1f5fb] dark:hover:bg-[#1e2942] transition-colors cursor-pointer"
+              >
+                {profile?.avatarUrl ? (
+                  <img
+                    src={profile.avatarUrl}
+                    alt={displayName}
+                    referrerPolicy="no-referrer"
+                    className="h-7 w-7 rounded-full object-cover ring-1 ring-[#0f2350]/10 dark:ring-white/15 shrink-0"
+                  />
+                ) : (
+                  <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-[#2563eb] to-[#0891b2] text-[11px] font-bold text-white shrink-0">
+                    {initials}
+                  </span>
+                )}
+                <span className="hidden sm:inline max-w-[110px] truncate">
+                  {displayName.split(' ')[0]}
+                </span>
+                <ChevronDown className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+              </button>
+
+              {profileMenuOpen && (
+                <>
+                  <div className="fixed inset-0 z-10" onClick={() => setProfileMenuOpen(false)} />
+                  <div className="absolute right-0 mt-2 z-20 w-60 rounded-2xl border border-[#0f2350]/10 dark:border-white/10 bg-white dark:bg-[#131b2e] shadow-xl shadow-slate-900/10 dark:shadow-black/40 overflow-hidden">
+                    <div className="px-4 py-3 border-b border-[#0f2350]/8 dark:border-white/8">
+                      <p className="text-xs font-semibold text-[#0f2350] dark:text-white truncate">
+                        {displayName}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                        {email}
+                      </p>
+                    </div>
+                    <div className="p-1.5 space-y-0.5">
+                      <button
+                        type="button"
+                        onClick={() => handleNav('settings')}
+                        className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-[#f1f5fb] dark:hover:bg-white/6 transition-colors cursor-pointer"
+                      >
+                        <Settings className="h-3.5 w-3.5 text-slate-400" />
+                        Account Settings
+                      </button>
+                      <button
+                        type="button"
+                        disabled={signingOut}
+                        onClick={handleSignOut}
+                        className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors disabled:opacity-60 cursor-pointer"
+                      >
+                        <LogOut className="h-3.5 w-3.5" />
+                        {signingOut ? 'Signing out...' : 'Sign Out'}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </header>
 
         <main className="flex-1 mx-auto w-full max-w-6xl px-5 lg:px-8 py-8">{children}</main>
       </div>
+
+      {/* Multi-Turn Gemini Assistant Drawer */}
+      <GeminiChatDrawer open={chatOpen} onClose={() => setChatOpen(false)} />
     </div>
   );
 }
