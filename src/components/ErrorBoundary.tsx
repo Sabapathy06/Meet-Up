@@ -20,7 +20,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
   }
 
   componentDidCatch(error: Error) {
-    console.error('MeetUp ErrorBoundary caught:', error);
+    console.error('Meet-Up ErrorBoundary caught:', error);
   }
 
   render() {
@@ -42,7 +42,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
               <AlertTriangle className="h-6 w-6" />
             </div>
             <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white mb-2">
-              Something interrupted MeetUp
+              Something interrupted Meet-Up
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-300 mb-6 break-words">
               {friendly}
@@ -56,7 +56,7 @@ export class ErrorBoundary extends React.Component<{ children: React.ReactNode }
               className="inline-flex items-center gap-2 rounded-full bg-[#2563eb] px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-600 transition-colors cursor-pointer"
             >
               <RefreshCw className="h-4 w-4" />
-              Reload MeetUp
+              Reload Meet-Up
             </button>
           </div>
         </div>

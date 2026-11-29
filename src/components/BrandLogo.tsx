@@ -35,7 +35,7 @@ export function ConnectMeetLogo({
         {!imgFailed ? (
           <img
             src="/meetup-icon.png"
-            alt="MeetUp logo"
+            alt="Meet-Up logo"
             onError={() => setImgFailed(true)}
             className="h-full w-full object-contain"
           />
@@ -69,7 +69,7 @@ export function ConnectMeetLogo({
           <span
             className={`font-display ${wordmarkClass} font-extrabold tracking-tight text-[#0f2350] dark:text-white`}
           >
-            MeetUp
+            Meet-Up
           </span>
           {showTagline && (
             <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">

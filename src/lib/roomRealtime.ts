@@ -18,8 +18,11 @@ import { auth, db, handleFirestoreError, OperationType } from './firebase';
 import type {
   LiveUserProfile,
   MeetingRecord,
+  RoomBreakout,
   RoomChatMessage,
   RoomDoc,
+  RoomNote,
+  RoomNoteCategory,
   RoomPoll,
   RoomPresence,
   RoomQuestion,
@@ -51,7 +54,7 @@ export async function syncUserProfileToFirestore(profile: {
 }): Promise<void> {
   if (!canUseFirestore() || auth.currentUser?.uid !== profile.id) return;
   const ref = doc(db, 'users', profile.id);
-  const safeFullName = (profile.fullName?.trim() || 'MeetUp User').slice(0, 80);
+  const safeFullName = (profile.fullName?.trim() || 'Meet-Up User').slice(0, 80);
   const safeDisplayName = (profile.displayName?.trim() || safeFullName).slice(0, 80);
   const safeAvatarUrl = (profile.avatarUrl?.trim() || '').slice(0, 500);
   const safeDefaultAvatar = (profile.defaultAvatar?.trim() || '').slice(0, 64);
@@ -127,7 +130,7 @@ export async function ensureFirestoreRoom(meeting: MeetingRecord): Promise<void>
 
   const path = `rooms/${roomId}`;
   const ref = doc(db, 'rooms', roomId);
-  const safeTitle = (meeting.title?.trim() || 'MeetUp Meeting').slice(0, 140);
+  const safeTitle = (meeting.title?.trim() || 'Meet-Up Meeting').slice(0, 140);
   const rawCode = meeting.meetingCode?.trim() || roomId;
   const safeMeetingCode = (rawCode.length >= 3 ? rawCode : roomId).slice(0, 32);
 
@@ -192,21 +195,30 @@ export async function updateFirestoreRoom(
       'title' | 'hostId' | 'coHostIds' | 'status' | 'isLocked' | 'isPrivate' | 'allowChat' | 'allowScreenShare' | 'activeSpeakerId'
     >
   >
-) {
-  if (!canUseFirestore()) return;
+): Promise<boolean> {
+  if (!canUseFirestore()) return false;
   const path = `rooms/${roomId}`;
   const ref = doc(db, 'rooms', roomId);
   try {
+    let applied = false;
     await runTransaction(db, async (tx) => {
       const snap = await tx.get(ref);
       if (!snap.exists() || snap.data()?.status !== 'active') {
         return;
       }
-      tx.update(ref, {
+      const existingData = snap.data() as Record<string, unknown>;
+      const patch: Record<string, unknown> = {
         ...updates,
         updatedAt: serverTimestamp(),
-      });
+      };
+      // Backfill isPrivate on legacy rooms if absent and not explicitly passed
+      if (existingData.isPrivate === undefined && patch.isPrivate === undefined) {
+        patch.isPrivate = false;
+      }
+      tx.update(ref, patch);
+      applied = true;
     });
+    return applied;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
@@ -258,6 +270,7 @@ export async function joinRoomPresence(input: {
             isScreenSharing: Boolean(input.isScreenSharing),
             handRaised: false,
             muteRequested: false,
+            cameraOffRequested: false,
             updatedAt: serverTimestamp(),
           };
           tx.update(presenceRef, updatePayload);
@@ -277,6 +290,7 @@ export async function joinRoomPresence(input: {
           handRaised: false,
           kicked: false,
           muteRequested: false,
+          cameraOffRequested: false,
           joinedAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         };
@@ -310,6 +324,7 @@ export async function updateOwnPresence(
       | 'reactionAt'
       | 'breakoutRoom'
       | 'muteRequested'
+      | 'cameraOffRequested'
     >
   >
 ) {
@@ -340,7 +355,18 @@ export async function updateOwnPresence(
 export async function hostUpdateParticipant(
   roomId: string,
   targetUserId: string,
-  updates: Partial<Pick<RoomPresence, 'role' | 'kicked' | 'muteRequested' | 'breakoutRoom'>>
+  updates: Partial<
+    Pick<
+      RoomPresence,
+      | 'role'
+      | 'kicked'
+      | 'muteRequested'
+      | 'cameraOffRequested'
+      | 'micAllowed'
+      | 'cameraAllowed'
+      | 'breakoutRoom'
+    >
+  >
 ) {
   if (!canUseFirestore()) return;
   const path = `rooms/${roomId}/presence/${targetUserId}`;
@@ -596,7 +622,12 @@ export async function createPoll(
   creatorId: string,
   creatorName: string,
   question: string,
-  options: string[]
+  options: string[],
+  settings?: {
+    allowMultiple?: boolean;
+    isAnonymous?: boolean;
+    hideResultsUntilVoted?: boolean;
+  }
 ) {
   if (!canUseFirestore() || auth.currentUser?.uid !== creatorId) return;
   const pollId = makeDocId('poll');
@@ -612,6 +643,10 @@ export async function createPoll(
       question: question.trim().slice(0, 300),
       options: cleanOptions,
       votes: {},
+      voterNames: {},
+      allowMultiple: Boolean(settings?.allowMultiple),
+      isAnonymous: Boolean(settings?.isAnonymous),
+      hideResultsUntilVoted: Boolean(settings?.hideResultsUntilVoted),
       isClosed: false,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -624,15 +659,66 @@ export async function createPoll(
 export async function votePoll(
   roomId: string,
   pollId: string,
-  currentVotes: Record<string, number>,
+  currentVotes: Record<string, number | number[]>,
   userId: string,
-  optionIndex: number
+  optionIndex: number,
+  allowMultiple = false,
+  options?: {
+    voterName?: string;
+    currentVoterNames?: Record<string, string>;
+    isAnonymous?: boolean;
+  }
 ) {
+  if (!canUseFirestore()) return;
+  const path = `rooms/${roomId}/polls/${pollId}`;
+  const prev = currentVotes[userId];
+  let nextValue: number | number[];
+
+  if (allowMultiple) {
+    const prevList = Array.isArray(prev) ? prev : typeof prev === 'number' ? [prev] : [];
+    nextValue = prevList.includes(optionIndex)
+      ? prevList.filter((idx) => idx !== optionIndex)
+      : [...prevList, optionIndex].sort((a, b) => a - b);
+  } else {
+    nextValue = optionIndex;
+  }
+
+  const nextVotes: Record<string, number | number[]> = { ...currentVotes };
+  const removedVote = Array.isArray(nextValue) && nextValue.length === 0;
+  if (removedVote) {
+    delete nextVotes[userId];
+  } else {
+    nextVotes[userId] = nextValue;
+  }
+
+  const updatePayload: Record<string, unknown> = {
+    votes: nextVotes,
+    updatedAt: serverTimestamp(),
+  };
+
+  if (!options?.isAnonymous) {
+    const nextVoterNames: Record<string, string> = { ...(options?.currentVoterNames || {}) };
+    if (removedVote) {
+      delete nextVoterNames[userId];
+    } else if (options?.voterName?.trim()) {
+      nextVoterNames[userId] = options.voterName.trim().slice(0, 80);
+    }
+    updatePayload.voterNames = nextVoterNames;
+  }
+
+  try {
+    await updateDoc(doc(db, 'rooms', roomId, 'polls', pollId), updatePayload);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function closePoll(roomId: string, pollId: string, isClosed = true) {
   if (!canUseFirestore()) return;
   const path = `rooms/${roomId}/polls/${pollId}`;
   try {
     await updateDoc(doc(db, 'rooms', roomId, 'polls', pollId), {
-      votes: { ...currentVotes, [userId]: optionIndex },
+      isClosed,
       updatedAt: serverTimestamp(),
     });
   } catch (error) {
@@ -640,16 +726,13 @@ export async function votePoll(
   }
 }
 
-export async function closePoll(roomId: string, pollId: string) {
+export async function deletePoll(roomId: string, pollId: string) {
   if (!canUseFirestore()) return;
   const path = `rooms/${roomId}/polls/${pollId}`;
   try {
-    await updateDoc(doc(db, 'rooms', roomId, 'polls', pollId), {
-      isClosed: true,
-      updatedAt: serverTimestamp(),
-    });
+    await deleteDoc(doc(db, 'rooms', roomId, 'polls', pollId));
   } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
@@ -675,7 +758,7 @@ export function subscribePolls(roomId: string, onUpdate: (polls: RoomPoll[]) => 
   );
 }
 
-// Q&A
+// Q&A (Thumbs Up & Thumbs Down)
 export async function askQuestion(
   roomId: string,
   authorId: string,
@@ -694,6 +777,7 @@ export async function askQuestion(
       authorName: (authorName.trim() || 'Participant').slice(0, 80),
       text: text.trim().slice(0, 600),
       upvoterIds: [],
+      downvoterIds: [],
       answered: false,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -703,26 +787,46 @@ export async function askQuestion(
   }
 }
 
+export async function voteQuestion(
+  roomId: string,
+  questionId: string,
+  currentUpvoters: string[],
+  currentDownvoters: string[],
+  userId: string,
+  vote: 'up' | 'down'
+) {
+  if (!canUseFirestore()) return;
+  const path = `rooms/${roomId}/questions/${questionId}`;
+  const isUp = currentUpvoters.includes(userId);
+  const isDown = currentDownvoters.includes(userId);
+
+  let nextUp = currentUpvoters.filter((u) => u !== userId);
+  let nextDown = currentDownvoters.filter((u) => u !== userId);
+
+  if (vote === 'up' && !isUp) {
+    nextUp = [...nextUp, userId].slice(0, 50);
+  } else if (vote === 'down' && !isDown) {
+    nextDown = [...nextDown, userId].slice(0, 50);
+  }
+
+  try {
+    await updateDoc(doc(db, 'rooms', roomId, 'questions', questionId), {
+      upvoterIds: nextUp,
+      downvoterIds: nextDown,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function toggleUpvoteQuestion(
   roomId: string,
   questionId: string,
   currentUpvoters: string[],
   userId: string
 ) {
-  if (!canUseFirestore()) return;
-  const path = `rooms/${roomId}/questions/${questionId}`;
-  const exists = currentUpvoters.includes(userId);
-  const next = exists
-    ? currentUpvoters.filter((u) => u !== userId)
-    : [...currentUpvoters, userId].slice(0, 50);
-  try {
-    await updateDoc(doc(db, 'rooms', roomId, 'questions', questionId), {
-      upvoterIds: next,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
+  return voteQuestion(roomId, questionId, currentUpvoters, [], userId, 'up');
 }
 
 export async function markQuestionAnswered(roomId: string, questionId: string, answered: boolean) {
@@ -735,6 +839,16 @@ export async function markQuestionAnswered(roomId: string, questionId: string, a
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteQuestion(roomId: string, questionId: string) {
+  if (!canUseFirestore()) return;
+  const path = `rooms/${roomId}/questions/${questionId}`;
+  try {
+    await deleteDoc(doc(db, 'rooms', roomId, 'questions', questionId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
 
@@ -752,7 +866,216 @@ export function subscribeQuestions(roomId: string, onUpdate: (list: RoomQuestion
   return onSnapshot(
     q,
     (snap) => {
-      onUpdate(snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<RoomQuestion, 'id'>) })));
+      onUpdate(
+        snap.docs.map((d) => {
+          const data = d.data() as Omit<RoomQuestion, 'id'>;
+          return {
+            id: d.id,
+            ...data,
+            upvoterIds: Array.isArray(data.upvoterIds) ? data.upvoterIds : [],
+            downvoterIds: Array.isArray(data.downvoterIds) ? data.downvoterIds : [],
+          };
+        })
+      );
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+// Collaborative Meeting Notes
+export async function addRoomNote(
+  roomId: string,
+  authorId: string,
+  authorName: string,
+  category: RoomNoteCategory,
+  body: string
+) {
+  if (!canUseFirestore() || auth.currentUser?.uid !== authorId) return;
+  const cleanBody = body.trim().slice(0, 1500);
+  if (!cleanBody) return;
+  const noteId = makeDocId('note');
+  const path = `rooms/${roomId}/notes/${noteId}`;
+  try {
+    const roomSnap = await getDoc(doc(db, 'rooms', roomId));
+    if (!roomSnap.exists() || roomSnap.data()?.status !== 'active') return;
+    await setDoc(doc(db, 'rooms', roomId, 'notes', noteId), {
+      roomId,
+      authorId,
+      authorName: (authorName.trim() || 'Participant').slice(0, 80),
+      category,
+      body: cleanBody,
+      completed: false,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateRoomNote(roomId: string, noteId: string, body: string) {
+  if (!canUseFirestore()) return;
+  const cleanBody = body.trim().slice(0, 1500);
+  if (!cleanBody) return;
+  const path = `rooms/${roomId}/notes/${noteId}`;
+  try {
+    await updateDoc(doc(db, 'rooms', roomId, 'notes', noteId), {
+      body: cleanBody,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function toggleRoomNoteCompleted(roomId: string, noteId: string, completed: boolean) {
+  if (!canUseFirestore()) return;
+  const path = `rooms/${roomId}/notes/${noteId}`;
+  try {
+    await updateDoc(doc(db, 'rooms', roomId, 'notes', noteId), {
+      completed,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteRoomNote(roomId: string, noteId: string) {
+  if (!canUseFirestore()) return;
+  const path = `rooms/${roomId}/notes/${noteId}`;
+  try {
+    await deleteDoc(doc(db, 'rooms', roomId, 'notes', noteId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeRoomNotes(roomId: string, onUpdate: (notes: RoomNote[]) => void) {
+  if (!canUseFirestore()) {
+    onUpdate([]);
+    return () => {};
+  }
+  const path = `rooms/${roomId}/notes`;
+  const q = query(
+    collection(db, 'rooms', roomId, 'notes'),
+    where('roomId', '==', roomId),
+    orderBy('createdAt', 'desc')
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(
+        snap.docs.map((d) => {
+          const data = d.data() as {
+            roomId: string;
+            authorId: string;
+            authorName: string;
+            category: RoomNoteCategory;
+            body: string;
+            completed: boolean;
+            createdAt?: { toDate?: () => Date };
+          };
+          return {
+            id: d.id,
+            roomId: data.roomId,
+            authorId: data.authorId,
+            authorName: data.authorName,
+            category: data.category || 'note',
+            body: data.body,
+            completed: Boolean(data.completed),
+            createdAt: data.createdAt?.toDate ? data.createdAt.toDate() : new Date(),
+          };
+        })
+      );
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  );
+}
+
+// Host-Managed Breakout Rooms
+export async function createBreakoutRoom(
+  roomId: string,
+  creatorId: string,
+  name: string,
+  description = ''
+) {
+  if (!canUseFirestore() || auth.currentUser?.uid !== creatorId) return;
+  const cleanName = name.trim().slice(0, 80);
+  if (!cleanName) return;
+  const breakoutId = makeDocId('br');
+  const path = `rooms/${roomId}/breakout_rooms/${breakoutId}`;
+  try {
+    const roomSnap = await getDoc(doc(db, 'rooms', roomId));
+    if (!roomSnap.exists() || roomSnap.data()?.status !== 'active') return;
+    await setDoc(doc(db, 'rooms', roomId, 'breakout_rooms', breakoutId), {
+      roomId,
+      creatorId,
+      name: cleanName,
+      description: description.trim().slice(0, 200),
+      isOpen: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function updateBreakoutRoom(
+  roomId: string,
+  breakoutId: string,
+  updates: Partial<Pick<RoomBreakout, 'name' | 'description' | 'isOpen'>>
+) {
+  if (!canUseFirestore()) return;
+  const path = `rooms/${roomId}/breakout_rooms/${breakoutId}`;
+  try {
+    await updateDoc(doc(db, 'rooms', roomId, 'breakout_rooms', breakoutId), {
+      ...updates,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteBreakoutRoom(roomId: string, breakoutId: string) {
+  if (!canUseFirestore()) return;
+  const path = `rooms/${roomId}/breakout_rooms/${breakoutId}`;
+  try {
+    await deleteDoc(doc(db, 'rooms', roomId, 'breakout_rooms', breakoutId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeBreakoutRooms(
+  roomId: string,
+  onUpdate: (rooms: RoomBreakout[]) => void
+) {
+  if (!canUseFirestore()) {
+    onUpdate([]);
+    return () => {};
+  }
+  const path = `rooms/${roomId}/breakout_rooms`;
+  const q = query(
+    collection(db, 'rooms', roomId, 'breakout_rooms'),
+    where('roomId', '==', roomId),
+    orderBy('createdAt', 'asc')
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      onUpdate(
+        snap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<RoomBreakout, 'id'>),
+        }))
+      );
     },
     (error) => {
       handleFirestoreError(error, OperationType.LIST, path);

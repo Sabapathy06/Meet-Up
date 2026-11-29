@@ -428,7 +428,7 @@ function classifyDisplayMediaError(err: unknown): ScreenShareCaptureResult {
       stream: null,
       hasAudio: false,
       error:
-        'Screen capture is blocked by the embedded preview frame. Open MeetUp in a standalone browser tab to present your screen.',
+        'Screen capture is blocked by the embedded preview frame. Open Meet-Up in a standalone browser tab to present your screen.',
       cancelled: false,
     };
   }
@@ -446,7 +446,7 @@ function classifyDisplayMediaError(err: unknown): ScreenShareCaptureResult {
       stream: null,
       hasAudio: false,
       error:
-        'Screen sharing permission was blocked. Allow screen capture in your browser settings or open MeetUp in a standalone tab.',
+        'Screen sharing permission was blocked. Allow screen capture in your browser settings or open Meet-Up in a standalone tab.',
       cancelled: false,
     };
   }

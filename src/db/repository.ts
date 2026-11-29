@@ -15,12 +15,59 @@ import {
 } from './schema.ts';
 
 function generateMeetingCode(): string {
-  const letters = 'abcdefghjkmnpqrstuvwxyz';
+  // Exclude visually ambiguous letters (i, l, o, v) so typed codes are never misread
+  const letters = 'abcdefghjkmnpqrstuwxyz';
   const seg = (len: number) =>
     Array.from(crypto.randomBytes(len))
       .map((b) => letters[b % letters.length])
       .join('');
   return `${seg(3)}-${seg(4)}-${seg(3)}`;
+}
+
+export function extractNormalizedMeetingCode(raw: string): string {
+  // Strip invisible zero-width characters & normalize typographic dashes/whitespace
+  const cleaned = raw
+    .replace(/[\u200B-\u200D\uFEFF\u00A0]/g, ' ')
+    .replace(/[\u2010-\u2015\u2212]/g, '-')
+    .trim();
+  if (!cleaned) return '';
+
+  // 1. Extract ?join=<code> from a full or embedded URL (with or without protocol)
+  const joinQueryMatch = cleaned.match(/[?&]join=([a-zA-Z0-9_-]+)/i);
+  if (joinQueryMatch?.[1]) {
+    return joinQueryMatch[1].trim().toLowerCase();
+  }
+
+  // 2. Parse explicit URL if present
+  const urlMatch = cleaned.match(/https?:\/\/[^\s]+/i);
+  if (urlMatch?.[0]) {
+    try {
+      const u = new URL(urlMatch[0]);
+      const param = u.searchParams.get('join');
+      if (param) return param.trim().toLowerCase();
+      const segs = u.pathname.split('/').filter(Boolean);
+      if (segs.length > 0) return segs[segs.length - 1].trim().toLowerCase();
+    } catch {
+      // Fall through to pattern extraction
+    }
+  }
+
+  // 3. Extract explicit standard code pattern (e.g. "ID: abc-defg-hij" or "abc defg hij")
+  const dashedMatch = cleaned.match(/\b([a-zA-Z0-9]{3})[\s\-_]+([a-zA-Z0-9]{4})[\s\-_]+([a-zA-Z0-9]{3})\b/);
+  if (dashedMatch) {
+    return `${dashedMatch[1]}-${dashedMatch[2]}-${dashedMatch[3]}`.toLowerCase();
+  }
+
+  // 4. Strip common label prefixes like "Meeting ID:" or "ID:"
+  const withoutPrefix = cleaned.replace(/^(?:meeting\s*(?:id|code)|id|code)\s*[:#-]?\s*/i, '').trim();
+
+  // 5. If user typed 10 contiguous letters without hyphens (e.g. "abcdefgehij"), normalize to 3-4-3
+  const compact = withoutPrefix.replace(/[^a-zA-Z0-9-]/g, '').toLowerCase();
+  if (/^[a-z]{10}$/.test(compact)) {
+    return `${compact.slice(0, 3)}-${compact.slice(3, 7)}-${compact.slice(7, 10)}`;
+  }
+
+  return withoutPrefix.toLowerCase();
 }
 
 function normalizeProfile<T extends typeof profiles.$inferSelect>(row: T) {
@@ -40,7 +87,7 @@ export async function getOrCreateProfile(
   avatarUrl?: string | null
 ) {
   try {
-    const safeName = (fullName && fullName.trim()) || email.split('@')[0] || 'MeetUp User';
+    const safeName = (fullName && fullName.trim()) || email.split('@')[0] || 'Meet-Up User';
     const personalCode = generateMeetingCode();
 
     const [profile] = await db
@@ -407,8 +454,24 @@ export async function createMeeting(input: {
 
 export async function getMeetingByCode(code: string) {
   try {
-    const normalized = code.trim().toLowerCase();
-    const [row] = await db
+    const normalized = extractNormalizedMeetingCode(code);
+    if (!normalized) return null;
+    const compactAlnum = normalized.replace(/[^a-z0-9]/g, '');
+
+    const lookupConditions = [
+      sql`lower(${meetings.meetingCode}) = ${normalized}`,
+      sql`lower(${meetings.roomName}) = ${normalized}`,
+    ];
+    if (compactAlnum.length >= 6) {
+      lookupConditions.push(
+        sql`replace(lower(${meetings.meetingCode}), '-', '') = ${compactAlnum}`
+      );
+    }
+    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(normalized)) {
+      lookupConditions.push(eq(meetings.id, normalized));
+    }
+
+    const rows = await db
       .select({
         meeting: meetings,
         hostName: profiles.fullName,
@@ -416,9 +479,51 @@ export async function getMeetingByCode(code: string) {
       })
       .from(meetings)
       .innerJoin(profiles, eq(meetings.hostId, profiles.id))
-      .where(or(eq(meetings.meetingCode, normalized), eq(meetings.roomName, normalized)))
+      .where(or(...lookupConditions))
+      .orderBy(
+        sql`case when ${meetings.status} = 'active' then 0 when ${meetings.status} = 'scheduled' then 1 else 2 end`,
+        desc(meetings.createdAt)
+      )
       .limit(1);
-    return row ? { ...row.meeting, hostName: row.hostName, hostEmail: row.hostEmail } : null;
+
+    if (rows[0]) {
+      return { ...rows[0].meeting, hostName: rows[0].hostName, hostEmail: rows[0].hostEmail };
+    }
+
+    // Fallback: resolve a host's Personal Meeting Code even before they first clicked "Open Personal Room"
+    const personalConditions = [sql`lower(${profiles.personalMeetingCode}) = ${normalized}`];
+    if (compactAlnum.length >= 6) {
+      personalConditions.push(
+        sql`replace(lower(${profiles.personalMeetingCode}), '-', '') = ${compactAlnum}`
+      );
+    }
+    const [personalOwner] = await db
+      .select()
+      .from(profiles)
+      .where(or(...personalConditions))
+      .limit(1);
+
+    if (personalOwner) {
+      const ownerName =
+        (personalOwner.displayName && personalOwner.displayName.trim()) ||
+        personalOwner.fullName ||
+        'Meet-Up Host';
+      const createdPersonal = await createMeeting({
+        hostId: personalOwner.id,
+        title: `${ownerName}'s Personal Room`,
+        description: 'Always-ready personal meeting room',
+        meetingCode: personalOwner.personalMeetingCode,
+        isPrivate: false,
+        status: 'active',
+      });
+      return {
+        ...createdPersonal,
+        hostName: personalOwner.fullName,
+        hostEmail: personalOwner.email,
+      };
+    }
+
+    return null;
   } catch (error) {
     console.error('Database query failed (getMeetingByCode):', error);
     throw new Error('Failed to look up meeting.', { cause: error });
@@ -1137,6 +1242,70 @@ export async function createNotification(input: {
   } catch (error) {
     console.error('Database query failed (createNotification):', error);
     throw new Error('Failed to create notification.', { cause: error });
+  }
+}
+
+export async function syncPendingInvitationsToNotifications(
+  userId: string,
+  userEmail?: string | null
+) {
+  const normalizedEmail = (userEmail || '').trim().toLowerCase();
+  if (!normalizedEmail) return;
+  try {
+    const inviteRows = await db
+      .select({
+        invitationId: invitations.id,
+        meetingId: invitations.meetingId,
+        createdAt: invitations.createdAt,
+        meetingTitle: meetings.title,
+        meetingCode: meetings.meetingCode,
+        senderName: profiles.fullName,
+      })
+      .from(invitations)
+      .innerJoin(meetings, eq(invitations.meetingId, meetings.id))
+      .leftJoin(profiles, eq(invitations.senderId, profiles.id))
+      .where(sql`lower(${invitations.recipientEmail}) = ${normalizedEmail}`)
+      .orderBy(desc(invitations.createdAt))
+      .limit(20);
+
+    if (inviteRows.length === 0) return;
+
+    const existingNotifs = await db
+      .select({
+        message: notifications.message,
+        notificationType: notifications.notificationType,
+      })
+      .from(notifications)
+      .where(eq(notifications.userId, userId))
+      .orderBy(desc(notifications.createdAt))
+      .limit(60);
+
+    const existingInviteCodes = new Set<string>();
+    for (const n of existingNotifs) {
+      if (n.notificationType !== 'invite') continue;
+      const m = n.message.match(/ID:\s*([a-z0-9-]{6,24})/i);
+      if (m?.[1]) {
+        existingInviteCodes.add(m[1].toLowerCase());
+      }
+    }
+
+    const seenNewCodes = new Set<string>();
+    for (const inv of inviteRows) {
+      const codeLower = (inv.meetingCode || '').toLowerCase();
+      if (!codeLower || existingInviteCodes.has(codeLower) || seenNewCodes.has(codeLower)) {
+        continue;
+      }
+      seenNewCodes.add(codeLower);
+      const sender = inv.senderName?.trim() || 'A Meet-Up host';
+      await db.insert(notifications).values({
+        userId,
+        title: `Meeting invite: ${inv.meetingTitle}`,
+        message: `${sender} invited you to join "${inv.meetingTitle}" (ID: ${inv.meetingCode}).`,
+        notificationType: 'invite',
+      });
+    }
+  } catch (error) {
+    console.warn('Non-fatal invitation-to-notification sync warning:', error);
   }
 }
 

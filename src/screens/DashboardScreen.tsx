@@ -40,7 +40,7 @@ export function DashboardScreen({
   onEnterLobby,
   onQuickJoinCode,
 }: DashboardScreenProps) {
-  const { profile, settings, firebaseUser, pushToast } = useApp();
+  const { profile, settings, firebaseUser, pushToast, t } = useApp();
   const [schedules, setSchedules] = useState<ScheduledMeetingRecord[]>([]);
   const [history, setHistory] = useState<MeetingHistoryRecord[]>([]);
   const [recentMeetings, setRecentMeetings] = useState<MeetingRecord[]>([]);
@@ -190,7 +190,7 @@ export function DashboardScreen({
             })}
           </p>
           <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0f2350] dark:text-white tracking-tight">
-            Welcome back, {displayName.split(' ')[0]}
+            {t('dashboard.welcomeBack', { name: displayName.split(' ')[0] })}
           </h2>
           {!loading && !loadError && (
             <p className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">
@@ -248,10 +248,10 @@ export function DashboardScreen({
               )}
             </div>
             <h3 className="font-display text-base font-semibold mb-1">
-              {startingInstant ? 'Launching Room...' : 'New Instant Meeting'}
+              {startingInstant ? t('dashboard.launchingRoom') : t('dashboard.newInstantMeeting')}
             </h3>
             <p className="text-xs text-blue-50/90 leading-relaxed">
-              Start an HD call right now and copy an invite link in seconds.
+              {t('dashboard.newInstantDesc')}
             </p>
           </button>
           <button
@@ -259,7 +259,7 @@ export function DashboardScreen({
             onClick={() => onNavigate('new-meeting')}
             className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-100 hover:text-white transition-colors w-fit cursor-pointer"
           >
-            Custom room options
+            {t('dashboard.customRoomOptions')}
             <ArrowRight className="h-3 w-3" />
           </button>
         </div>
@@ -275,14 +275,14 @@ export function DashboardScreen({
               <KeyRound className="h-5 w-5" />
             </div>
             <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white mb-1">
-              Join Meeting
+              {t('dashboard.joinMeeting')}
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              Enter a meeting code or paste a full MeetUp invite URL.
+              {t('dashboard.joinMeetingDesc')}
             </p>
           </div>
           <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff]">
-            Enter code or link
+            {t('dashboard.enterCodeOrLink')}
             <ArrowRight className="h-3.5 w-3.5" />
           </span>
         </button>
@@ -298,14 +298,14 @@ export function DashboardScreen({
               <Calendar className="h-5 w-5" />
             </div>
             <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white mb-1">
-              Schedule Meeting
+              {t('dashboard.scheduleMeeting')}
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              Pick a timezone, configure passcodes, and email calendar invites.
+              {t('dashboard.scheduleMeetingDesc')}
             </p>
           </div>
           <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff]">
-            Open scheduler
+            {t('dashboard.openScheduler')}
             <ArrowRight className="h-3.5 w-3.5" />
           </span>
         </button>
@@ -326,15 +326,15 @@ export function DashboardScreen({
               )}
             </div>
             <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white mb-1">
-              {startingPersonal ? 'Opening Room...' : 'Personal Room'}
+              {startingPersonal ? t('dashboard.openingRoom') : t('dashboard.personalRoom')}
             </h3>
             <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              Your permanent room ID:{' '}
+              {t('dashboard.personalRoomId')}{' '}
               <span className="font-mono text-[#2563eb] dark:text-[#b4c5ff]">{personalCode}</span>
             </p>
           </div>
           <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff]">
-            Start personal room
+            {t('dashboard.startPersonalRoom')}
             <Play className="h-3.5 w-3.5" />
           </span>
         </button>
@@ -352,8 +352,8 @@ export function DashboardScreen({
               type="text"
               value={quickCode}
               onChange={(e) => setQuickCode(e.target.value)}
-              placeholder="Paste meeting code (abc-defg-hij) or invite link..."
-              aria-label="Meeting code or invite link"
+              placeholder={t('dashboard.quickJoinPlaceholder')}
+              aria-label={t('meeting.meetingIdOrLink')}
               className="flex-1 min-w-0 bg-transparent text-xs font-mono text-[#0f2350] dark:text-white placeholder:font-sans placeholder:text-slate-400 focus:outline-none"
             />
           </div>
@@ -361,7 +361,7 @@ export function DashboardScreen({
             type="submit"
             className="rounded-full bg-[#0f2350] dark:bg-white text-white dark:text-slate-900 px-4 py-2 text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
           >
-            Join Now
+            {t('dashboard.joinNow')}
           </button>
         </form>
 
@@ -370,7 +370,7 @@ export function DashboardScreen({
             <Link2 className="h-4 w-4 text-[#2563eb] dark:text-[#b4c5ff] shrink-0" />
             <div className="min-w-0">
               <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                Personal Meeting Link
+                {t('dashboard.personalMeetingLink')}
               </p>
               <p className="font-mono text-xs font-medium text-[#0f2350] dark:text-white truncate">
                 {personalLink}
@@ -388,7 +388,7 @@ export function DashboardScreen({
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
-              {copiedPersonal ? 'Copied' : 'Copy'}
+              {copiedPersonal ? t('dashboard.copied') : t('dashboard.copy')}
             </button>
             <button
               type="button"
@@ -397,7 +397,7 @@ export function DashboardScreen({
               className="inline-flex items-center gap-1.5 rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Play className="h-3.5 w-3.5" />
-              Start
+              {t('dashboard.start')}
             </button>
           </div>
         </div>
@@ -408,7 +408,7 @@ export function DashboardScreen({
         <section className="lg:col-span-7 rounded-2xl surface-card overflow-hidden">
           <div className="flex items-center justify-between px-6 py-4 border-b border-[#0f2350]/8 dark:border-white/8">
             <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
-              Upcoming Meetings
+              {t('dashboard.upcomingMeetings')}
             </h3>
             <button
               type="button"
@@ -416,7 +416,7 @@ export function DashboardScreen({
               className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" />
-              Schedule
+              {t('nav.schedule')}
             </button>
           </div>
 
@@ -443,7 +443,7 @@ export function DashboardScreen({
                 onClick={() => onNavigate('schedule')}
                 className="rounded-full bg-[#2563eb] px-4 py-2 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-[#1d4ed8] transition-colors cursor-pointer"
               >
-                Schedule Meeting
+                {t('dashboard.scheduleMeeting')}
               </button>
             </div>
           ) : (
@@ -500,14 +500,14 @@ export function DashboardScreen({
         <section className="lg:col-span-5 rounded-2xl surface-card overflow-hidden">
           <div className="flex items-center justify-between px-6 py-4 border-b border-[#0f2350]/8 dark:border-white/8">
             <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
-              Recent Meetings
+              {t('dashboard.recentMeetings')}
             </h3>
             <button
               type="button"
               onClick={() => onNavigate('history')}
               className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
             >
-              View history
+              {t('dashboard.viewAll')}
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>

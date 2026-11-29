@@ -5,6 +5,8 @@ import {
   EncodedFileOutput,
   EncodedFileType,
   RoomServiceClient,
+  TrackSource,
+  TrackType,
   WebhookReceiver,
   type WebhookEvent,
 } from 'livekit-server-sdk';
@@ -51,7 +53,7 @@ export function getIntegrationsStatus() {
   const resendConfigured = Boolean(process.env.RESEND_API_KEY);
   const geminiConfigured = Boolean(process.env.GEMINI_API_KEY);
 
-  const resendFrom = process.env.RESEND_FROM_EMAIL || 'MeetUp <onboarding@resend.dev>';
+  const resendFrom = process.env.RESEND_FROM_EMAIL || 'Meet-Up <onboarding@resend.dev>';
   const resendTestingDomain = /@resend\.dev>?$/i.test(resendFrom.trim());
 
   return {
@@ -130,6 +132,45 @@ export async function removeLiveKitParticipant(roomName: string, identity: strin
   const client = new RoomServiceClient(httpUrl, apiKey, apiSecret);
   await client.removeParticipant(roomName, identity);
   return true;
+}
+
+export async function muteLiveKitParticipantTrack(
+  roomName: string,
+  identity: string,
+  kind: 'audio' | 'video'
+): Promise<{ mutedCount: number }> {
+  const httpUrl = getLiveKitHttpUrl();
+  const apiKey = process.env.LIVEKIT_API_KEY;
+  const apiSecret = process.env.LIVEKIT_API_SECRET;
+  if (!httpUrl || !apiKey || !apiSecret) return { mutedCount: 0 };
+
+  try {
+    const client = new RoomServiceClient(httpUrl, apiKey, apiSecret);
+    const participant = await client.getParticipant(roomName, identity);
+    const tracks = participant.tracks || [];
+    let mutedCount = 0;
+
+    for (const track of tracks) {
+      if (!track.sid || track.muted) continue;
+      const isMatch =
+        kind === 'audio'
+          ? track.source === TrackSource.MICROPHONE || track.type === TrackType.AUDIO
+          : track.source === TrackSource.CAMERA ||
+            (track.type === TrackType.VIDEO && track.source !== TrackSource.SCREEN_SHARE);
+      if (isMatch) {
+        try {
+          await client.mutePublishedTrack(roomName, identity, track.sid, true);
+          mutedCount += 1;
+        } catch {
+          // Track may already have been unpublished while muting
+        }
+      }
+    }
+
+    return { mutedCount };
+  } catch {
+    return { mutedCount: 0 };
+  }
 }
 
 export interface LiveKitServerParticipantDetail {
@@ -238,11 +279,11 @@ export function buildInviteMailtoUrl(input: {
   scheduledAt?: string;
   description?: string;
 }): string {
-  const subject = `MeetUp Invitation: ${input.meetingTitle}`;
+  const subject = `Meet-Up Invitation: ${input.meetingTitle}`;
   const bodyLines = [
     `Hi,`,
     ``,
-    `${input.senderName} invited you to join "${input.meetingTitle}" on MeetUp.`,
+    `${input.senderName} invited you to join "${input.meetingTitle}" on Meet-Up.`,
     input.scheduledAt ? `When: ${input.scheduledAt}` : '',
     input.description ? `Agenda: ${input.description}` : '',
     ``,
@@ -271,12 +312,12 @@ export async function sendMeetingInvitationEmail(input: {
       testingDomainRestricted: false,
       joinUrl: input.joinUrl,
       mailtoUrl,
-      note: 'Email service (RESEND_API_KEY) is not configured. Use Open Email App or Copy Link to share.',
+      note: 'Open Email App to send.',
     };
   }
 
   const resend = new Resend(apiKey);
-  const from = process.env.RESEND_FROM_EMAIL || 'MeetUp <onboarding@resend.dev>';
+  const from = process.env.RESEND_FROM_EMAIL || 'Meet-Up <onboarding@resend.dev>';
   const safeTitle = escapeHtml(input.meetingTitle);
   const safeSender = escapeHtml(input.senderName);
   const safeDesc = escapeHtml(input.description || '');
@@ -286,7 +327,7 @@ export async function sendMeetingInvitationEmail(input: {
 
   const html = `
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; background: #0b1326; color: #dae2fd; border-radius: 16px;">
-      <h2 style="margin: 0 0 8px; color: #ffffff;">MeetUp Invitation</h2>
+      <h2 style="margin: 0 0 8px; color: #ffffff;">Meet-Up Invitation</h2>
       <p style="margin: 0 0 16px; color: #c3c6d7;">${safeSender} invited you to join <strong>${safeTitle}</strong>.</p>
       ${safeScheduled ? `<p style="margin: 0 0 12px; color: #b4c5ff;"><strong>When:</strong> ${safeScheduled}</p>` : ''}
       ${safeDesc ? `<p style="margin: 0 0 16px; color: #c3c6d7;">${safeDesc}</p>` : ''}
@@ -300,14 +341,14 @@ export async function sendMeetingInvitationEmail(input: {
     const result = await resend.emails.send({
       from,
       to: [input.to],
-      subject: `MeetUp Invite: ${input.meetingTitle.replace(/[\r\n]+/g, ' ').slice(0, 140)}`,
+      subject: `Meet-Up Invite: ${input.meetingTitle.replace(/[\r\n]+/g, ' ').slice(0, 140)}`,
       html,
     });
     if (result && typeof result === 'object' && 'error' in result && result.error) {
       const errMsg =
         typeof (result.error as { message?: string }).message === 'string'
           ? (result.error as { message: string }).message
-          : 'Resend rejected delivery on the testing domain.';
+          : 'Email delivery restricted.';
       const isTestingRestriction =
         /testing emails|verify a domain|onboarding@resend\.dev/i.test(errMsg) ||
         /@resend\.dev>?$/i.test(from.trim());
@@ -318,9 +359,7 @@ export async function sendMeetingInvitationEmail(input: {
         testingDomainRestricted: isTestingRestriction,
         joinUrl: input.joinUrl,
         mailtoUrl,
-        note: isTestingRestriction
-          ? 'Resend is using its testing sender (onboarding@resend.dev), which only delivers to your own Resend account email. Verify a domain in Resend (RESEND_FROM_EMAIL) or click Open Email App below to send right away.'
-          : `Email could not be delivered via Resend (${errMsg}).`,
+        note: 'Open Email App to send.',
       };
     }
     return {
@@ -329,7 +368,7 @@ export async function sendMeetingInvitationEmail(input: {
       testingDomainRestricted: false,
       joinUrl: input.joinUrl,
       mailtoUrl,
-      note: `Email invitation sent to ${input.to} via Resend.`,
+      note: 'Email sent.',
     };
   } catch (error) {
     console.error('Resend email delivery error:', error);
@@ -339,7 +378,7 @@ export async function sendMeetingInvitationEmail(input: {
       testingDomainRestricted: /@resend\.dev>?$/i.test(from.trim()),
       joinUrl: input.joinUrl,
       mailtoUrl,
-      note: 'Email delivery failed on the current sender configuration. Use Open Email App or Copy Link below.',
+      note: 'Open Email App to send.',
     };
   }
 }

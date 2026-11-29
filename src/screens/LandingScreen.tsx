@@ -94,7 +94,7 @@ export function LandingScreen({
           <div className="flex items-center shrink-0">
             <button
               type="button"
-              onClick={handleStartMeeting}
+              onClick={() => onNavigate(isAuthenticated ? 'dashboard' : 'login')}
               className="rounded-full bg-[#2563eb] px-5 py-2.5 text-sm font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-[#1d4ed8] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#2563eb]"
             >
               {isAuthenticated ? 'Open Workspace' : 'Start Meeting'}
@@ -174,7 +174,7 @@ export function LandingScreen({
               <div className="relative h-full min-h-[320px] lg:min-h-[440px] w-full overflow-hidden rounded-2xl border border-[#0f2350]/10 dark:border-white/10 bg-[#131b2e] shadow-xl shadow-[#0f2350]/12 dark:shadow-none">
                 <img
                   src={HERO_CONFERENCE_IMAGE}
-                  alt="MeetUp executive collaboration studio"
+                  alt="Meet-Up executive collaboration studio"
                   referrerPolicy="no-referrer"
                   className="h-full w-full object-cover"
                 />
@@ -403,7 +403,7 @@ export function LandingScreen({
             </button>
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            © {new Date().getFullYear()} MeetUp
+            © {new Date().getFullYear()} Meet-Up
           </p>
         </div>
       </footer>

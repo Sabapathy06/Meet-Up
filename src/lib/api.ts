@@ -288,14 +288,38 @@ export const api = {
       isScreenSharing?: boolean;
     }
   ) =>
-    requestJson<{ ok: boolean; serverTime: number }>(
-      `/api/meetings/${encodeURIComponent(meetingId)}/heartbeat`,
-      { method: 'POST', body: JSON.stringify(state || {}) }
-    ),
+    requestJson<{
+      ok: boolean;
+      serverTime: number;
+      myMediaControl?: {
+        micAllowed: boolean;
+        cameraAllowed: boolean;
+        muteSeq: number;
+        cameraOffSeq: number;
+        updatedAt: number;
+      };
+    }>(`/api/meetings/${encodeURIComponent(meetingId)}/heartbeat`, {
+      method: 'POST',
+      body: JSON.stringify(state || {}),
+    }),
 
   getActiveSessions: (meetingId: string) =>
     requestJson<{
       hostId?: string;
+      roomSettings?: {
+        isLocked: boolean;
+        isPrivate: boolean;
+        allowChat: boolean;
+        allowScreenShare: boolean;
+        status: string;
+      };
+      myMediaControl?: {
+        micAllowed: boolean;
+        cameraAllowed: boolean;
+        muteSeq: number;
+        cameraOffSeq: number;
+        updatedAt: number;
+      };
       activeUserIds: string[];
       livekitParticipantIds: string[] | null;
       participants: Array<{
@@ -307,9 +331,35 @@ export const api = {
         isMuted: boolean;
         cameraEnabled: boolean;
         isScreenSharing: boolean;
+        micAllowed?: boolean;
+        cameraAllowed?: boolean;
       }>;
       source: 'livekit' | 'heartbeat';
     }>(`/api/meetings/${encodeURIComponent(meetingId)}/active-sessions`),
+
+  controlParticipantMedia: (
+    meetingId: string,
+    body: {
+      targetUserId: string;
+      micAllowed?: boolean;
+      cameraAllowed?: boolean;
+      muteNow?: boolean;
+      turnOffCameraNow?: boolean;
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      control: {
+        micAllowed: boolean;
+        cameraAllowed: boolean;
+        muteSeq: number;
+        cameraOffSeq: number;
+        updatedAt: number;
+      };
+    }>(`/api/meetings/${encodeURIComponent(meetingId)}/participant-media-control`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   updateMeeting: (
     meetingId: string,

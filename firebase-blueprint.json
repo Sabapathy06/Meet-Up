@@ -2,7 +2,7 @@
   "entities": {
     "Room": {
       "title": "Meeting Room",
-      "description": "Real-time state for an active ConnectMeet video conference room.",
+      "description": "Real-time state for an active Meet-Up video conference room.",
       "type": "object",
       "properties": {
         "roomId": { "type": "string", "minLength": 3, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -19,7 +19,7 @@
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["roomId", "meetingCode", "title", "hostId", "coHostIds", "status", "isLocked", "isPrivate", "allowChat", "allowScreenShare", "createdAt", "updatedAt"]
+      "required": ["roomId", "meetingCode", "title", "hostId", "coHostIds", "status", "isLocked", "allowChat", "allowScreenShare", "createdAt", "updatedAt"]
     },
     "Presence": {
       "title": "Room Participant Presence",
@@ -40,6 +40,9 @@
         "breakoutRoom": { "type": "string", "maxLength": 64 },
         "kicked": { "type": "boolean" },
         "muteRequested": { "type": "boolean" },
+        "cameraOffRequested": { "type": "boolean" },
+        "micAllowed": { "type": "boolean" },
+        "cameraAllowed": { "type": "boolean" },
         "joinedAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -80,7 +83,11 @@
         "creatorName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "question": { "type": "string", "minLength": 1, "maxLength": 300 },
         "options": { "type": "array", "description": "2 to 6 poll option strings." },
-        "votes": { "type": "object", "description": "Map of userId to option index." },
+        "votes": { "type": "object", "description": "Map of userId to option index or array of selected option indices." },
+        "voterNames": { "type": "object", "description": "Map of userId to voter display name for non-anonymous polls." },
+        "allowMultiple": { "type": "boolean" },
+        "isAnonymous": { "type": "boolean" },
+        "hideResultsUntilVoted": { "type": "boolean" },
         "isClosed": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -89,22 +96,54 @@
     },
     "Question": {
       "title": "Meeting Q&A Item",
-      "description": "Audience Q&A question with upvotes and answered status.",
+      "description": "Audience Q&A question with thumbs-up, thumbs-down, and answered status.",
       "type": "object",
       "properties": {
         "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
         "text": { "type": "string", "minLength": 1, "maxLength": 600 },
         "upvoterIds": { "type": "array", "description": "Bounded list of up to 50 upvoter UIDs." },
+        "downvoterIds": { "type": "array", "description": "Bounded list of up to 50 downvoter UIDs." },
         "answered": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["authorId", "authorName", "text", "upvoterIds", "answered", "createdAt", "updatedAt"]
     },
+    "RoomNote": {
+      "title": "Collaborative Meeting Note",
+      "description": "Shared real-time meeting note synced across participants.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "category": { "type": "string", "enum": ["note", "action", "decision", "followup"] },
+        "body": { "type": "string", "minLength": 1, "maxLength": 1500 },
+        "completed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "authorId", "authorName", "category", "body", "completed", "createdAt", "updatedAt"]
+    },
+    "BreakoutRoom": {
+      "title": "Host-Managed Breakout Room",
+      "description": "Breakout session created and managed exclusively by the meeting host or co-hosts.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "creatorId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 200 },
+        "isOpen": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "creatorId", "name", "description", "isOpen", "createdAt", "updatedAt"]
+    },
     "WhiteboardStroke": {
       "title": "Collaborative Whiteboard Stroke",
-      "description": "Vector drawing stroke synced across all room participants.",
+      "description": "Legacy vector drawing stroke synced across all room participants.",
       "type": "object",
       "properties": {
         "authorId": { "type": "string", "minLength": 1, "maxLength": 128 },
@@ -170,11 +209,19 @@
     },
     "/rooms/{roomId}/questions/{questionId}": {
       "schema": { "$ref": "#/entities/Question" },
-      "description": "Live Q&A items."
+      "description": "Live Q&A items with thumbs-up and thumbs-down voting."
+    },
+    "/rooms/{roomId}/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/RoomNote" },
+      "description": "Collaborative meeting notes, decisions, and action items."
+    },
+    "/rooms/{roomId}/breakout_rooms/{breakoutId}": {
+      "schema": { "$ref": "#/entities/BreakoutRoom" },
+      "description": "Host-created and host-managed breakout rooms."
     },
     "/rooms/{roomId}/whiteboard/{strokeId}": {
       "schema": { "$ref": "#/entities/WhiteboardStroke" },
-      "description": "Collaborative whiteboard strokes."
+      "description": "Legacy collaborative whiteboard strokes."
     },
     "/rooms/{roomId}/signals/{signalId}": {
       "schema": { "$ref": "#/entities/WebRtcSignal" },

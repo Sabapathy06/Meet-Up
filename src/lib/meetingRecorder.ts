@@ -1,5 +1,5 @@
 /**
- * MeetUp Built-In Browser Session Recorder
+ * Meet-Up Built-In Browser Session Recorder
  * Composites the active screen share or live participant video grid onto a 1280x720 canvas
  * and mixes local microphone + remote participant + remote screen audio tracks via WebAudio
  * into a standard MediaRecorder WebM/MP4 video recording.
@@ -543,7 +543,7 @@ export class MeetingSessionRecorder {
         this.drawLabelBadge(x + 12, y + cellH - 38, src.label);
       });
     } else {
-      this.drawTilePlaceholder(pad, stageY, stageW, stageH, snap.meetingTitle || 'MeetUp');
+      this.drawTilePlaceholder(pad, stageY, stageW, stageH, snap.meetingTitle || 'Meet-Up');
     }
 
     // Subtle top recording bar metadata
@@ -566,6 +566,6 @@ export class MeetingSessionRecorder {
     ctx.fillStyle = '#94a3b8';
     ctx.font = '500 13px monospace';
     ctx.textAlign = 'right';
-    ctx.fillText(`MeetUp  ·  ${snap.meetingCode}`, CANVAS_W - 20, headerH / 2);
+    ctx.fillText(`Meet-Up  ·  ${snap.meetingCode}`, CANVAS_W - 20, headerH / 2);
   }
 }

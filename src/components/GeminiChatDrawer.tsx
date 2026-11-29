@@ -48,7 +48,7 @@ const STARTER_PROMPTS: Record<RolePreset, string[]> = {
     'Write an action-item checklist template for weekly standups',
   ],
   tech_support: [
-    'How do I share a browser tab with audio in MeetUp?',
+    'How do I share a browser tab with audio in Meet-Up?',
     'Checklist to test camera and mic before an important call',
     'Best practices for presenting video smoothly on screen share',
   ],
@@ -131,7 +131,7 @@ export function GeminiChatDrawer({ open, onClose }: GeminiChatDrawerProps) {
       };
       setMessages((prev) => [...prev, modelTurn]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to reach MeetUp Assistant.');
+      setError(err instanceof Error ? err.message : 'Unable to reach Meet-Up Assistant.');
     } finally {
       setSending(false);
     }
@@ -152,7 +152,7 @@ export function GeminiChatDrawer({ open, onClose }: GeminiChatDrawerProps) {
       />
 
       <aside
-        aria-label="MeetUp AI Assistant"
+        aria-label="Meet-Up AI Assistant"
         className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-[#0f2350]/10 dark:border-white/10 bg-white dark:bg-[#0e162a] text-[#0f2350] dark:text-[#dae2fd] shadow-2xl"
       >
         {/* Header */}
@@ -163,7 +163,7 @@ export function GeminiChatDrawer({ open, onClose }: GeminiChatDrawerProps) {
             </div>
             <div className="min-w-0">
               <h2 className="font-display text-sm font-bold text-[#0f2350] dark:text-white truncate">
-                MeetUp Assistant
+                Meet-Up Assistant
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                 {activeRole.label}
@@ -339,7 +339,7 @@ export function GeminiChatDrawer({ open, onClose }: GeminiChatDrawerProps) {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Ask MeetUp Assistant anything..."
+              placeholder="Ask Meet-Up Assistant anything..."
               className="flex-1 resize-none bg-transparent px-2 py-1 text-sm text-[#0f2350] dark:text-white placeholder:text-slate-400 focus:outline-none max-h-32"
             />
             <button

@@ -121,13 +121,14 @@ function ToastContainer() {
 }
 
 function ConnectMeetRouter() {
-  const { firebaseUser, authLoading, pushToast } = useApp();
+  const { firebaseUser, authLoading, pushToast, t } = useApp();
   const [screen, setScreen] = useState<AppScreen>('landing');
   const [pendingJoinCode, setPendingJoinCode] = useState<string>('');
   const [refreshLeaveNotice, setRefreshLeaveNotice] = useState<{ title?: string } | null>(null);
   const [lobbyMeeting, setLobbyMeeting] = useState<MeetingRecord | null>(null);
   const [lobbyPasscode, setLobbyPasscode] = useState<string>('');
   const [activeJoinConfig, setActiveJoinConfig] = useState<LobbyJoinConfig | null>(null);
+  const [isCallMinimized, setIsCallMinimized] = useState(false);
   const [endedSummary, setEndedSummary] = useState<EndedMeetingSummary | null>(null);
 
   // Detect post-refresh leave flag first (prevent auto-rejoining previous meeting) or ?join=<code> deep link
@@ -245,6 +246,7 @@ function ConnectMeetRouter() {
           onBack={() => setScreen('dashboard')}
           onJoinReady={(config) => {
             setActiveJoinConfig(config);
+            setIsCallMinimized(false);
             setScreen('active-meeting');
           }}
         />
@@ -252,20 +254,8 @@ function ConnectMeetRouter() {
     );
   }
 
-  if (screen === 'active-meeting' && activeJoinConfig) {
-    return (
-      <Suspense fallback={<ScreenLoadingFallback fullScreen />}>
-        <ActiveMeetingScreen
-          joinConfig={activeJoinConfig}
-          onMeetingEnded={(summary) => {
-            setActiveJoinConfig(null);
-            setEndedSummary(summary);
-            setScreen('meeting-ended');
-          }}
-        />
-      </Suspense>
-    );
-  }
+  const showFullScreenMeeting =
+    screen === 'active-meeting' && Boolean(activeJoinConfig) && !isCallMinimized;
 
   if (screen === 'meeting-ended' && endedSummary) {
     return (
@@ -287,13 +277,13 @@ function ConnectMeetRouter() {
 
   // Authenticated Workspace Shell (Dashboard, New Meeting, Join, Schedule, History, Recordings, Settings)
   const screenTitles: Record<string, string> = {
-    dashboard: 'Dashboard',
-    'new-meeting': 'New Meeting',
-    'join-meeting': 'Join Meeting',
-    schedule: 'Meeting Schedule',
-    history: 'Meeting History',
-    recordings: 'Cloud Recordings',
-    settings: 'Account & Preferences',
+    dashboard: t('title.dashboard'),
+    'new-meeting': t('title.newMeeting'),
+    'join-meeting': t('title.joinMeeting'),
+    schedule: t('title.schedule'),
+    history: t('title.history'),
+    recordings: t('title.recordings'),
+    settings: t('title.settings'),
   };
 
   const handleSignedOut = () => {
@@ -301,44 +291,77 @@ function ConnectMeetRouter() {
     setLobbyMeeting(null);
     setLobbyPasscode('');
     setActiveJoinConfig(null);
+    setIsCallMinimized(false);
     setEndedSummary(null);
     setScreen('login');
   };
 
   return (
-    <WorkspaceLayout
-      activeScreen={screen}
-      title={screenTitles[screen] || 'MeetUp'}
-      onNavigate={navigate}
-      onQuickJoinCode={handleQuickJoinCode}
-      onSignedOut={handleSignedOut}
-    >
-      <Suspense fallback={<ScreenLoadingFallback />}>
-        {screen === 'dashboard' && (
-          <DashboardScreen
-            onNavigate={navigate}
-            onEnterLobby={handleEnterLobby}
-            onQuickJoinCode={handleQuickJoinCode}
-          />
-        )}
-        {screen === 'new-meeting' && (
-          <NewMeetingScreen onNavigate={navigate} onEnterLobby={handleEnterLobby} />
-        )}
-        {screen === 'join-meeting' && (
-          <JoinMeetingScreen
-            initialCode={pendingJoinCode}
-            onEnterLobby={(m, pass) => {
-              setPendingJoinCode('');
-              handleEnterLobby(m, pass);
+    <>
+      {!showFullScreenMeeting && (
+        <WorkspaceLayout
+          activeScreen={screen}
+          title={screenTitles[screen] || 'Meet-Up'}
+          onNavigate={navigate}
+          onQuickJoinCode={handleQuickJoinCode}
+          onSignedOut={handleSignedOut}
+        >
+          <Suspense fallback={<ScreenLoadingFallback />}>
+            {screen === 'dashboard' && (
+              <DashboardScreen
+                onNavigate={navigate}
+                onEnterLobby={handleEnterLobby}
+                onQuickJoinCode={handleQuickJoinCode}
+              />
+            )}
+            {screen === 'new-meeting' && (
+              <NewMeetingScreen onNavigate={navigate} onEnterLobby={handleEnterLobby} />
+            )}
+            {screen === 'join-meeting' && (
+              <JoinMeetingScreen
+                initialCode={pendingJoinCode}
+                onEnterLobby={(m, pass) => {
+                  setPendingJoinCode('');
+                  handleEnterLobby(m, pass);
+                }}
+              />
+            )}
+            {screen === 'schedule' && <ScheduleScreen onEnterLobby={handleEnterLobby} />}
+            {screen === 'history' && <HistoryScreen onEnterLobby={handleEnterLobby} />}
+            {screen === 'recordings' && <RecordingsScreen />}
+            {screen === 'settings' && (
+              <SettingsScreen
+                onSignedOut={handleSignedOut}
+                onQuickJoinCode={handleQuickJoinCode}
+              />
+            )}
+          </Suspense>
+        </WorkspaceLayout>
+      )}
+      {activeJoinConfig && (
+        <Suspense fallback={<ScreenLoadingFallback fullScreen={!isCallMinimized} />}>
+          <ActiveMeetingScreen
+            key={activeJoinConfig.meeting.id}
+            joinConfig={activeJoinConfig}
+            isMinimized={isCallMinimized}
+            onMinimizedChange={(minimized) => {
+              setIsCallMinimized(minimized);
+              if (minimized && screen === 'active-meeting') {
+                setScreen('dashboard');
+              } else if (!minimized) {
+                setScreen('active-meeting');
+              }
+            }}
+            onMeetingEnded={(summary) => {
+              setActiveJoinConfig(null);
+              setIsCallMinimized(false);
+              setEndedSummary(summary);
+              setScreen('meeting-ended');
             }}
           />
-        )}
-        {screen === 'schedule' && <ScheduleScreen onEnterLobby={handleEnterLobby} />}
-        {screen === 'history' && <HistoryScreen onEnterLobby={handleEnterLobby} />}
-        {screen === 'recordings' && <RecordingsScreen />}
-        {screen === 'settings' && <SettingsScreen onSignedOut={handleSignedOut} />}
-      </Suspense>
-    </WorkspaceLayout>
+        </Suspense>
+      )}
+    </>
   );
 }
 

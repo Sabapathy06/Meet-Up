@@ -38,6 +38,7 @@ import {
   saveMeetingFeedback,
   saveMeetingSummary,
   saveMessageToDb,
+  syncPendingInvitationsToNotifications,
   transferMeetingHost,
   updateMeeting,
   updateProfile,
@@ -60,6 +61,7 @@ import {
   listLiveKitParticipantDetails,
   listLiveKitParticipants,
   mintLiveKitToken,
+  muteLiveKitParticipantTrack,
   removeLiveKitParticipant,
   sendMeetingInvitationEmail,
   startLiveKitRecording,
@@ -222,10 +224,66 @@ interface ActiveSessionRecord {
 }
 
 const activeSessions = new Map<string, ActiveSessionRecord>();
+const recentlyLeftSessions = new Map<string, number>();
 const STALE_SESSION_TIMEOUT_MS = 45_000;
+const RECENTLY_LEFT_TTL_MS = 25_000;
+
+interface ParticipantMediaControlRecord {
+  micAllowed: boolean;
+  cameraAllowed: boolean;
+  muteSeq: number;
+  cameraOffSeq: number;
+  updatedAt: number;
+}
+
+const participantMediaControls = new Map<string, Map<string, ParticipantMediaControlRecord>>();
+
+function getParticipantMediaControl(meetingId: string, userId: string): ParticipantMediaControlRecord {
+  const existing = participantMediaControls.get(meetingId)?.get(userId);
+  if (existing) return existing;
+  return {
+    micAllowed: true,
+    cameraAllowed: true,
+    muteSeq: 0,
+    cameraOffSeq: 0,
+    updatedAt: 0,
+  };
+}
+
+function upsertParticipantMediaControl(
+  meetingId: string,
+  userId: string,
+  updater: (cur: ParticipantMediaControlRecord) => ParticipantMediaControlRecord
+): ParticipantMediaControlRecord {
+  let bucket = participantMediaControls.get(meetingId);
+  if (!bucket) {
+    bucket = new Map();
+    participantMediaControls.set(meetingId, bucket);
+  }
+  const current = bucket.get(userId) || {
+    micAllowed: true,
+    cameraAllowed: true,
+    muteSeq: 0,
+    cameraOffSeq: 0,
+    updatedAt: 0,
+  };
+  const next = updater(current);
+  bucket.set(userId, next);
+  return next;
+}
 
 function sessionKey(meetingId: string, userId: string): string {
   return `${meetingId}:${userId}`;
+}
+
+function isRecentlyLeft(meetingId: string, userId: string, now = Date.now()): boolean {
+  const leftAt = recentlyLeftSessions.get(sessionKey(meetingId, userId));
+  if (!leftAt) return false;
+  if (now - leftAt > RECENTLY_LEFT_TTL_MS) {
+    recentlyLeftSessions.delete(sessionKey(meetingId, userId));
+    return false;
+  }
+  return true;
 }
 
 async function sweepStaleSessions() {
@@ -702,13 +760,16 @@ async function bootstrap() {
   app.get('/api/meetings/lookup/:code', requireAuth, async (req: AuthRequest, res) => {
     try {
       const rawCode = String(req.params.code || '').trim();
-      if (!rawCode || rawCode.length > 64) {
-        res.status(400).json({ error: 'Enter a valid meeting ID or link.' });
+      if (!rawCode || rawCode.length > 512) {
+        res.status(400).json({ error: 'Enter a valid meeting ID or invite link.' });
         return;
       }
       const meeting = await getMeetingByCode(rawCode);
       if (!meeting) {
-        res.status(404).json({ error: 'Meeting not found. Check the code and try again.' });
+        res.status(404).json({
+          error:
+            'Meeting not found. Double-check the meeting ID (or paste the invite link directly) and try again.',
+        });
         return;
       }
       res.json({
@@ -799,7 +860,9 @@ async function bootstrap() {
       });
 
       const now = Date.now();
-      activeSessions.set(sessionKey(meeting.id, uid), {
+      const sKey = sessionKey(meeting.id, uid);
+      recentlyLeftSessions.delete(sKey);
+      activeSessions.set(sKey, {
         meetingId: meeting.id,
         roomName: meeting.roomName,
         userId: uid,
@@ -1035,15 +1098,34 @@ async function bootstrap() {
       };
 
       const key = sessionKey(meetingId, uid);
-      const existing = activeSessions.get(key);
       const now = Date.now();
+      // Ignore late in-flight heartbeats arriving right after the user explicitly left
+      if (isRecentlyLeft(meetingId, uid, now)) {
+        res.json({ ok: true, serverTime: now, ignored: true });
+        return;
+      }
+      const myMediaControl = getParticipantMediaControl(meetingId, uid);
+      const effectiveIsMuted = !myMediaControl.micAllowed
+        ? true
+        : typeof isMuted === 'boolean'
+          ? isMuted
+          : undefined;
+      const effectiveCameraEnabled = !myMediaControl.cameraAllowed
+        ? false
+        : typeof cameraEnabled === 'boolean'
+          ? cameraEnabled
+          : undefined;
+
+      const existing = activeSessions.get(key);
       if (existing) {
         existing.lastHeartbeatAt = now;
         if (typeof displayName === 'string' && displayName.trim()) {
           existing.displayName = displayName.trim().slice(0, 80);
         }
-        if (typeof isMuted === 'boolean') existing.isMuted = isMuted;
-        if (typeof cameraEnabled === 'boolean') existing.cameraEnabled = cameraEnabled;
+        if (typeof effectiveIsMuted === 'boolean') existing.isMuted = effectiveIsMuted;
+        if (typeof effectiveCameraEnabled === 'boolean') {
+          existing.cameraEnabled = effectiveCameraEnabled;
+        }
         if (typeof isScreenSharing === 'boolean') existing.isScreenSharing = isScreenSharing;
       } else {
         const meeting = await getMeetingById(meetingId);
@@ -1057,15 +1139,16 @@ async function bootstrap() {
           userId: uid,
           displayName: (displayName || req.user!.name || 'Participant').trim().slice(0, 80),
           role: meeting.hostId === uid ? 'host' : 'participant',
-          isMuted: Boolean(isMuted),
-          cameraEnabled: cameraEnabled !== false,
+          isMuted: effectiveIsMuted !== undefined ? effectiveIsMuted : Boolean(isMuted),
+          cameraEnabled:
+            effectiveCameraEnabled !== undefined ? effectiveCameraEnabled : cameraEnabled !== false,
           isScreenSharing: Boolean(isScreenSharing),
           joinedAt: now,
           lastHeartbeatAt: now,
         });
       }
 
-      res.json({ ok: true, serverTime: now });
+      res.json({ ok: true, serverTime: now, myMediaControl });
     } catch (error: unknown) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Heartbeat failed' });
     }
@@ -1104,8 +1187,10 @@ async function bootstrap() {
       if (livekitDetails) {
         const livekitIdSet = new Set(livekitDetails.map((lk) => lk.identity));
 
-        // Include LiveKit-connected participants enriched with heartbeat session metadata
+        // Include LiveKit-connected participants enriched with heartbeat session metadata,
+        // excluding anyone who just explicitly left via /leave while LiveKit tears down their socket
         for (const lk of livekitDetails) {
+          if (isRecentlyLeft(meetingId, lk.identity, now)) continue;
           const session = activeSessions.get(sessionKey(meetingId, lk.identity));
           participantsMap.set(lk.identity, {
             userId: lk.identity,
@@ -1125,6 +1210,7 @@ async function bootstrap() {
           if (
             session.meetingId === meetingId &&
             !livekitIdSet.has(session.userId) &&
+            !isRecentlyLeft(meetingId, session.userId, now) &&
             now - session.joinedAt <= 12_000
           ) {
             participantsMap.set(session.userId, {
@@ -1142,6 +1228,7 @@ async function bootstrap() {
         for (const session of activeSessions.values()) {
           if (
             session.meetingId === meetingId &&
+            !isRecentlyLeft(meetingId, session.userId, now) &&
             now - session.lastHeartbeatAt <= STALE_SESSION_TIMEOUT_MS
           ) {
             participantsMap.set(session.userId, {
@@ -1159,7 +1246,11 @@ async function bootstrap() {
         const dbActive = await listActiveMeetingParticipants(meetingId);
         const recentWindowMs = 120_000;
         for (const row of dbActive) {
-          if (!participantsMap.has(row.userId) && now - row.joinedAt.getTime() <= recentWindowMs) {
+          if (
+            !participantsMap.has(row.userId) &&
+            !isRecentlyLeft(meetingId, row.userId, now) &&
+            now - row.joinedAt.getTime() <= recentWindowMs
+          ) {
             participantsMap.set(row.userId, {
               userId: row.userId,
               displayName: row.displayName,
@@ -1178,6 +1269,7 @@ async function bootstrap() {
 
       const activeParticipants = activeParticipantsRaw.map((p) => {
         const dbProf = profileMap.get(p.userId);
+        const ctrl = getParticipantMediaControl(meetingId, p.userId);
         return {
           ...p,
           displayName:
@@ -1186,11 +1278,23 @@ async function bootstrap() {
               : dbProf?.displayName || p.displayName,
           avatarUrl: dbProf?.avatarUrl || null,
           defaultAvatar: dbProf?.defaultAvatar || null,
+          isMuted: !ctrl.micAllowed ? true : p.isMuted,
+          cameraEnabled: !ctrl.cameraAllowed ? false : p.cameraEnabled,
+          micAllowed: ctrl.micAllowed,
+          cameraAllowed: ctrl.cameraAllowed,
         };
       });
 
       res.json({
         hostId: meeting.hostId,
+        roomSettings: {
+          isLocked: meeting.isLocked,
+          isPrivate: meeting.isPrivate,
+          allowChat: meeting.allowChat,
+          allowScreenShare: meeting.allowScreenShare,
+          status: meeting.status,
+        },
+        myMediaControl: getParticipantMediaControl(meetingId, uid),
         activeUserIds,
         livekitParticipantIds: livekitDetails ? livekitDetails.map((p) => p.identity) : null,
         participants: activeParticipants,
@@ -1213,6 +1317,7 @@ async function bootstrap() {
       const key = sessionKey(meetingId, uid);
       const existing = activeSessions.get(key);
       activeSessions.delete(key);
+      recentlyLeftSessions.set(key, Date.now());
 
       const resolvedDuration =
         durationSeconds !== undefined
@@ -1220,6 +1325,12 @@ async function bootstrap() {
           : existing
             ? Math.max(0, Math.floor((Date.now() - existing.joinedAt) / 1000))
             : undefined;
+
+      // Defensively evict departed user from LiveKit SFU so no ghost session lingers
+      const roomNameToClean = existing?.roomName || (await getMeetingById(meetingId))?.roomName;
+      if (roomNameToClean) {
+        removeLiveKitParticipant(roomNameToClean, uid).catch(() => false);
+      }
 
       await recordParticipantLeave({
         meetingId,
@@ -1241,10 +1352,9 @@ async function bootstrap() {
         res.status(404).json({ error: 'Meeting not found.' });
         return;
       }
-      if (meeting.hostId !== uid) {
-        res.status(403).json({ error: 'Only the host can update meeting settings.' });
-        return;
-      }
+      const session = activeSessions.get(sessionKey(meeting.id, uid));
+      const isHost = meeting.hostId === uid;
+      const isCoHost = session?.role === 'co_host';
       const { title, description, isPrivate, isLocked, allowChat, allowScreenShare, status } =
         req.body as {
           title?: string;
@@ -1256,6 +1366,15 @@ async function bootstrap() {
           status?: string;
         };
 
+      if (status === 'ended' && !isHost) {
+        res.status(403).json({ error: 'Only the host can end the meeting for everyone.' });
+        return;
+      }
+      if (!isHost && !isCoHost) {
+        res.status(403).json({ error: 'Only the host or co-host can update meeting settings.' });
+        return;
+      }
+
       const updated = await updateMeeting(meeting.id, {
         ...(title !== undefined ? { title: title.slice(0, 140) } : {}),
         ...(description !== undefined ? { description: description.slice(0, 1000) } : {}),
@@ -1265,6 +1384,9 @@ async function bootstrap() {
         ...(allowScreenShare !== undefined ? { allowScreenShare: Boolean(allowScreenShare) } : {}),
         ...(status === 'ended' ? { status: 'ended', endedAt: new Date() } : {}),
       });
+      if (status === 'ended') {
+        participantMediaControls.delete(meeting.id);
+      }
       res.json({ meeting: updated });
     } catch (error: unknown) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to update meeting' });
@@ -1289,6 +1411,7 @@ async function bootstrap() {
         return;
       }
       activeSessions.delete(sessionKey(meeting.id, participantUserId));
+      participantMediaControls.get(meeting.id)?.delete(participantUserId);
       await removeLiveKitParticipant(meeting.roomName, participantUserId).catch(() => false);
       await recordParticipantLeave({ meetingId: meeting.id, userId: participantUserId });
       res.json({ ok: true });
@@ -1296,6 +1419,106 @@ async function bootstrap() {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to remove participant' });
     }
   });
+
+  app.post(
+    '/api/meetings/:id/participant-media-control',
+    requireAuth,
+    async (req: AuthRequest, res) => {
+      try {
+        const uid = req.user!.uid;
+        if (!checkRateLimit(`media-ctrl:${uid}`, 60, 60_000)) {
+          res.status(429).json({ error: 'Too many participant control requests. Please slow down.' });
+          return;
+        }
+        const meeting = await getMeetingById(req.params.id);
+        if (!meeting) {
+          res.status(404).json({ error: 'Meeting not found.' });
+          return;
+        }
+        if (meeting.status === 'ended') {
+          res.status(400).json({ error: 'This meeting has already ended.' });
+          return;
+        }
+        const callerSession = activeSessions.get(sessionKey(meeting.id, uid));
+        const isHost = meeting.hostId === uid;
+        const isCoHost = callerSession?.role === 'co_host';
+        if (!isHost && !isCoHost) {
+          res
+            .status(403)
+            .json({ error: 'Only the meeting host or co-host can manage participant media.' });
+          return;
+        }
+
+        const { targetUserId, micAllowed, cameraAllowed, muteNow, turnOffCameraNow } =
+          (req.body || {}) as {
+            targetUserId?: string;
+            micAllowed?: boolean;
+            cameraAllowed?: boolean;
+            muteNow?: boolean;
+            turnOffCameraNow?: boolean;
+          };
+
+        if (
+          !targetUserId ||
+          typeof targetUserId !== 'string' ||
+          !/^[a-zA-Z0-9_-]{1,128}$/.test(targetUserId)
+        ) {
+          res.status(400).json({ error: 'Valid targetUserId is required.' });
+          return;
+        }
+        if (targetUserId === uid || targetUserId === meeting.hostId) {
+          res.status(400).json({ error: 'Cannot restrict the host or yourself.' });
+          return;
+        }
+        if (
+          typeof micAllowed !== 'boolean' &&
+          typeof cameraAllowed !== 'boolean' &&
+          muteNow !== true &&
+          turnOffCameraNow !== true
+        ) {
+          res.status(400).json({ error: 'At least one media control action is required.' });
+          return;
+        }
+
+        const now = Date.now();
+        const shouldMuteNow = muteNow === true || micAllowed === false;
+        const shouldTurnOffCameraNow = turnOffCameraNow === true || cameraAllowed === false;
+
+        const control = upsertParticipantMediaControl(meeting.id, targetUserId, (cur) => ({
+          micAllowed: typeof micAllowed === 'boolean' ? micAllowed : cur.micAllowed,
+          cameraAllowed: typeof cameraAllowed === 'boolean' ? cameraAllowed : cur.cameraAllowed,
+          muteSeq: shouldMuteNow ? cur.muteSeq + 1 : cur.muteSeq,
+          cameraOffSeq: shouldTurnOffCameraNow ? cur.cameraOffSeq + 1 : cur.cameraOffSeq,
+          updatedAt: now,
+        }));
+
+        const targetSession = activeSessions.get(sessionKey(meeting.id, targetUserId));
+        if (targetSession) {
+          if (shouldMuteNow) targetSession.isMuted = true;
+          if (shouldTurnOffCameraNow) targetSession.cameraEnabled = false;
+        }
+
+        // Immediately enforce server-side SFU muting when LiveKit is active
+        const lkOps: Promise<unknown>[] = [];
+        if (shouldMuteNow) {
+          lkOps.push(muteLiveKitParticipantTrack(meeting.roomName, targetUserId, 'audio'));
+        }
+        if (shouldTurnOffCameraNow) {
+          lkOps.push(muteLiveKitParticipantTrack(meeting.roomName, targetUserId, 'video'));
+        }
+        if (lkOps.length > 0) {
+          await Promise.allSettled(lkOps);
+        }
+
+        res.json({ ok: true, control });
+      } catch (error: unknown) {
+        res.status(500).json({
+          error:
+            error instanceof Error ? error.message : 'Failed to update participant media control',
+        });
+      }
+    }
+  );
 
   app.post('/api/meetings/:id/transfer-host', requireAuth, async (req: AuthRequest, res) => {
     try {
@@ -1503,7 +1726,7 @@ async function bootstrap() {
 
         const recipientProfile = await findProfileByEmail(recipientEmail);
         let inAppDelivered = false;
-        if (recipientProfile && recipientProfile.id !== uid) {
+        if (recipientProfile) {
           await createNotification({
             userId: recipientProfile.id,
             title: `Meeting invite: ${meeting.title}`,
@@ -1522,9 +1745,9 @@ async function bootstrap() {
 
         const enrichedNote =
           inAppDelivered && !delivery.sent
-            ? `Delivered inside MeetUp notifications for ${recipientEmail}. ${delivery.note}`
+            ? 'Sent in Meet-Up.'
             : inAppDelivered && delivery.sent
-              ? `Email sent via Resend and delivered inside MeetUp notifications for ${recipientEmail}.`
+              ? 'Email & in-app invite sent.'
               : delivery.note;
 
         invitationResults.push({
@@ -1632,7 +1855,7 @@ async function bootstrap() {
       const normalizedRecipient = recipientEmail.trim().toLowerCase();
       const appBaseUrl = getPublicAppBaseUrl(req);
       const joinUrl = `${appBaseUrl}/?join=${meeting.meetingCode}`;
-      const senderName = req.user!.name || 'MeetUp Host';
+      const senderName = req.user!.name || 'Meet-Up Host';
 
       const delivery = await sendMeetingInvitationEmail({
         to: normalizedRecipient,
@@ -1645,7 +1868,7 @@ async function bootstrap() {
 
       const recipientProfile = await findProfileByEmail(normalizedRecipient);
       let inAppDelivered = false;
-      if (recipientProfile && recipientProfile.id !== uid) {
+      if (recipientProfile) {
         await createNotification({
           userId: recipientProfile.id,
           title: `Meeting invite: ${meeting.title}`,
@@ -1665,9 +1888,9 @@ async function bootstrap() {
 
       const enrichedNote =
         inAppDelivered && !delivery.sent
-          ? `Delivered directly to ${normalizedRecipient}'s MeetUp notifications. ${delivery.note}`
+          ? 'Sent in Meet-Up.'
           : inAppDelivered && delivery.sent
-            ? `Email sent to ${normalizedRecipient} and delivered to their MeetUp notifications.`
+            ? 'Email & in-app invite sent.'
             : delivery.note;
 
       res.status(201).json({
@@ -1966,6 +2189,7 @@ async function bootstrap() {
   // Notifications
   app.get('/api/notifications', requireAuth, async (req: AuthRequest, res) => {
     try {
+      await syncPendingInvitationsToNotifications(req.user!.uid, req.user!.email);
       const list = await listUserNotifications(req.user!.uid);
       res.json({ notifications: list });
     } catch (error: unknown) {
@@ -2011,7 +2235,7 @@ async function bootstrap() {
       }
 
       const summary = await generateMeetingSummary({
-        meetingTitle: meetingTitle || 'MeetUp Session',
+        meetingTitle: meetingTitle || 'Meet-Up Session',
         transcript: transcript || '',
         chatHistory: resolvedChat,
         manualNotes: manualNotes || '',
@@ -2050,7 +2274,7 @@ async function bootstrap() {
       }
 
       const audio = await generateSpokenRecap({
-        title: title || 'MeetUp Recap',
+        title: title || 'Meet-Up Recap',
         script,
         mode: mode === 'dual' ? 'dual' : 'single',
         voiceName,
@@ -2097,7 +2321,7 @@ async function bootstrap() {
     } catch (error: unknown) {
       console.error('AI chat error:', error);
       res.status(500).json({
-        error: error instanceof Error ? error.message : 'Failed to get response from MeetUp Assistant.',
+        error: error instanceof Error ? error.message : 'Failed to get response from Meet-Up Assistant.',
       });
     }
   });
@@ -2118,11 +2342,11 @@ async function bootstrap() {
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`MeetUp server running on http://0.0.0.0:${PORT}`);
+    console.log(`Meet-Up server running on http://0.0.0.0:${PORT}`);
   });
 }
 
 bootstrap().catch((err) => {
-  console.error('Fatal error starting MeetUp server:', err);
+  console.error('Fatal error starting Meet-Up server:', err);
   process.exit(1);
 });

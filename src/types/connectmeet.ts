@@ -274,6 +274,9 @@ export interface RoomPresence {
   breakoutRoom?: string;
   kicked: boolean;
   muteRequested: boolean;
+  cameraOffRequested?: boolean;
+  micAllowed?: boolean;
+  cameraAllowed?: boolean;
   joinedAt?: unknown;
   updatedAt?: unknown;
 }
@@ -306,7 +309,11 @@ export interface RoomPoll {
   creatorName: string;
   question: string;
   options: string[];
-  votes: Record<string, number>;
+  votes: Record<string, number | number[]>;
+  voterNames?: Record<string, string>;
+  allowMultiple?: boolean;
+  isAnonymous?: boolean;
+  hideResultsUntilVoted?: boolean;
   isClosed: boolean;
 }
 
@@ -317,7 +324,30 @@ export interface RoomQuestion {
   authorName: string;
   text: string;
   upvoterIds: string[];
+  downvoterIds?: string[];
   answered: boolean;
+}
+
+export type RoomNoteCategory = 'note' | 'action' | 'decision' | 'followup';
+
+export interface RoomNote {
+  id: string;
+  roomId: string;
+  authorId: string;
+  authorName: string;
+  category: RoomNoteCategory;
+  body: string;
+  completed: boolean;
+  createdAt: Date;
+}
+
+export interface RoomBreakout {
+  id: string;
+  roomId: string;
+  creatorId: string;
+  name: string;
+  description: string;
+  isOpen: boolean;
 }
 
 export interface WhiteboardStroke {

@@ -15,6 +15,7 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  LogIn,
   LogOut,
   Mic,
   Moon,
@@ -45,6 +46,12 @@ import {
 } from '../components/ParticipantAvatar';
 import { useApp } from '../context/AppContext';
 import { api } from '../lib/api';
+import {
+  LANGUAGE_OPTIONS,
+  normalizeLanguageCode,
+  type SupportedLanguage,
+  type TranslationKey,
+} from '../lib/i18n';
 import { enumerateMediaDevices, type MediaDevicesSnapshot } from '../lib/mediaEngine';
 import type {
   AiPreferences,
@@ -914,18 +921,18 @@ type SettingsSectionId =
 
 const SETTINGS_NAV_ITEMS: Array<{
   id: SettingsSectionId;
-  label: string;
-  description: string;
+  labelKey: TranslationKey;
+  descKey: TranslationKey;
   icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'profile', label: 'Profile', description: 'Photo, avatar & bio', icon: User },
-  { id: 'account', label: 'Account & Security', description: 'Auth, room link & session', icon: KeyRound },
-  { id: 'devices', label: 'Audio & Video', description: 'Camera, mic & speaker', icon: Video },
-  { id: 'appearance', label: 'Appearance', description: 'Theme & language', icon: Palette },
-  { id: 'notifications', label: 'Notifications', description: 'Invites & alerts', icon: Bell },
-  { id: 'meeting', label: 'Meeting Preferences', description: 'Layout, presenter & captions', icon: Sliders },
-  { id: 'privacy', label: 'Privacy', description: 'Join defaults & waiting room', icon: Lock },
-  { id: 'ai', label: 'AI Preferences', description: 'Assistant & recap voice', icon: Bot },
+  { id: 'profile', labelKey: 'settings.tab.profile', descKey: 'settings.tab.profileDesc', icon: User },
+  { id: 'account', labelKey: 'settings.tab.account', descKey: 'settings.tab.accountDesc', icon: KeyRound },
+  { id: 'devices', labelKey: 'settings.tab.devices', descKey: 'settings.tab.devicesDesc', icon: Video },
+  { id: 'appearance', labelKey: 'settings.tab.appearance', descKey: 'settings.tab.appearanceDesc', icon: Palette },
+  { id: 'notifications', labelKey: 'settings.tab.notifications', descKey: 'settings.tab.notificationsDesc', icon: Bell },
+  { id: 'meeting', labelKey: 'settings.tab.meeting', descKey: 'settings.tab.meetingDesc', icon: Sliders },
+  { id: 'privacy', labelKey: 'settings.tab.privacy', descKey: 'settings.tab.privacyDesc', icon: Lock },
+  { id: 'ai', labelKey: 'settings.tab.ai', descKey: 'settings.tab.aiDesc', icon: Bot },
 ];
 
 const DEFAULT_MEETING_PREFS: MeetingPreferences = {
@@ -942,13 +949,25 @@ const DEFAULT_AI_PREFS: AiPreferences = {
   requireConsentPrompt: true,
 };
 
-export function SettingsScreen({ onSignedOut }: { onSignedOut?: () => void }) {
+export function SettingsScreen({
+  onSignedOut,
+  onQuickJoinCode,
+}: {
+  onSignedOut?: () => void;
+  onQuickJoinCode?: (code: string) => void;
+}) {
   const {
     profile,
     settings,
     firebaseUser,
     theme,
     setTheme,
+    language: activeLanguage,
+    setLanguage: setAppLanguage,
+    t,
+    notifications,
+    refreshNotifications,
+    markAllNotificationsRead,
     refreshProfile,
     applyProfileUpdate,
     requestPasswordReset,
@@ -981,7 +1000,9 @@ export function SettingsScreen({ onSignedOut }: { onSignedOut?: () => void }) {
   } | null>(null);
 
   // --- Workspace settings state (preserved & extended) ---
-  const [language, setLanguage] = useState(settings?.language || 'en');
+  const [language, setLanguage] = useState<SupportedLanguage>(
+    normalizeLanguageCode(settings?.language || activeLanguage)
+  );
   const [cameraPref, setCameraPref] = useState(settings?.cameraPreference || 'default');
   const [micPref, setMicPref] = useState(settings?.microphonePreference || 'default');
   const [speakerPref, setSpeakerPref] = useState(settings?.speakerPreference || 'default');
@@ -1027,7 +1048,7 @@ export function SettingsScreen({ onSignedOut }: { onSignedOut?: () => void }) {
 
   useEffect(() => {
     if (settings) {
-      setLanguage(settings.language);
+      setLanguage(normalizeLanguageCode(settings.language));
       setCameraPref(settings.cameraPreference);
       setMicPref(settings.microphonePreference);
       setSpeakerPref(settings.speakerPreference);
@@ -1041,6 +1062,12 @@ export function SettingsScreen({ onSignedOut }: { onSignedOut?: () => void }) {
       }
     }
   }, [settings]);
+
+  useEffect(() => {
+    if (activeSection === 'notifications') {
+      void refreshNotifications();
+    }
+  }, [activeSection, refreshNotifications]);
 
   useEffect(() => {
     enumerateMediaDevices().then(setDevices).catch(() => {});
@@ -1300,6 +1327,7 @@ export function SettingsScreen({ onSignedOut }: { onSignedOut?: () => void }) {
     e.preventDefault();
     setSavingPrefs(true);
     try {
+      setAppLanguage(language);
       await api.updateSettings({
         theme,
         language,
@@ -1312,7 +1340,7 @@ export function SettingsScreen({ onSignedOut }: { onSignedOut?: () => void }) {
         aiPreferences: aiPrefs,
       });
       await refreshProfile();
-      pushToast('Workspace preferences saved', 'success');
+      pushToast(t('settings.preferencesSaved'), 'success');
     } catch (err) {
       pushToast('Could not save preferences', 'error', err instanceof Error ? err.message : undefined);
     } finally {
@@ -1335,7 +1363,7 @@ export function SettingsScreen({ onSignedOut }: { onSignedOut?: () => void }) {
 
   // Effective preview values (react immediately to edits & pending local photo preview)
   const previewAvatarUrl = pendingPhotoPreviewUrl || avatarUrl;
-  const previewName = displayName.trim() || fullName.trim() || profile?.fullName || 'MeetUp User';
+  const previewName = displayName.trim() || fullName.trim() || profile?.fullName || 'Meet-Up User';
   const previewEmail = profile?.email || firebaseUser?.email || '';
   const previewUsername = username.trim().replace(/^@+/, '');
   const previewInitials = getInitials(previewName);
@@ -1375,13 +1403,13 @@ export function SettingsScreen({ onSignedOut }: { onSignedOut?: () => void }) {
                   }`}
                 />
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold whitespace-nowrap">{item.label}</p>
+                  <p className="text-xs font-semibold whitespace-nowrap">{t(item.labelKey)}</p>
                   <p
                     className={`hidden lg:block text-[11px] truncate ${
                       active ? 'text-blue-100' : 'text-slate-500 dark:text-slate-400'
                     }`}
                   >
-                    {item.description}
+                    {t(item.descKey)}
                   </p>
                 </div>
               </button>
@@ -1968,7 +1996,7 @@ export function SettingsScreen({ onSignedOut }: { onSignedOut?: () => void }) {
                     Password & Session Controls
                   </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Request a password reset email or sign out of MeetUp on this device.
+                    Request a password reset email or sign out of Meet-Up on this device.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
@@ -2110,16 +2138,16 @@ export function SettingsScreen({ onSignedOut }: { onSignedOut?: () => void }) {
               <section className="rounded-2xl surface-card overflow-hidden">
                 <div className="border-b border-slate-200/80 dark:border-white/8 px-6 py-5">
                   <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
-                    Appearance & Language
+                    {t('settings.appearanceTitle')}
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Switch between Luminous Immersion dark mode and Daylight light mode.
+                    {t('settings.appearanceSubtitle')}
                   </p>
                 </div>
                 <div className="p-6 grid grid-cols-1 sm:grid-cols-2 gap-6">
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-2">
-                      Workspace Theme
+                      {t('settings.workspaceTheme')}
                     </label>
                     <div className="grid grid-cols-2 gap-3">
                       <button
@@ -2132,7 +2160,7 @@ export function SettingsScreen({ onSignedOut }: { onSignedOut?: () => void }) {
                         }`}
                       >
                         <Moon className="h-4 w-4" />
-                        Luminous Dark
+                        {t('settings.luminousDark')}
                       </button>
                       <button
                         type="button"
@@ -2144,25 +2172,29 @@ export function SettingsScreen({ onSignedOut }: { onSignedOut?: () => void }) {
                         }`}
                       >
                         <Sun className="h-4 w-4 text-amber-500" />
-                        Daylight Light
+                        {t('settings.dayLight')}
                       </button>
                     </div>
                   </div>
 
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-2">
-                      Interface Language
+                      {t('settings.interfaceLanguage')}
                     </label>
                     <select
                       value={language}
-                      onChange={(e) => setLanguage(e.target.value)}
+                      onChange={(e) => {
+                        const nextLang = normalizeLanguageCode(e.target.value);
+                        setLanguage(nextLang);
+                        setAppLanguage(nextLang);
+                      }}
                       className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-3.5 py-2.5 text-sm text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none"
                     >
-                      <option value="en">English (US)</option>
-                      <option value="es">Español</option>
-                      <option value="fr">Français</option>
-                      <option value="de">Deutsch</option>
-                      <option value="ja">日本語</option>
+                      {LANGUAGE_OPTIONS.map((opt) => (
+                        <option key={opt.code} value={opt.code}>
+                          {opt.label}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 </div>
@@ -2171,42 +2203,128 @@ export function SettingsScreen({ onSignedOut }: { onSignedOut?: () => void }) {
 
             {/* 5. Notifications */}
             {activeSection === 'notifications' && (
-              <section className="rounded-2xl surface-card overflow-hidden">
-                <div className="border-b border-slate-200/80 dark:border-white/8 px-6 py-5">
-                  <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
-                    Notifications
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Choose which invitations, reminders, and in-meeting sounds are enabled.
-                  </p>
-                </div>
-                <div className="p-6 divide-y divide-slate-100 dark:divide-white/6">
-                  {(
-                    [
-                      ['emailInvites', 'Email invitations', 'Receive meeting invite emails and calendar details.'],
-                      ['meetingReminders', 'Meeting reminders', 'Show workspace alerts for upcoming scheduled calls.'],
-                      ['chatSounds', 'In-meeting chat chimes', 'Play subtle audio cues when messages arrive in a call.'],
-                      ['recordingReady', 'Recording ready alerts', 'Notify when a cloud recording finishes processing.'],
-                    ] as const
-                  ).map(([key, title, desc]) => (
-                    <label
-                      key={key}
-                      className="flex items-center justify-between gap-4 py-3.5 first:pt-0 last:pb-0 cursor-pointer"
-                    >
-                      <div>
-                        <p className="text-sm font-medium text-[#0f2350] dark:text-white">{title}</p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">{desc}</p>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={notifPrefs[key]}
-                        onChange={(e) => setNotifPrefs((p) => ({ ...p, [key]: e.target.checked }))}
-                        className="h-4 w-4 rounded border-slate-300 text-[#2563eb]"
-                      />
-                    </label>
-                  ))}
-                </div>
-              </section>
+              <div className="space-y-6">
+                <section className="rounded-2xl surface-card overflow-hidden">
+                  <div className="border-b border-slate-200/80 dark:border-white/8 px-6 py-5">
+                    <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
+                      {t('settings.notificationsTitle')}
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                      {t('settings.notificationsSubtitle')}
+                    </p>
+                  </div>
+                  <div className="p-6 divide-y divide-slate-100 dark:divide-white/6">
+                    {(
+                      [
+                        ['emailInvites', t('settings.emailInvites'), t('settings.emailInvitesDesc')],
+                        ['meetingReminders', t('settings.meetingReminders'), t('settings.meetingRemindersDesc')],
+                        ['chatSounds', t('settings.chatSounds'), t('settings.chatSoundsDesc')],
+                        ['recordingReady', t('settings.recordingReady'), t('settings.recordingReadyDesc')],
+                      ] as const
+                    ).map(([key, title, desc]) => (
+                      <label
+                        key={key}
+                        className="flex items-center justify-between gap-4 py-3.5 first:pt-0 last:pb-0 cursor-pointer"
+                      >
+                        <div>
+                          <p className="text-sm font-medium text-[#0f2350] dark:text-white">{title}</p>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">{desc}</p>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={notifPrefs[key]}
+                          onChange={(e) => setNotifPrefs((p) => ({ ...p, [key]: e.target.checked }))}
+                          className="h-4 w-4 rounded border-slate-300 text-[#2563eb]"
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </section>
+
+                {/* Live Recent Notifications & Meeting Invites Inbox */}
+                <section className="rounded-2xl surface-card overflow-hidden">
+                  <div className="border-b border-slate-200/80 dark:border-white/8 px-6 py-4 flex items-center justify-between gap-3">
+                    <div>
+                      <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
+                        {t('settings.recentNotificationsTitle')}
+                      </h3>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                        {t('settings.recentNotificationsSubtitle')}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void refreshNotifications()}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-[#0f2350]/12 dark:border-white/12 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        {t('header.refresh')}
+                      </button>
+                      {notifications.some((n) => !n.isRead) && (
+                        <button
+                          type="button"
+                          onClick={() => void markAllNotificationsRead()}
+                          className="text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff] hover:underline cursor-pointer"
+                        >
+                          {t('header.markAllRead')}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="divide-y divide-slate-100 dark:divide-white/6 max-h-96 overflow-y-auto">
+                    {notifications.length === 0 ? (
+                      <p className="px-6 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                        {t('header.noNotifications')}
+                      </p>
+                    ) : (
+                      notifications.map((n) => {
+                        const codeMatch =
+                          n.message.match(/ID:\s*([a-z0-9-]{6,24})/i) ||
+                          n.message.match(/[?&]join=([a-z0-9-]{6,24})/i);
+                        const inviteCode = codeMatch ? codeMatch[1] : null;
+                        return (
+                          <div
+                            key={n.id}
+                            className={`px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                              n.isRead ? '' : 'bg-blue-50/50 dark:bg-[#2563eb]/10'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <p className="text-xs font-semibold text-[#0f2350] dark:text-white truncate">
+                                  {n.title}
+                                </p>
+                                <span className="text-[10px] text-slate-400 tabular-nums shrink-0">
+                                  {new Date(n.createdAt).toLocaleString(undefined, {
+                                    month: 'short',
+                                    day: 'numeric',
+                                    hour: '2-digit',
+                                    minute: '2-digit',
+                                  })}
+                                </span>
+                              </div>
+                              <p className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">
+                                {n.message}
+                              </p>
+                            </div>
+                            {inviteCode && onQuickJoinCode && (
+                              <button
+                                type="button"
+                                onClick={() => onQuickJoinCode(inviteCode)}
+                                className="inline-flex items-center gap-1.5 rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                              >
+                                <LogIn className="h-3.5 w-3.5" />
+                                {t('header.joinMeetingCode', { code: inviteCode })}
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </section>
+              </div>
             )}
 
             {/* 6. Meeting Preferences */}
@@ -2368,7 +2486,7 @@ export function SettingsScreen({ onSignedOut }: { onSignedOut?: () => void }) {
                     AI Assistant & Recap Preferences
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Customize the MeetUp Assistant persona, response speed, spoken recap voice, and consent prompts.
+                    Customize the Meet-Up Assistant persona, response speed, spoken recap voice, and consent prompts.
                   </p>
                 </div>
                 <div className="p-6 space-y-6">
@@ -2469,7 +2587,7 @@ export function SettingsScreen({ onSignedOut }: { onSignedOut?: () => void }) {
                 ) : (
                   <Save className="h-4 w-4" />
                 )}
-                {savingPrefs ? 'Saving Preferences...' : 'Save Preferences'}
+                {savingPrefs ? t('settings.savingPreferences') : t('settings.savePreferences')}
               </button>
             </div>
           </form>

@@ -44,7 +44,7 @@ service cloud.firestore {
     function isValidRoom(data) {
       return data.keys().hasAll([
           'roomId', 'meetingCode', 'title', 'hostId', 'coHostIds',
-          'status', 'isLocked', 'isPrivate', 'allowChat', 'allowScreenShare',
+          'status', 'isLocked', 'allowChat', 'allowScreenShare',
           'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
@@ -60,7 +60,7 @@ service cloud.firestore {
         && (data.coHostIds.size() == 0 || data.coHostIds[0] is string)
         && data.status in ['active', 'ended']
         && data.isLocked is bool
-        && data.isPrivate is bool
+        && (!('isPrivate' in data) || data.isPrivate is bool)
         && data.allowChat is bool
         && data.allowScreenShare is bool
         && (!('activeSpeakerId' in data) || (data.activeSpeakerId is string && data.activeSpeakerId.size() <= 128))
@@ -77,7 +77,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'roomId', 'userId', 'displayName', 'avatarUrl', 'defaultAvatar', 'role', 'isMuted',
           'cameraEnabled', 'isScreenSharing', 'handRaised', 'reaction',
-          'reactionAt', 'breakoutRoom', 'kicked', 'muteRequested', 'joinedAt', 'updatedAt'
+          'reactionAt', 'breakoutRoom', 'kicked', 'muteRequested',
+          'cameraOffRequested', 'micAllowed', 'cameraAllowed', 'joinedAt', 'updatedAt'
         ])
         && isValidId(data.roomId)
         && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
@@ -94,6 +95,9 @@ service cloud.firestore {
         && (!('breakoutRoom' in data) || (data.breakoutRoom is string && data.breakoutRoom.size() <= 64))
         && data.kicked is bool
         && data.muteRequested is bool
+        && (!('cameraOffRequested' in data) || data.cameraOffRequested is bool)
+        && (!('micAllowed' in data) || data.micAllowed is bool)
+        && (!('cameraAllowed' in data) || data.cameraAllowed is bool)
         && data.joinedAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -123,7 +127,10 @@ service cloud.firestore {
 
     function isValidPoll(data) {
       return data.keys().hasAll(['roomId', 'creatorId', 'creatorName', 'question', 'options', 'votes', 'isClosed', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['roomId', 'creatorId', 'creatorName', 'question', 'options', 'votes', 'isClosed', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'roomId', 'creatorId', 'creatorName', 'question', 'options', 'votes', 'voterNames',
+          'allowMultiple', 'isAnonymous', 'hideResultsUntilVoted', 'isClosed', 'createdAt', 'updatedAt'
+        ])
         && isValidId(data.roomId)
         && data.creatorId is string && data.creatorId.size() >= 1 && data.creatorId.size() <= 128
         && data.creatorName is string && data.creatorName.size() >= 1 && data.creatorName.size() <= 80
@@ -131,6 +138,10 @@ service cloud.firestore {
         && data.options is list && data.options.size() >= 2 && data.options.size() <= 6
         && data.options[0] is string && data.options[0].size() <= 120
         && data.votes is map && data.votes.size() <= 200
+        && (!('voterNames' in data) || (data.voterNames is map && data.voterNames.size() <= 200))
+        && (!('allowMultiple' in data) || data.allowMultiple is bool)
+        && (!('isAnonymous' in data) || data.isAnonymous is bool)
+        && (!('hideResultsUntilVoted' in data) || data.hideResultsUntilVoted is bool)
         && data.isClosed is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
@@ -138,14 +149,43 @@ service cloud.firestore {
 
     function isValidQuestion(data) {
       return data.keys().hasAll(['roomId', 'authorId', 'authorName', 'text', 'upvoterIds', 'answered', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['roomId', 'authorId', 'authorName', 'text', 'upvoterIds', 'answered', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'roomId', 'authorId', 'authorName', 'text', 'upvoterIds', 'downvoterIds',
+          'answered', 'createdAt', 'updatedAt'
+        ])
         && isValidId(data.roomId)
         && data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128
         && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
         && data.text is string && data.text.size() >= 1 && data.text.size() <= 600
         && data.upvoterIds is list && data.upvoterIds.size() <= 50
         && (data.upvoterIds.size() == 0 || data.upvoterIds[0] is string)
+        && (!('downvoterIds' in data) || (data.downvoterIds is list && data.downvoterIds.size() <= 50 && (data.downvoterIds.size() == 0 || data.downvoterIds[0] is string)))
         && data.answered is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNote(data) {
+      return data.keys().hasAll(['roomId', 'authorId', 'authorName', 'category', 'body', 'completed', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['roomId', 'authorId', 'authorName', 'category', 'body', 'completed', 'createdAt', 'updatedAt'])
+        && isValidId(data.roomId)
+        && data.authorId is string && data.authorId.size() >= 1 && data.authorId.size() <= 128
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.category in ['note', 'action', 'decision', 'followup']
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 1500
+        && data.completed is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBreakoutRoom(data) {
+      return data.keys().hasAll(['roomId', 'creatorId', 'name', 'description', 'isOpen', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['roomId', 'creatorId', 'name', 'description', 'isOpen', 'createdAt', 'updatedAt'])
+        && isValidId(data.roomId)
+        && data.creatorId is string && data.creatorId.size() >= 1 && data.creatorId.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && data.description is string && data.description.size() <= 200
+        && data.isOpen is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -269,6 +309,7 @@ service cloud.firestore {
           && incoming().userId == request.auth.uid
           && incoming().kicked == false
           && incoming().muteRequested == false
+          && (!('cameraOffRequested' in incoming()) || incoming().cameraOffRequested == false)
           && incoming().joinedAt == request.time
           && incoming().updatedAt == request.time
           && isRoomActive(roomId);
@@ -283,22 +324,22 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && isRoomActive(roomId)
           && (
-            // Participant updating own media/hand/reaction/breakout state
+            // Participant updating own media/hand/reaction/breakout state (cannot alter host micAllowed/cameraAllowed locks)
             (
               participantId == request.auth.uid
               && incoming().role == existing().role
               && incoming().kicked == existing().kicked
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'displayName', 'avatarUrl', 'defaultAvatar', 'isMuted', 'cameraEnabled', 'isScreenSharing',
-                'handRaised', 'reaction', 'reactionAt', 'breakoutRoom', 'muteRequested', 'updatedAt'
+                'handRaised', 'reaction', 'reactionAt', 'breakoutRoom', 'muteRequested', 'cameraOffRequested', 'updatedAt'
               ])
             )
             ||
-            // Host / co-host managing participant role, mute request, kick, or breakout
+            // Host / co-host managing participant role, mic/camera access, mute/camera-off request, kick, or breakout
             (
               isRoomHostOrCoHost(roomId)
               && incoming().diff(existing()).affectedKeys().hasOnly([
-                'role', 'kicked', 'muteRequested', 'breakoutRoom', 'updatedAt'
+                'role', 'kicked', 'muteRequested', 'cameraOffRequested', 'micAllowed', 'cameraAllowed', 'breakoutRoom', 'updatedAt'
               ])
             )
           );
@@ -387,7 +428,6 @@ service cloud.firestore {
           && isValidId(roomId)
           && isValidId(pollId)
           && isValidPoll(incoming())
-          && existing().isClosed == false
           && incoming().roomId == existing().roomId
           && incoming().creatorId == existing().creatorId
           && incoming().creatorName == existing().creatorName
@@ -397,13 +437,14 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && isRoomActive(roomId)
           && (
-            // Participant voting
+            // Participant voting while poll is open (updates votes and optional voterNames map)
             (
-              incoming().isClosed == false
-              && incoming().diff(existing()).affectedKeys().hasOnly(['votes', 'updatedAt'])
+              existing().isClosed == false
+              && incoming().isClosed == false
+              && incoming().diff(existing()).affectedKeys().hasOnly(['votes', 'voterNames', 'updatedAt'])
             )
             ||
-            // Creator or host closing poll
+            // Creator or host closing or reopening poll
             (
               (existing().creatorId == request.auth.uid || isRoomHostOrCoHost(roomId))
               && incoming().diff(existing()).affectedKeys().hasOnly(['isClosed', 'updatedAt'])
@@ -443,8 +484,8 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && isRoomActive(roomId)
           && (
-            // Any participant upvoting
-            incoming().diff(existing()).affectedKeys().hasOnly(['upvoterIds', 'updatedAt'])
+            // Any participant thumbs-up or thumbs-down voting
+            incoming().diff(existing()).affectedKeys().hasOnly(['upvoterIds', 'downvoterIds', 'updatedAt'])
             ||
             // Host / co-host / author marking answered
             (
@@ -457,6 +498,81 @@ service cloud.firestore {
           && isValidId(roomId)
           && isValidId(questionId)
           && (existing().authorId == request.auth.uid || isRoomHostOrCoHost(roomId));
+      }
+
+      match /notes/{noteId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(noteId);
+        allow list: if isSignedIn() && resource.data.roomId == roomId;
+
+        allow create: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(noteId)
+          && isValidNote(incoming())
+          && incoming().roomId == roomId
+          && incoming().authorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isRoomActive(roomId);
+
+        allow update: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(noteId)
+          && isValidNote(incoming())
+          && incoming().roomId == existing().roomId
+          && incoming().authorId == existing().authorId
+          && incoming().authorName == existing().authorName
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isRoomActive(roomId)
+          && (
+            // Author or host editing note body/category/completed state
+            (
+              (existing().authorId == request.auth.uid || isRoomHostOrCoHost(roomId))
+              && incoming().diff(existing()).affectedKeys().hasOnly(['body', 'category', 'completed', 'updatedAt'])
+            )
+            ||
+            // Any participant toggling completed checkbox on shared action items
+            incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'updatedAt'])
+          );
+
+        allow delete: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(noteId)
+          && (existing().authorId == request.auth.uid || isRoomHostOrCoHost(roomId));
+      }
+
+      match /breakout_rooms/{breakoutId} {
+        allow get: if isSignedIn() && isValidId(roomId) && isValidId(breakoutId);
+        allow list: if isSignedIn() && resource.data.roomId == roomId;
+
+        // Strictly host or co-host only can create, update, or delete breakout rooms
+        allow create: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(breakoutId)
+          && isValidBreakoutRoom(incoming())
+          && incoming().roomId == roomId
+          && incoming().creatorId == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isRoomActive(roomId)
+          && isRoomHostOrCoHost(roomId);
+
+        allow update: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(breakoutId)
+          && isValidBreakoutRoom(incoming())
+          && incoming().roomId == existing().roomId
+          && incoming().creatorId == existing().creatorId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isRoomActive(roomId)
+          && isRoomHostOrCoHost(roomId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'isOpen', 'updatedAt']);
+
+        allow delete: if isSignedIn()
+          && isValidId(roomId)
+          && isValidId(breakoutId)
+          && isRoomHostOrCoHost(roomId);
       }
 
       match /whiteboard/{strokeId} {

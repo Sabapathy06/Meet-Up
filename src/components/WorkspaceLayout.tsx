@@ -12,6 +12,7 @@ import {
   MessageSquare,
   Moon,
   PlusCircle,
+  RefreshCw,
   Settings,
   Sun,
   X,
@@ -20,6 +21,7 @@ import { ConnectMeetLogo } from './BrandLogo';
 import { GeminiChatDrawer } from './GeminiChatDrawer';
 import { ParticipantAvatar } from './ParticipantAvatar';
 import { useApp } from '../context/AppContext';
+import type { TranslationKey } from '../lib/i18n';
 import type { AppScreen } from '../types/connectmeet';
 
 interface WorkspaceLayoutProps {
@@ -31,14 +33,18 @@ interface WorkspaceLayoutProps {
   children: React.ReactNode;
 }
 
-const NAV_ITEMS: Array<{ screen: AppScreen; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-  { screen: 'dashboard', label: 'Dashboard', icon: Home },
-  { screen: 'new-meeting', label: 'New Meeting', icon: PlusCircle },
-  { screen: 'join-meeting', label: 'Join Meeting', icon: LogIn },
-  { screen: 'schedule', label: 'Schedule', icon: Calendar },
-  { screen: 'history', label: 'History', icon: Clock },
-  { screen: 'recordings', label: 'Recordings', icon: Film },
-  { screen: 'settings', label: 'Settings', icon: Settings },
+const NAV_ITEMS: Array<{
+  screen: AppScreen;
+  labelKey: TranslationKey;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { screen: 'dashboard', labelKey: 'nav.dashboard', icon: Home },
+  { screen: 'new-meeting', labelKey: 'nav.newMeeting', icon: PlusCircle },
+  { screen: 'join-meeting', labelKey: 'nav.joinMeeting', icon: LogIn },
+  { screen: 'schedule', labelKey: 'nav.schedule', icon: Calendar },
+  { screen: 'history', labelKey: 'nav.history', icon: Clock },
+  { screen: 'recordings', labelKey: 'nav.recordings', icon: Film },
+  { screen: 'settings', labelKey: 'nav.settings', icon: Settings },
 ];
 
 export function WorkspaceLayout({
@@ -54,7 +60,9 @@ export function WorkspaceLayout({
     firebaseUser,
     theme,
     toggleTheme,
+    t,
     notifications,
+    refreshNotifications,
     markAllNotificationsRead,
     logout,
   } = useApp();
@@ -67,7 +75,7 @@ export function WorkspaceLayout({
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
   const displayName =
-    profile?.displayName || profile?.fullName || firebaseUser?.displayName || 'MeetUp User';
+    profile?.displayName || profile?.fullName || firebaseUser?.displayName || 'Meet-Up User';
   const email = profile?.email || firebaseUser?.email || '';
 
   const handleNav = (screen: AppScreen) => {
@@ -110,7 +118,7 @@ export function WorkspaceLayout({
         </div>
 
         <nav className="flex-1 px-3 py-5 space-y-1 overflow-y-auto">
-          {NAV_ITEMS.map(({ screen, label, icon: Icon }) => {
+          {NAV_ITEMS.map(({ screen, labelKey, icon: Icon }) => {
             const active = activeScreen === screen;
             return (
               <button
@@ -124,7 +132,7 @@ export function WorkspaceLayout({
                 }`}
               >
                 <Icon className={`h-4 w-4 shrink-0 ${active ? 'text-[#2563eb] dark:text-[#b4c5ff]' : 'text-slate-400 dark:text-slate-400'}`} />
-                <span>{label}</span>
+                <span>{t(labelKey)}</span>
               </button>
             );
           })}
@@ -157,7 +165,7 @@ export function WorkspaceLayout({
             className="mt-2 w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors disabled:opacity-60 cursor-pointer"
           >
             <LogOut className="h-3.5 w-3.5" />
-            {signingOut ? 'Signing out...' : 'Sign Out'}
+            {signingOut ? t('header.signingOut') : t('header.signOut')}
           </button>
         </div>
       </aside>
@@ -182,7 +190,7 @@ export function WorkspaceLayout({
               </button>
             </div>
             <nav className="flex-1 p-3 space-y-1">
-              {NAV_ITEMS.map(({ screen, label, icon: Icon }) => {
+              {NAV_ITEMS.map(({ screen, labelKey, icon: Icon }) => {
                 const active = activeScreen === screen;
                 return (
                   <button
@@ -196,7 +204,7 @@ export function WorkspaceLayout({
                     }`}
                   >
                     <Icon className="h-4 w-4 shrink-0" />
-                    <span>{label}</span>
+                    <span>{t(labelKey)}</span>
                   </button>
                 );
               })}
@@ -224,7 +232,7 @@ export function WorkspaceLayout({
                 className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors disabled:opacity-60 cursor-pointer"
               >
                 <LogOut className="h-4 w-4" />
-                {signingOut ? 'Signing out...' : 'Sign Out'}
+                {signingOut ? t('header.signingOut') : t('header.signOut')}
               </button>
             </div>
           </div>
@@ -256,18 +264,20 @@ export function WorkspaceLayout({
                 setProfileMenuOpen(false);
                 setChatOpen(true);
               }}
-              aria-label="Open MeetUp Assistant"
+              aria-label="Open Meet-Up Assistant"
               className="inline-flex items-center gap-1.5 rounded-full border border-[#0f2350]/10 dark:border-white/12 bg-white dark:bg-[#131b2e] px-3.5 py-2 text-xs font-semibold text-[#0f2350] dark:text-slate-200 shadow-2xs dark:shadow-none hover:border-[#2563eb]/35 hover:bg-blue-50/50 dark:hover:bg-[#1e2942] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <MessageSquare className="h-3.5 w-3.5 text-[#2563eb] dark:text-[#b4c5ff]" />
-              <span className="hidden sm:inline">Assistant</span>
+              <span className="hidden sm:inline">{t('header.assistant')}</span>
             </button>
 
             <button
               type="button"
               onClick={toggleTheme}
-              title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              title={theme === 'dark' ? t('header.switchToDayLight') : t('header.switchToLuminousDark')}
+              aria-label={
+                theme === 'dark' ? t('header.switchToDayLight') : t('header.switchToLuminousDark')
+              }
               className="flex h-9 w-9 items-center justify-center rounded-full border border-[#0f2350]/10 dark:border-white/10 bg-white dark:bg-[#131b2e] text-slate-700 dark:text-slate-200 shadow-2xs dark:shadow-none hover:bg-[#f1f5fb] dark:hover:bg-[#1e2942] transition-colors cursor-pointer"
             >
               {theme === 'dark' ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4 text-[#0f2350]" />}
@@ -278,9 +288,15 @@ export function WorkspaceLayout({
                 type="button"
                 onClick={() => {
                   setProfileMenuOpen(false);
-                  setNotifOpen((o) => !o);
+                  setNotifOpen((o) => {
+                    const next = !o;
+                    if (next) {
+                      void refreshNotifications();
+                    }
+                    return next;
+                  });
                 }}
-                aria-label="Notifications"
+                aria-label={t('header.notifications')}
                 className="relative flex h-9 w-9 items-center justify-center rounded-full border border-[#0f2350]/10 dark:border-white/10 bg-white dark:bg-[#131b2e] text-slate-700 dark:text-slate-200 shadow-2xs dark:shadow-none hover:bg-[#f1f5fb] dark:hover:bg-[#1e2942] transition-colors cursor-pointer"
               >
                 <Bell className="h-4 w-4" />
@@ -294,29 +310,42 @@ export function WorkspaceLayout({
               {notifOpen && (
                 <>
                   <div className="fixed inset-0 z-10" onClick={() => setNotifOpen(false)} />
-                  <div className="absolute right-0 mt-2 z-20 w-80 rounded-2xl border border-[#0f2350]/10 dark:border-white/10 bg-white dark:bg-[#131b2e] shadow-xl shadow-slate-900/10 dark:shadow-black/40 overflow-hidden">
-                    <div className="flex items-center justify-between px-4 py-3 border-b border-[#0f2350]/8 dark:border-white/8">
+                  <div className="absolute right-0 mt-2 z-20 w-80 sm:w-96 rounded-2xl border border-[#0f2350]/10 dark:border-white/10 bg-white dark:bg-[#131b2e] shadow-xl shadow-slate-900/10 dark:shadow-black/40 overflow-hidden">
+                    <div className="flex items-center justify-between px-4 py-3 border-b border-[#0f2350]/8 dark:border-white/8 gap-2">
                       <span className="text-sm font-semibold text-[#0f2350] dark:text-white">
-                        Notifications
+                        {t('header.notifications')}
                       </span>
-                      {unreadCount > 0 && (
+                      <div className="flex items-center gap-2.5">
                         <button
                           type="button"
-                          onClick={() => markAllNotificationsRead()}
-                          className="text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff] hover:underline cursor-pointer"
+                          onClick={() => void refreshNotifications()}
+                          title={t('header.refresh')}
+                          aria-label={t('header.refresh')}
+                          className="p-1 rounded-lg text-slate-400 hover:text-[#2563eb] dark:hover:text-[#b4c5ff] hover:bg-slate-100 dark:hover:bg-white/10 transition-colors cursor-pointer"
                         >
-                          Mark all read
+                          <RefreshCw className="h-3.5 w-3.5" />
                         </button>
-                      )}
+                        {unreadCount > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => markAllNotificationsRead()}
+                            className="text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff] hover:underline cursor-pointer"
+                          >
+                            {t('header.markAllRead')}
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-white/6">
+                    <div className="max-h-80 overflow-y-auto divide-y divide-slate-100 dark:divide-white/6">
                       {notifications.length === 0 ? (
                         <p className="px-4 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
-                          No notifications yet.
+                          {t('header.noNotifications')}
                         </p>
                       ) : (
                         notifications.map((n) => {
-                          const codeMatch = n.message.match(/ID:\s*([a-z0-9-]{6,24})/i);
+                          const codeMatch =
+                            n.message.match(/ID:\s*([a-z0-9-]{6,24})/i) ||
+                            n.message.match(/[?&]join=([a-z0-9-]{6,24})/i);
                           const inviteCode = codeMatch ? codeMatch[1] : null;
                           const targetScreen: AppScreen =
                             n.notificationType === 'reminder' || n.notificationType === 'invite'
@@ -369,7 +398,7 @@ export function WorkspaceLayout({
                                     className="inline-flex items-center gap-1.5 rounded-full bg-[#2563eb] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#1d4ed8] transition-colors cursor-pointer"
                                   >
                                     <LogIn className="h-3 w-3" />
-                                    Join Meeting ({inviteCode})
+                                    {t('header.joinMeetingCode', { code: inviteCode })}
                                   </button>
                                 </div>
                               )}
@@ -389,7 +418,7 @@ export function WorkspaceLayout({
               className="hidden md:inline-flex items-center gap-1.5 rounded-full bg-[#2563eb] px-4 py-2 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-[#1d4ed8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <PlusCircle className="h-3.5 w-3.5" />
-              New Meeting
+              {t('header.newMeeting')}
             </button>
 
             {/* User Profile Dropdown Menu with Sign Out */}
@@ -442,7 +471,7 @@ export function WorkspaceLayout({
                         className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-[#f1f5fb] dark:hover:bg-white/6 transition-colors cursor-pointer"
                       >
                         <Settings className="h-3.5 w-3.5 text-slate-400" />
-                        Profile & Settings
+                        {t('header.profileSettings')}
                       </button>
                       <button
                         type="button"
@@ -451,7 +480,7 @@ export function WorkspaceLayout({
                         className="w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors disabled:opacity-60 cursor-pointer"
                       >
                         <LogOut className="h-3.5 w-3.5" />
-                        {signingOut ? 'Signing out...' : 'Sign Out'}
+                        {signingOut ? t('header.signingOut') : t('header.signOut')}
                       </button>
                     </div>
                   </div>

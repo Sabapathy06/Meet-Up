@@ -90,6 +90,11 @@ export function NewMeetingScreen({ onNavigate, onEnterLobby }: NewMeetingScreenP
     window.setTimeout(() => setCopied(false), 2000);
   };
 
+  const handleCopyId = async (code: string) => {
+    await navigator.clipboard.writeText(code).catch(() => {});
+    pushToast('Meeting ID copied to clipboard', 'success');
+  };
+
   const handleSendInvite = async (e: React.FormEvent) => {
     e.preventDefault();
     const targetEmail = inviteEmail.trim();
@@ -106,11 +111,11 @@ export function NewMeetingScreen({ onNavigate, onEnterLobby }: NewMeetingScreenP
         note: res.delivery.note,
       });
       if (res.delivery.sent) {
-        pushToast('Invitation email sent', 'success', res.delivery.note);
+        pushToast('Invite sent', 'success', targetEmail);
       } else if (res.delivery.inAppDelivered) {
-        pushToast('Invite delivered in MeetUp', 'success', res.delivery.note);
+        pushToast('Invite sent in Meet-Up', 'success', targetEmail);
       } else {
-        pushToast('Invite saved — open Email App or copy link', 'info', res.delivery.note);
+        pushToast('Invite saved', 'info', 'Open Email App to send.');
       }
       setInviteEmail('');
     } catch (err) {
@@ -267,9 +272,15 @@ export function NewMeetingScreen({ onNavigate, onEnterLobby }: NewMeetingScreenP
                 {createdForLater.title}
               </h4>
             </div>
-            <span className="font-mono text-sm font-semibold text-slate-700 dark:text-slate-200">
-              ID: {createdForLater.meetingCode}
-            </span>
+            <button
+              type="button"
+              onClick={() => handleCopyId(createdForLater.meetingCode)}
+              title="Copy Meeting ID"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-white/12 bg-white/80 dark:bg-[#0b1326]/70 px-3 py-1.5 font-mono text-sm font-semibold tracking-wider text-slate-800 dark:text-slate-100 hover:border-[#2563eb] transition-colors cursor-pointer"
+            >
+              <span>{createdForLater.meetingCode}</span>
+              <Copy className="h-3.5 w-3.5 text-[#2563eb] dark:text-[#b4c5ff]" />
+            </button>
           </div>
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
@@ -310,22 +321,28 @@ export function NewMeetingScreen({ onNavigate, onEnterLobby }: NewMeetingScreenP
             </div>
             {lastInviteDelivery && (
               <div
-                className={`rounded-xl border px-3.5 py-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+                className={`rounded-xl border px-3 py-2 text-xs flex items-center justify-between gap-2 ${
                   lastInviteDelivery.sent
                     ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-200'
                     : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-100'
                 }`}
               >
-                <span>
-                  <strong>{lastInviteDelivery.email}:</strong> {lastInviteDelivery.note}
+                <span className="truncate">
+                  <strong>{lastInviteDelivery.email}</strong>
+                  {' · '}
+                  {lastInviteDelivery.sent
+                    ? 'Sent'
+                    : lastInviteDelivery.inAppDelivered
+                      ? 'Sent in Meet-Up'
+                      : 'Ready'}
                 </span>
                 {!lastInviteDelivery.sent && (
                   <a
                     href={lastInviteDelivery.mailtoUrl}
-                    className="inline-flex items-center gap-1 rounded-full bg-[#2563eb] px-3 py-1 text-[11px] font-semibold text-white hover:bg-blue-600 shrink-0 w-fit"
+                    className="inline-flex items-center gap-1 rounded-full bg-[#2563eb] px-3 py-1 text-[11px] font-semibold text-white hover:bg-blue-600 shrink-0"
                   >
                     <ExternalLink className="h-3 w-3" />
-                    Open Email App
+                    Email App
                   </a>
                 )}
               </div>
@@ -361,6 +378,7 @@ interface JoinMeetingScreenProps {
 }
 
 export function JoinMeetingScreen({ initialCode = '', onEnterLobby }: JoinMeetingScreenProps) {
+  const { t } = useApp();
   const [input, setInput] = useState(initialCode);
   const [passcode, setPasscode] = useState('');
   const [validating, setValidating] = useState(false);
@@ -368,19 +386,49 @@ export function JoinMeetingScreen({ initialCode = '', onEnterLobby }: JoinMeetin
   const [error, setError] = useState<string | null>(null);
 
   const extractCode = (raw: string): string => {
-    const trimmed = raw.trim();
-    try {
-      if (trimmed.includes('://')) {
-        const u = new URL(trimmed);
-        const param = u.searchParams.get('join');
-        if (param) return param.trim();
-        const segs = u.pathname.split('/').filter(Boolean);
-        return segs[segs.length - 1] || trimmed;
-      }
-    } catch {
-      // Not a URL
+    // Strip invisible zero-width characters & normalize typographic dashes/spaces
+    const cleaned = raw
+      .replace(/[\u200B-\u200D\uFEFF\u00A0]/g, ' ')
+      .replace(/[\u2010-\u2015\u2212]/g, '-')
+      .trim();
+    if (!cleaned) return '';
+
+    // 1. Extract ?join=<code> from full or partial URLs (even embedded in message text)
+    const joinQueryMatch = cleaned.match(/[?&]join=([a-zA-Z0-9_-]+)/i);
+    if (joinQueryMatch?.[1]) {
+      return joinQueryMatch[1].trim().toLowerCase();
     }
-    return trimmed;
+
+    // 2. Parse explicit http(s) URL if pasted
+    const urlMatch = cleaned.match(/https?:\/\/[^\s]+/i);
+    if (urlMatch?.[0]) {
+      try {
+        const u = new URL(urlMatch[0]);
+        const param = u.searchParams.get('join');
+        if (param) return param.trim().toLowerCase();
+        const segs = u.pathname.split('/').filter(Boolean);
+        if (segs.length > 0) return segs[segs.length - 1].trim().toLowerCase();
+      } catch {
+        // Fall through
+      }
+    }
+
+    // 3. Extract 3-4-3 code pattern (accepts hyphens, spaces, underscores, or "ID: xxx-xxxx-xxx")
+    const dashedMatch = cleaned.match(/\b([a-zA-Z0-9]{3})[\s\-_]+([a-zA-Z0-9]{4})[\s\-_]+([a-zA-Z0-9]{3})\b/);
+    if (dashedMatch) {
+      return `${dashedMatch[1]}-${dashedMatch[2]}-${dashedMatch[3]}`.toLowerCase();
+    }
+
+    // 4. Strip common prefixes like "ID:" or "Meeting ID:"
+    const withoutPrefix = cleaned.replace(/^(?:meeting\s*(?:id|code)|id|code)\s*[:#-]?\s*/i, '').trim();
+
+    // 5. Format 10 contiguous letters without hyphens into 3-4-3
+    const compact = withoutPrefix.replace(/[^a-zA-Z0-9-]/g, '').toLowerCase();
+    if (/^[a-z]{10}$/.test(compact)) {
+      return `${compact.slice(0, 3)}-${compact.slice(3, 7)}-${compact.slice(7, 10)}`;
+    }
+
+    return withoutPrefix.toLowerCase();
   };
 
   const validateCode = async (rawValue: string) => {
@@ -404,6 +452,7 @@ export function JoinMeetingScreen({ initialCode = '', onEnterLobby }: JoinMeetin
 
   useEffect(() => {
     if (initialCode) {
+      setInput(initialCode);
       validateCode(initialCode);
     }
   }, [initialCode]);
@@ -417,10 +466,10 @@ export function JoinMeetingScreen({ initialCode = '', onEnterLobby }: JoinMeetin
     <div className="max-w-2xl space-y-6">
       <div>
         <h2 className="font-display text-2xl font-bold text-[#0f2350] dark:text-white mb-1">
-          Join a Meeting
+          {t('nav.joinMeeting')}
         </h2>
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          Enter a MeetUp meeting code (e.g. <span className="font-mono">abc-defg-hij</span>)
+          Enter a Meet-Up meeting code (e.g. <span className="font-mono">abc-defg-hij</span>)
           or paste a full invite link to validate room details before entering.
         </p>
       </div>
@@ -431,7 +480,7 @@ export function JoinMeetingScreen({ initialCode = '', onEnterLobby }: JoinMeetin
       >
         <div>
           <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-            Meeting ID or invite link
+            {t('meeting.meetingIdOrLink')}
           </label>
           <div className="flex flex-col sm:flex-row gap-2.5">
             <input
@@ -446,7 +495,7 @@ export function JoinMeetingScreen({ initialCode = '', onEnterLobby }: JoinMeetin
               disabled={validating}
               className="rounded-full bg-[#2563eb] px-6 py-2.5 text-sm font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-[#1d4ed8] transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {validating ? 'Checking...' : 'Validate Meeting'}
+              {validating ? 'Checking...' : t('meeting.validateMeeting')}
             </button>
           </div>
         </div>
@@ -486,7 +535,7 @@ export function JoinMeetingScreen({ initialCode = '', onEnterLobby }: JoinMeetin
           </div>
 
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-            <span>Host: {meeting.hostName || 'MeetUp Host'}</span>
+            <span>Host: {meeting.hostName || 'Meet-Up Host'}</span>
             <span aria-hidden="true">·</span>
             <span>{meeting.isPrivate ? 'Waiting room enabled' : 'Direct entry'}</span>
             {meeting.isLocked && (

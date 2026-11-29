@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   User,
   browserLocalPersistence,
@@ -15,6 +15,12 @@ import {
 } from 'firebase/auth';
 import { api, clearCachedAuthToken } from '../lib/api';
 import { auth, githubAuthProvider, googleAuthProvider } from '../lib/firebase';
+import {
+  normalizeLanguageCode,
+  translate,
+  type SupportedLanguage,
+  type TranslationKey,
+} from '../lib/i18n';
 import { syncUserProfileToFirestore } from '../lib/roomRealtime';
 import type {
   IntegrationsStatus,
@@ -40,6 +46,9 @@ interface AppContextValue {
   theme: 'dark' | 'light';
   setTheme: (next: 'dark' | 'light') => void;
   toggleTheme: () => void;
+  language: SupportedLanguage;
+  setLanguage: (next: SupportedLanguage) => void;
+  t: (key: TranslationKey, vars?: Record<string, string | number>) => string;
   signInWithGoogle: () => Promise<void>;
   signInWithGithub: () => Promise<void>;
   signInWithEmail: (email: string, password: string, rememberMe?: boolean) => Promise<void>;
@@ -73,7 +82,18 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
     return 'dark';
   });
+  const [language, setLanguageState] = useState<SupportedLanguage>(() => {
+    try {
+      const saved = localStorage.getItem('meetup_language');
+      if (saved) return normalizeLanguageCode(saved);
+    } catch {
+      // Ignore storage access errors
+    }
+    return 'en';
+  });
   const [toasts, setToasts] = useState<ToastItem[]>([]);
+  const seenNotificationIdsRef = useRef<Set<number>>(new Set());
+  const notificationsInitializedRef = useRef(false);
 
   const pushToast = useCallback(
     (title: string, variant: ToastItem['variant'] = 'info', description?: string) => {
@@ -125,6 +145,39 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setTheme(theme === 'dark' ? 'light' : 'dark');
   }, [theme, setTheme]);
 
+  const applyLanguageCode = useCallback((next: SupportedLanguage) => {
+    document.documentElement.lang = next;
+    try {
+      localStorage.setItem('meetup_language', next);
+    } catch {
+      // Ignore storage write errors
+    }
+  }, []);
+
+  useEffect(() => {
+    applyLanguageCode(language);
+  }, [language, applyLanguageCode]);
+
+  const setLanguage = useCallback(
+    (nextRaw: SupportedLanguage) => {
+      const next = normalizeLanguageCode(nextRaw);
+      setLanguageState(next);
+      applyLanguageCode(next);
+      setSettings((prev) => (prev ? { ...prev, language: next } : prev));
+      if (auth.currentUser) {
+        api.updateSettings({ language: next }).catch(() => {
+          // Non-blocking preference save
+        });
+      }
+    },
+    [applyLanguageCode]
+  );
+
+  const t = useCallback(
+    (key: TranslationKey, vars?: Record<string, string | number>) => translate(language, key, vars),
+    [language]
+  );
+
   const applyProfileUpdate = useCallback((nextProfile: UserProfile) => {
     setProfile(nextProfile);
     syncUserProfileToFirestore(nextProfile).catch(() => {});
@@ -148,20 +201,40 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setThemeState(data.settings.theme);
         applyThemeClass(data.settings.theme);
       }
+      if (data.settings?.language) {
+        const normalizedLang = normalizeLanguageCode(data.settings.language);
+        setLanguageState(normalizedLang);
+        applyLanguageCode(normalizedLang);
+      }
     } catch (error) {
       console.error('Profile sync error:', error);
     }
-  }, [applyThemeClass]);
+  }, [applyLanguageCode, applyThemeClass]);
 
   const refreshNotifications = useCallback(async () => {
     if (!auth.currentUser) return;
     try {
       const data = await api.listNotifications();
-      setNotifications(data.notifications);
+      const nextList = Array.isArray(data.notifications) ? data.notifications : [];
+      if (notificationsInitializedRef.current) {
+        const newlyArrivedInvites = nextList.filter(
+          (n) =>
+            !n.isRead &&
+            n.notificationType === 'invite' &&
+            !seenNotificationIdsRef.current.has(n.id)
+        );
+        if (newlyArrivedInvites.length > 0) {
+          const latest = newlyArrivedInvites[0];
+          pushToast(latest.title, 'info', latest.message);
+        }
+      }
+      nextList.forEach((n) => seenNotificationIdsRef.current.add(n.id));
+      notificationsInitializedRef.current = true;
+      setNotifications(nextList);
     } catch {
       // Handled gracefully
     }
-  }, []);
+  }, [pushToast]);
 
   const markAllNotificationsRead = useCallback(async () => {
     if (!auth.currentUser) return;
@@ -194,9 +267,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       setFirebaseUser(user);
       if (user) {
+        seenNotificationIdsRef.current.clear();
+        notificationsInitializedRef.current = false;
         await refreshProfile();
         await refreshNotifications();
       } else {
+        seenNotificationIdsRef.current.clear();
+        notificationsInitializedRef.current = false;
         setProfile(null);
         setSettings(null);
         setNotifications([]);
@@ -205,6 +282,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     });
     return () => unsubscribe();
   }, [refreshProfile, refreshNotifications]);
+
+  // Live notification sync: poll every 12s while visible and refresh immediately on tab focus
+  useEffect(() => {
+    if (!firebaseUser) return;
+    const pollIfVisible = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        void refreshNotifications();
+      }
+    };
+    const intervalId = window.setInterval(pollIfVisible, 12_000);
+    const onFocus = () => {
+      if (navigator.onLine) {
+        void refreshNotifications();
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && navigator.onLine) {
+        void refreshNotifications();
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [firebaseUser, refreshNotifications]);
 
   const signInWithGoogle = useCallback(async () => {
     await signInWithPopup(auth, googleAuthProvider);
@@ -284,7 +389,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setProfile(null);
     setSettings(null);
     setNotifications([]);
-    pushToast('Signed out of MeetUp', 'info');
+    pushToast('Signed out of Meet-Up', 'info');
   }, [pushToast]);
 
   return (
@@ -299,6 +404,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         theme,
         setTheme,
         toggleTheme,
+        language,
+        setLanguage,
+        t,
         signInWithGoogle,
         signInWithGithub,
         signInWithEmail,
