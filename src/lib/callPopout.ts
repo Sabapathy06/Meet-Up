@@ -7,6 +7,7 @@ export interface CallPipSnapshot {
   activeLabel: string;
   activeStream: MediaStream | null;
   mirror: boolean;
+  isPresenting?: boolean;
   elapsedText: string;
 }
 
@@ -64,6 +65,14 @@ export function isAndroidBrowser(): boolean {
   return /Android/i.test(navigator.userAgent);
 }
 
+export function isIOSBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return (
+    /iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  );
+}
+
 function supportsStandardVideoPip(): boolean {
   if (typeof document === 'undefined') return false;
   return Boolean(
@@ -94,30 +103,67 @@ export function isAnyOsPipSupported(): boolean {
   return Boolean(getDocumentPipApi() || isVideoPipSupported() || isAndroidBrowser());
 }
 
+/**
+ * Creates a lightweight background-resistant Web Worker ticker so canvas.captureStream()
+ * continues pushing live video frames even after the user switches apps or goes to the mobile Home screen.
+ */
+function createBackgroundTicker(onTick: () => void, intervalMs: number): () => void {
+  if (typeof Worker !== 'undefined' && typeof Blob !== 'undefined' && typeof URL !== 'undefined') {
+    try {
+      const code = `let t = setInterval(() => postMessage(0), ${Math.max(33, Math.round(intervalMs))}); self.onmessage = () => clearInterval(t);`;
+      const blob = new Blob([code], { type: 'application/javascript' });
+      const blobUrl = URL.createObjectURL(blob);
+      const worker = new Worker(blobUrl);
+      worker.onmessage = () => onTick();
+      return () => {
+        try {
+          worker.postMessage('stop');
+          worker.terminate();
+        } catch {
+          // Ignore cleanup errors
+        }
+        try {
+          URL.revokeObjectURL(blobUrl);
+        } catch {
+          // Ignore
+        }
+      };
+    } catch {
+      // Fall back to window.setInterval below
+    }
+  }
+
+  const timer = window.setInterval(onTick, intervalMs);
+  return () => window.clearInterval(timer);
+}
+
 const MIC_ON_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" x2="12" y1="19" y2="22"/></svg>`;
 const MIC_OFF_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="2" x2="22" y1="2" y2="22"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><line x1="12" x2="12" y1="19" y2="22"/></svg>`;
 const CAM_ON_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/></svg>`;
 const CAM_OFF_SVG = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.66 6H14a2 2 0 0 1 2 2v2.5l5.248-3.062A.5.5 0 0 1 22 7.87v8.196"/><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"/><path d="m2 2 20 20"/></svg>`;
 const HANGUP_SVG = `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><line x1="22" x2="2" y1="2" y2="22"/></svg>`;
+const USERS_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>`;
 
 /**
  * Manages a live Picture-in-Picture pop-up window for an active Meet-Up call on Desktop & Mobile.
  * - Desktop: Prefers interactive Document PiP with clean bottom-only controls (Mute, Decline, Camera),
- *   falling back to pre-warmed uncluttered Video PiP with MediaSession conferencing controls.
- * - Mobile (iOS Safari & Android Chrome): Pre-primes a 320x180 Canvas-composited <video autoPictureInPicture>
- *   with a 0-gain silent audio keepalive track + MediaSession handlers so leaving the browser/app enters
- *   system-wide over-screen PiP, plus native WebKit PiP on iOS and Android fullscreen-to-OS-PiP when tapped.
+ *   centered presentation view, and right-corner member count; falls back to uncluttered Video PiP.
+ * - Mobile (Android Chrome & iOS Safari): Keeps an unoccluded, Web-Worker-driven <video autoPictureInPicture>
+ *   stream paired with an inaudible 1Hz infrasonic audio keepalive track + MediaSession conferencing controls
+ *   so Android Chrome & iOS Safari treat the call as an active audible video session eligible for OS-level
+ *   floating PiP over the Home Screen and other mobile apps.
  */
 export class CallPipManager {
   private canvas: HTMLCanvasElement | null = null;
   private ctx: CanvasRenderingContext2D | null = null;
   private pipVideo: ExtendedHTMLVideoElement | null = null;
+  private directIosVideo: ExtendedHTMLVideoElement | null = null;
   private sourceVideo: HTMLVideoElement | null = null;
   private currentSourceStreamId: string | null = null;
   private keepaliveAudioCtx: AudioContext | null = null;
   private keepaliveAudioTrack: MediaStreamTrack | null = null;
-  private renderTimer: number | null = null;
-  private renderIntervalMs = 1000;
+  private stopTickerFn: (() => void) | null = null;
+  private renderIntervalMs = 0;
   private docPipWindow: Window | null = null;
   private docPipVideoEl: HTMLVideoElement | null = null;
   private snapshot: CallPipSnapshot;
@@ -183,9 +229,14 @@ export class CallPipManager {
     this.registerMediaSessionHandlers();
   }
 
+  private getIdleRenderIntervalMs(): number {
+    // Keep mobile smoothly fed (~15fps) at all times so OS PiP heuristics never mark the video stalled
+    return isMobileBrowser() ? 66 : 500;
+  }
+
   /**
-   * Pre-primes the Canvas stream, <video autoPictureInPicture>, silent audio keepalive track,
-   * and MediaSession handlers so automatic PiP on tab/app switch has readyState >= 2 immediately.
+   * Pre-primes the Canvas stream, unoccluded <video autoPictureInPicture>, infrasonic keepalive audio track,
+   * Web Worker frame ticker, and MediaSession handlers so automatic OS PiP on tab/app/Home switch is ready.
    */
   public warmUp(autoPipEnabled = this.autoPipEnabled, fromUserGesture = false) {
     if (this.destroyed || typeof document === 'undefined') return;
@@ -194,21 +245,28 @@ export class CallPipManager {
     if (!video) return;
 
     this.setAutoPipEnabled(autoPipEnabled);
-    this.startRenderLoop(this.activeMode === 'video' || this.activeMode === 'fullscreen' ? 50 : 1000);
+    this.startRenderLoop(
+      this.activeMode === 'video' || this.activeMode === 'fullscreen'
+        ? 50
+        : this.getIdleRenderIntervalMs()
+    );
 
     if (fromUserGesture) {
       this.gestureUnlocked = true;
-      this.attachSilentAudioKeepalive();
+      this.attachInfrasonicAudioKeepalive();
     }
 
     if (video.paused) {
+      if (this.gestureUnlocked && this.keepaliveAudioTrack) {
+        video.muted = false;
+      }
       video.play().catch(() => {
         video.muted = true;
         video.play().catch(() => {});
       });
     } else if (this.gestureUnlocked && this.keepaliveAudioTrack && video.muted) {
-      // Unmute strictly when our 0-gain silent track is the only audio track on pipVideo
-      // so Android Chrome, Desktop Chrome, and iOS Safari treat this as an active media session.
+      // Unmute strictly with our inaudible 1Hz infrasonic track attached so Android Chrome's
+      // AudioMonitor & iOS AudioSession recognize an active media playback session for OS-level PiP.
       video.muted = false;
       video.play().catch(() => {
         video.muted = true;
@@ -233,7 +291,7 @@ export class CallPipManager {
     } else if (this.activeMode === 'fullscreen') {
       this.applyFullscreenVideoStyles(false);
       this.activeMode = null;
-      this.startRenderLoop(1000);
+      this.startRenderLoop(this.getIdleRenderIntervalMs());
       this.onStateChange(false, null);
     }
   };
@@ -241,6 +299,8 @@ export class CallPipManager {
   private applyFullscreenVideoStyles(isFs: boolean) {
     if (!this.pipVideo) return;
     if (isFs) {
+      this.pipVideo.style.top = '0';
+      this.pipVideo.style.left = '0';
       this.pipVideo.style.width = '100vw';
       this.pipVideo.style.height = '100vh';
       this.pipVideo.style.opacity = '1';
@@ -249,19 +309,29 @@ export class CallPipManager {
       this.pipVideo.style.background = '#090d16';
       this.pipVideo.style.objectFit = 'contain';
     } else {
-      // Keep non-trivial 320x180 dimensions with non-zero opacity behind the app so
-      // Android Chrome and iOS Safari allow OS-level PiP even when the camera is off.
-      this.pipVideo.style.width = '320px';
-      this.pipVideo.style.height = '180px';
-      this.pipVideo.style.opacity = '0.01';
+      // Unoccluded (z-index: 1), non-trivial viewport dimensions (240x135), strictly non-zero opacity (0.005)
+      // so Blink's MediaVideoVisibilityTracker & iOS WebKit treat it as visible for OS PiP while remaining
+      // visually imperceptible and non-interactive (pointer-events: none).
+      this.pipVideo.style.top = '56px';
+      this.pipVideo.style.left = '0';
+      this.pipVideo.style.width = '240px';
+      this.pipVideo.style.height = '135px';
+      this.pipVideo.style.opacity = '0.005';
       this.pipVideo.style.pointerEvents = 'none';
-      this.pipVideo.style.zIndex = '-1';
+      this.pipVideo.style.zIndex = '1';
       this.pipVideo.style.background = 'transparent';
       this.pipVideo.style.objectFit = 'cover';
     }
   }
 
-  private attachSilentAudioKeepalive() {
+  /**
+   * Generates a 1 Hz infrasonic sine wave at tiny amplitude (gain 0.002).
+   * - Completely inaudible to human ears (20x below human hearing & unproducible by phone speakers).
+   * - Registers non-zero RMS PCM energy so Chromium's AudioMonitor & Android Chrome's
+   *   FullscreenVideoPictureInPictureController / MediaSession recognize an active media session
+   *   even when the user's mic is muted or nobody is speaking.
+   */
+  private attachInfrasonicAudioKeepalive() {
     if (this.destroyed || typeof window === 'undefined' || !this.pipVideo) return;
     try {
       if (!this.keepaliveAudioCtx) {
@@ -271,9 +341,10 @@ export class CallPipManager {
         if (!AudioCtx) return;
         const ctx = new AudioCtx();
         const osc = ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.value = 1; // 1 Hz infrasonic — 100% inaudible
         const gain = ctx.createGain();
-        // Strictly silent (0 gain) — zero audible output, keeps OS MediaSession active on mobile
-        gain.gain.value = 0;
+        gain.gain.value = 0.002; // Non-zero PCM energy for Chromium/Android audibility check
         const dest = ctx.createMediaStreamDestination();
         osc.connect(gain);
         gain.connect(dest);
@@ -336,6 +407,16 @@ export class CallPipManager {
       }
     };
 
+    safeSet('play', () => {
+      this.pipVideo?.play().catch(() => {});
+      this.syncMediaSessionMetadata();
+    });
+    safeSet('pause', () => {
+      // Keep live meeting stream alive if OS sends a soft pause while switching apps
+      if (this.pipVideo && this.pipVideo.paused && !this.destroyed) {
+        this.pipVideo.play().catch(() => {});
+      }
+    });
     safeSet('togglemicrophone', () => {
       this.actions.onToggleMic();
     });
@@ -358,7 +439,14 @@ export class CallPipManager {
   private clearMediaSession() {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
-    const actions = ['enterpictureinpicture', 'togglemicrophone', 'togglecamera', 'hangup'];
+    const actions = [
+      'play',
+      'pause',
+      'enterpictureinpicture',
+      'togglemicrophone',
+      'togglecamera',
+      'hangup',
+    ];
     actions.forEach((action) => {
       try {
         ms.setActionHandler(action as MediaSessionAction, null);
@@ -403,13 +491,11 @@ export class CallPipManager {
         video.setAttribute('autopictureinpicture', '');
       }
       video.style.position = 'fixed';
-      video.style.top = '0';
-      video.style.left = '0';
       document.body.appendChild(video);
       this.pipVideo = video;
       this.applyFullscreenVideoStyles(false);
 
-      // Tapping pipVideo while in Android Fullscreen-to-PiP mode exits fullscreen cleanly back to Meet-Up
+      // Tapping pipVideo while in Android Fullscreen-to-PiP staging exits fullscreen cleanly back to Meet-Up
       video.addEventListener('click', () => {
         if (this.activeMode === 'fullscreen') {
           void this.close();
@@ -426,7 +512,7 @@ export class CallPipManager {
       video.addEventListener('leavepictureinpicture', () => {
         if (this.activeMode === 'video') {
           this.activeMode = null;
-          this.startRenderLoop(1000);
+          this.startRenderLoop(this.getIdleRenderIntervalMs());
           this.onStateChange(false, null);
         }
       });
@@ -441,7 +527,7 @@ export class CallPipManager {
           this.onStateChange(true, 'video', { viaBackground });
         } else if (this.activeMode === 'video') {
           this.activeMode = null;
-          this.startRenderLoop(1000);
+          this.startRenderLoop(this.getIdleRenderIntervalMs());
           this.onStateChange(false, null);
         }
       });
@@ -461,25 +547,108 @@ export class CallPipManager {
     return this.pipVideo;
   }
 
+  private ensureDirectIosVideo(): ExtendedHTMLVideoElement | null {
+    if (this.destroyed || typeof document === 'undefined') return null;
+    if (!this.directIosVideo) {
+      const video = document.createElement('video') as ExtendedHTMLVideoElement;
+      video.muted = true;
+      video.playsInline = true;
+      video.autoplay = true;
+      video.setAttribute('playsinline', '');
+      video.setAttribute('webkit-playsinline', '');
+      video.disablePictureInPicture = false;
+      video.autoPictureInPicture = this.autoPipEnabled;
+      video.style.position = 'fixed';
+      video.style.top = '56px';
+      video.style.left = '0';
+      video.style.width = '240px';
+      video.style.height = '135px';
+      video.style.opacity = '0.005';
+      video.style.pointerEvents = 'none';
+      video.style.zIndex = '1';
+      document.body.appendChild(video);
+      this.directIosVideo = video;
+
+      video.addEventListener('webkitpresentationmodechanged', () => {
+        const mode = video.webkitPresentationMode;
+        if (mode === 'picture-in-picture') {
+          const viaBackground = document.visibilityState === 'hidden';
+          this.activeMode = 'video';
+          this.onStateChange(true, 'video', { viaBackground });
+        } else if (this.activeMode === 'video') {
+          this.activeMode = null;
+          this.onStateChange(false, null);
+        }
+      });
+    }
+    return this.directIosVideo;
+  }
+
+  private getStreamVideoSignature(stream: MediaStream | null): string | null {
+    if (!stream) return null;
+    const liveTracks = stream
+      .getVideoTracks()
+      .filter((t) => t.readyState === 'live' && t.enabled);
+    if (liveTracks.length === 0) return null;
+    return `${stream.id}:${liveTracks.map((t) => t.id).join(',')}`;
+  }
+
   private syncSourceVideo() {
     const stream = this.snapshot.activeStream;
-    const nextId = stream ? stream.id : null;
-    if (this.sourceVideo && this.currentSourceStreamId !== nextId) {
-      this.currentSourceStreamId = nextId;
-      this.sourceVideo.srcObject = stream;
-      if (stream) {
+    const nextSig = this.getStreamVideoSignature(stream);
+    const liveStream = nextSig ? stream : null;
+
+    if (this.sourceVideo) {
+      if (this.currentSourceStreamId !== nextSig) {
+        this.currentSourceStreamId = nextSig;
+        this.sourceVideo.srcObject = liveStream;
+        if (liveStream) {
+          this.sourceVideo.play().catch(() => {});
+        }
+      } else if (liveStream && this.sourceVideo.paused) {
         this.sourceVideo.play().catch(() => {});
       }
     }
+    if (this.directIosVideo && liveStream) {
+      if (this.directIosVideo.srcObject !== liveStream) {
+        this.directIosVideo.srcObject = liveStream;
+        this.directIosVideo.play().catch(() => {});
+      }
+    }
     if (this.docPipVideoEl) {
-      if (stream && this.docPipVideoEl.srcObject !== stream) {
-        this.docPipVideoEl.srcObject = stream;
-        this.docPipVideoEl.play().catch(() => {});
-      } else if (!stream && this.docPipVideoEl.srcObject) {
+      if (liveStream) {
+        if (this.docPipVideoEl.srcObject !== liveStream) {
+          this.docPipVideoEl.srcObject = liveStream;
+        }
+        if (this.docPipVideoEl.paused) {
+          this.docPipVideoEl.play().catch(() => {});
+        }
+      } else if (this.docPipVideoEl.srcObject) {
         this.docPipVideoEl.srcObject = null;
       }
-      this.docPipVideoEl.style.transform = this.snapshot.mirror ? 'scaleX(-1)' : 'none';
+      const isPresenting = Boolean(this.snapshot.isPresenting);
+      this.docPipVideoEl.style.objectFit = isPresenting ? 'contain' : 'cover';
+      this.docPipVideoEl.style.transform =
+        !isPresenting && this.snapshot.mirror ? 'scaleX(-1)' : 'none';
     }
+  }
+
+  private drawRoundedRect(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    r: number
+  ) {
+    const radius = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.arcTo(x + w, y, x + w, y + h, radius);
+    ctx.arcTo(x + w, y + h, x, y + h, radius);
+    ctx.arcTo(x, y + h, x, y, radius);
+    ctx.arcTo(x, y, x + w, y, radius);
+    ctx.closePath();
   }
 
   private drawFrame = () => {
@@ -487,30 +656,39 @@ export class CallPipManager {
     const ctx = this.ctx;
     const w = this.canvas.width;
     const h = this.canvas.height;
+    const isPresenting = Boolean(this.snapshot.isPresenting);
 
-    const grad = ctx.createRadialGradient(w / 2, h / 2, 24, w / 2, h / 2, Math.max(w, h) * 0.72);
-    grad.addColorStop(0, '#13203d');
-    grad.addColorStop(1, '#090d16');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, w, h);
+    if (isPresenting) {
+      ctx.fillStyle = '#050811';
+      ctx.fillRect(0, 0, w, h);
+    } else {
+      const grad = ctx.createRadialGradient(w / 2, h / 2, 24, w / 2, h / 2, Math.max(w, h) * 0.72);
+      grad.addColorStop(0, '#13203d');
+      grad.addColorStop(1, '#090d16');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+    }
 
+    const hasLiveTrack = Boolean(this.getStreamVideoSignature(this.snapshot.activeStream));
     const hasLiveVideo =
+      hasLiveTrack &&
       this.sourceVideo &&
-      this.snapshot.activeStream &&
       this.sourceVideo.readyState >= 2 &&
       this.sourceVideo.videoWidth > 0;
 
     if (hasLiveVideo && this.sourceVideo) {
       const vw = this.sourceVideo.videoWidth;
       const vh = this.sourceVideo.videoHeight;
-      const scale = Math.max(w / vw, h / vh);
+      // Presentations ALWAYS render centered with contain scaling (zero cropping);
+      // Camera feeds fill the frame cleanly with cover scaling.
+      const scale = isPresenting ? Math.min(w / vw, h / vh) : Math.max(w / vw, h / vh);
       const dw = vw * scale;
       const dh = vh * scale;
       const dx = (w - dw) / 2;
       const dy = (h - dh) / 2;
 
       ctx.save();
-      if (this.snapshot.mirror) {
+      if (!isPresenting && this.snapshot.mirror) {
         ctx.translate(w, 0);
         ctx.scale(-1, 1);
       }
@@ -540,36 +718,100 @@ export class CallPipManager {
       ctx.fillText(this.snapshot.activeLabel.slice(0, 28), w / 2, h / 2 + 56);
     }
 
+    const bottomOffset = this.activeMode === 'fullscreen' ? 56 : 14;
+
+    // Subtle "Presenting" badge in bottom-left when a screen share is centered
+    if (isPresenting) {
+      const labelText = `Presenting`;
+      ctx.font = '600 13px system-ui, -apple-system, sans-serif';
+      const textW = ctx.measureText(labelText).width;
+      const pillW = textW + 30;
+      const pillH = 26;
+      const px = 14;
+      const py = h - bottomOffset - pillH;
+      this.drawRoundedRect(ctx, px, py, pillW, pillH, 13);
+      ctx.fillStyle = 'rgba(9, 13, 22, 0.78)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(px + 12, py + pillH / 2, 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = '#10b981';
+      ctx.fill();
+
+      ctx.fillStyle = '#f8fafc';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(labelText, px + 21, py + pillH / 2 + 0.5);
+    }
+
+    // Member count badge in the right corner (bottom-right avoids Chrome's top-right PiP hover buttons)
+    const memberCount = Math.max(0, this.snapshot.participantCount || 0);
+    if (memberCount > 0) {
+      const countText = `${memberCount}`;
+      ctx.font = '700 13px ui-monospace, system-ui, -apple-system, sans-serif';
+      const textW = ctx.measureText(countText).width;
+      const pillW = Math.max(46, textW + 32);
+      const pillH = 26;
+      const px = w - 14 - pillW;
+      const py = h - bottomOffset - pillH;
+
+      this.drawRoundedRect(ctx, px, py, pillW, pillH, 13);
+      ctx.fillStyle = 'rgba(9, 13, 22, 0.8)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      const iconCx = px + 14;
+      const iconCy = py + pillH / 2;
+      ctx.fillStyle = '#93c5fd';
+      ctx.beginPath();
+      ctx.arc(iconCx, iconCy - 3.2, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.beginPath();
+      ctx.arc(iconCx, iconCy + 5.2, 5.2, Math.PI * 1.12, Math.PI * 1.88);
+      ctx.fill();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(countText, px + 24, py + pillH / 2 + 0.5);
+    }
+
     // Subtle hint strictly while in Android Fullscreen-to-PiP staging view
     if (this.activeMode === 'fullscreen') {
-      ctx.fillStyle = 'rgba(9, 13, 22, 0.78)';
-      ctx.fillRect(0, h - 44, w, 44);
+      ctx.fillStyle = 'rgba(9, 13, 22, 0.84)';
+      ctx.fillRect(0, h - 46, w, 46);
       ctx.fillStyle = '#e2e8f0';
       ctx.font = '600 14px system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(
-        'Go Home or switch apps to float over any app · Tap to return',
+        'Press Home or switch apps to float over any app · Tap to return',
         w / 2,
-        h - 22
+        h - 23
       );
     }
   };
 
   private startRenderLoop(intervalMs = 50) {
     if (this.destroyed) return;
-    if (this.renderTimer !== null && this.renderIntervalMs === intervalMs) return;
+    if (this.stopTickerFn && this.renderIntervalMs === intervalMs) return;
     this.stopRenderLoop();
     this.renderIntervalMs = intervalMs;
     this.drawFrame();
-    this.renderTimer = window.setInterval(this.drawFrame, intervalMs);
+    this.stopTickerFn = createBackgroundTicker(this.drawFrame, intervalMs);
   }
 
   private stopRenderLoop() {
-    if (this.renderTimer !== null) {
-      window.clearInterval(this.renderTimer);
-      this.renderTimer = null;
+    if (this.stopTickerFn) {
+      this.stopTickerFn();
+      this.stopTickerFn = null;
     }
+    this.renderIntervalMs = 0;
   }
 
   private updateDocumentPipUi() {
@@ -579,14 +821,39 @@ export class CallPipManager {
 
     doc.title = `Meet-Up · ${this.snapshot.meetingTitle}`;
 
+    const isPresenting = Boolean(this.snapshot.isPresenting);
+    const hasLiveStream = Boolean(this.getStreamVideoSignature(this.snapshot.activeStream));
+
+    const stageEl = doc.getElementById('mu-pip-stage');
+    if (stageEl) {
+      stageEl.style.background = isPresenting
+        ? '#050811'
+        : 'radial-gradient(circle at 50% 45%,#13203d,#090d16 78%)';
+    }
+
     const labelEl = doc.getElementById('mu-pip-label');
     if (labelEl) labelEl.textContent = this.snapshot.activeLabel;
+
+    const membersBadge = doc.getElementById('mu-pip-members');
+    const membersCountEl = doc.getElementById('mu-pip-members-count');
+    if (membersBadge && membersCountEl) {
+      const count = Math.max(0, this.snapshot.participantCount || 0);
+      membersBadge.style.display = count > 0 ? 'inline-flex' : 'none';
+      membersCountEl.textContent = String(count);
+    }
+
+    const presentingBadge = doc.getElementById('mu-pip-presenting');
+    if (presentingBadge) {
+      presentingBadge.style.display = isPresenting ? 'inline-flex' : 'none';
+    }
 
     const avatarEl = doc.getElementById('mu-pip-avatar');
     const videoEl = this.docPipVideoEl;
     if (avatarEl && videoEl) {
-      if (this.snapshot.activeStream) {
+      if (hasLiveStream) {
         videoEl.style.display = 'block';
+        videoEl.style.objectFit = isPresenting ? 'contain' : 'cover';
+        videoEl.style.transform = !isPresenting && this.snapshot.mirror ? 'scaleX(-1)' : 'none';
         avatarEl.style.display = 'none';
       } else {
         videoEl.style.display = 'none';
@@ -663,6 +930,14 @@ export class CallPipManager {
                 <div id="mu-pip-initials" style="width:62px;height:62px;border-radius:999px;background:#2563eb;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;color:#ffffff;"></div>
                 <span id="mu-pip-label" style="font-size:13px;color:#cbd5e1;font-weight:600;max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></span>
               </div>
+              <div id="mu-pip-presenting" style="position:absolute;top:8px;left:8px;display:none;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;background:rgba(9,13,22,0.78);border:1px solid rgba(255,255,255,0.14);font-size:11px;font-weight:600;color:#f8fafc;pointer-events:none;">
+                <span style="width:6px;height:6px;border-radius:999px;background:#10b981;"></span>
+                <span>Presenting</span>
+              </div>
+              <div id="mu-pip-members" style="position:absolute;top:8px;right:8px;display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;background:rgba(9,13,22,0.78);border:1px solid rgba(255,255,255,0.16);font-size:11px;font-weight:700;color:#ffffff;font-variant-numeric:tabular-nums;pointer-events:none;">
+                <span style="color:#93c5fd;display:inline-flex;align-items:center;">${USERS_SVG}</span>
+                <span id="mu-pip-members-count">1</span>
+              </div>
             </div>
             <div style="display:flex;align-items:center;justify-content:center;gap:14px;padding:10px 14px;background:#0b1326;border-top:1px solid rgba(255,255,255,0.08);">
               <button id="mu-pip-mic" type="button" style="width:40px;height:40px;border:none;border-radius:999px;display:flex;align-items:center;justify-content:center;color:#ffffff;cursor:pointer;transition:transform 0.12s ease,opacity 0.15s ease;"></button>
@@ -707,14 +982,21 @@ export class CallPipManager {
         }
       }
 
-      // 2. Standard HTML5 Video PiP (Desktop iframe fallback, Desktop Safari/Edge/Chrome, supported Android browsers)
+      // 2. Standard HTML5 Video PiP (Desktop iframe fallback, Desktop Safari/Edge/Chrome, Android Chrome/Edge/Samsung)
       const video = this.ensureCanvasElements();
       if (!video) return null;
 
+      if (!fromAutoTrigger) {
+        this.gestureUnlocked = true;
+        this.attachInfrasonicAudioKeepalive();
+      }
       this.startRenderLoop(50);
 
-      // Only await play() if paused or lacking metadata; otherwise request PiP synchronously
-      // to preserve Chrome/Safari's transient activation token!
+      // Ensure infrasonic audio track is unmuted for OS PiP audibility check when unlocked
+      if (this.gestureUnlocked && this.keepaliveAudioTrack) {
+        video.muted = false;
+      }
+
       if (video.paused || video.readyState < 2) {
         await video.play().catch(() => {
           video.muted = true;
@@ -735,7 +1017,7 @@ export class CallPipManager {
         }
       }
 
-      // 3. iOS Safari WebKit Picture-in-Picture (true over-screen floating window across all iOS apps)
+      // 3. iOS Safari WebKit Picture-in-Picture (true system-wide floating window over Home & all iOS apps)
       if (supportsWebKitVideoPip(video) && typeof video.webkitSetPresentationMode === 'function') {
         try {
           if (video.webkitPresentationMode !== 'picture-in-picture') {
@@ -745,15 +1027,43 @@ export class CallPipManager {
           this.onStateChange(true, 'video', { viaBackground: fromAutoTrigger });
           return 'video';
         } catch {
-          // Unsupported or blocked without gesture
+          // If iOS Safari rejects canvas.captureStream(), try direct live MediaStream video element
         }
       }
 
-      // 4. Android Chrome over-screen OS PiP via native video fullscreen (Android shrinks fullscreen playing
-      //    <video> into a system-wide floating PiP overlay over ANY app when the user goes Home or switches apps)
+      if (isIOSBrowser() && this.snapshot.activeStream) {
+        const directVideo = this.ensureDirectIosVideo();
+        if (directVideo && typeof directVideo.webkitSetPresentationMode === 'function') {
+          try {
+            if (directVideo.srcObject !== this.snapshot.activeStream) {
+              directVideo.srcObject = this.snapshot.activeStream;
+            }
+            if (directVideo.paused) {
+              await directVideo.play().catch(() => {});
+            }
+            if (directVideo.webkitPresentationMode !== 'picture-in-picture') {
+              directVideo.webkitSetPresentationMode('picture-in-picture');
+            }
+            this.activeMode = 'video';
+            this.onStateChange(true, 'video', { viaBackground: fromAutoTrigger });
+            return 'video';
+          } catch {
+            // Ignore if blocked without gesture
+          }
+        }
+      }
+
+      // 4. Android Chrome over-screen OS PiP via native unmuted fullscreen <video>:
+      //    When document.pictureInPictureEnabled is false on Android Chrome phones, Android OS
+      //    automatically converts an active audible fullscreen <video> into a floating system-wide
+      //    PiP window over the Home screen and EVERY other app the moment you press Home or switch apps.
       if (isAndroidBrowser() && !fromAutoTrigger) {
         try {
           this.applyFullscreenVideoStyles(true);
+          if (this.keepaliveAudioTrack) {
+            video.muted = false;
+          }
+          await video.play().catch(() => {});
           if (typeof video.requestFullscreen === 'function') {
             await video.requestFullscreen();
             this.activeMode = 'fullscreen';
@@ -771,7 +1081,7 @@ export class CallPipManager {
         }
       }
 
-      this.startRenderLoop(1000);
+      this.startRenderLoop(this.getIdleRenderIntervalMs());
       return null;
     } finally {
       this.opening = false;
@@ -793,15 +1103,17 @@ export class CallPipManager {
       await document.exitPictureInPicture().catch(() => {});
     }
 
-    if (
-      this.pipVideo &&
-      this.pipVideo.webkitPresentationMode === 'picture-in-picture' &&
-      typeof this.pipVideo.webkitSetPresentationMode === 'function'
-    ) {
-      try {
-        this.pipVideo.webkitSetPresentationMode('inline');
-      } catch {
-        // Ignore
+    for (const vid of [this.pipVideo, this.directIosVideo]) {
+      if (
+        vid &&
+        vid.webkitPresentationMode === 'picture-in-picture' &&
+        typeof vid.webkitSetPresentationMode === 'function'
+      ) {
+        try {
+          vid.webkitSetPresentationMode('inline');
+        } catch {
+          // Ignore
+        }
       }
     }
 
@@ -817,7 +1129,7 @@ export class CallPipManager {
     }
 
     if (!this.destroyed) {
-      this.startRenderLoop(1000);
+      this.startRenderLoop(this.getIdleRenderIntervalMs());
     } else {
       this.stopRenderLoop();
     }
@@ -853,6 +1165,11 @@ export class CallPipManager {
       this.pipVideo.srcObject = null;
       this.pipVideo.remove();
       this.pipVideo = null;
+    }
+    if (this.directIosVideo) {
+      this.directIosVideo.srcObject = null;
+      this.directIosVideo.remove();
+      this.directIosVideo = null;
     }
     if (this.sourceVideo) {
       this.sourceVideo.srcObject = null;

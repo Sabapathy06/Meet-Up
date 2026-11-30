@@ -2326,6 +2326,36 @@ async function bootstrap() {
     }
   });
 
+  // Explicitly serve /robots.txt and /sitemap.xml with proper MIME types before SPA routing
+  const resolveStaticRootFile = (filename: string): string | null => {
+    const candidates = isProduction
+      ? [path.resolve(process.cwd(), 'dist', filename), path.resolve(process.cwd(), 'public', filename)]
+      : [path.resolve(process.cwd(), 'public', filename), path.resolve(process.cwd(), 'dist', filename)];
+    return candidates.find((p) => fs.existsSync(p)) || null;
+  };
+
+  app.get('/robots.txt', (_req, res) => {
+    const filePath = resolveStaticRootFile('robots.txt');
+    if (filePath) {
+      res.type('text/plain; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.sendFile(filePath);
+      return;
+    }
+    res.status(404).type('text/plain').send('Not Found');
+  });
+
+  app.get('/sitemap.xml', (_req, res) => {
+    const filePath = resolveStaticRootFile('sitemap.xml');
+    if (filePath) {
+      res.type('application/xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.sendFile(filePath);
+      return;
+    }
+    res.status(404).type('text/plain').send('Not Found');
+  });
+
   // Mount Vite middleware in development or serve dist in production
   if (!isProduction) {
     const vite = await createViteServer({

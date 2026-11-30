@@ -207,14 +207,6 @@ function ConnectMeetRouter() {
     setScreen('lobby');
   };
 
-  if (authLoading) {
-    return (
-      <div className="min-h-screen meetup-canvas flex items-center justify-center">
-        <div className="h-8 w-8 rounded-full border-2 border-[#2563eb] border-t-transparent animate-spin" />
-      </div>
-    );
-  }
-
   if (screen === 'landing') {
     return (
       <LandingScreen
@@ -222,6 +214,14 @@ function ConnectMeetRouter() {
         onNavigate={navigate}
         onQuickJoinCode={handleQuickJoinCode}
       />
+    );
+  }
+
+  if (authLoading) {
+    return (
+      <div className="min-h-screen meetup-canvas flex items-center justify-center">
+        <div className="h-8 w-8 rounded-full border-2 border-[#2563eb] border-t-transparent animate-spin" />
+      </div>
     );
   }
 

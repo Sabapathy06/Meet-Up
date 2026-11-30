@@ -109,18 +109,18 @@ export function LandingScreen({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-stretch">
             <div className="lg:col-span-6 flex flex-col justify-center">
               <p className="text-sm font-semibold text-[#0891b2] dark:text-[#b4c5ff] mb-4 tracking-tight">
-                HD Video Conferencing · Real-Time Collaboration · Gemini Voice Co-Pilot
+                AI-Powered Video Conferencing · Online Meetings · Real-Time Collaboration
               </p>
               <h1
                 className="font-display text-4xl sm:text-5xl lg:text-[54px] font-bold tracking-tight text-[#0f2350] dark:text-white leading-[1.08] mb-6"
                 style={{ textWrap: 'balance' }}
               >
-                Video meetings engineered for calm, decisive teams.
+                MeetUp: AI-powered online video meetings for decisive teams.
               </h1>
               <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl mb-8">
-                Launch HD rooms in one click, collaborate with shared whiteboards, polls, and live
-                chat, enforce host waiting-room security, and turn every conversation into
-                structured notes and spoken audio briefings.
+                Host HD online video meetings with screen sharing, camera effects and virtual
+                backgrounds, real-time chat and collaboration, meeting scheduling, and an
+                intelligent AI meeting assistant for summaries and action items.
               </p>
 
               {/* Primary Action Row */}
@@ -227,12 +227,12 @@ export function LandingScreen({
                   <MonitorUp className="h-5 w-5" />
                 </div>
                 <h3 className="font-display text-xl font-semibold text-[#0f2350] dark:text-white mb-2">
-                  01. Adaptive HD Video & Screen Sharing
+                  01. Online Video Meetings, Screen Sharing &amp; Virtual Backgrounds
                 </h3>
                 <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed max-w-xl">
-                  Switch smoothly between responsive participant grids, speaker spotlight, pinned
-                  feeds, and full-screen presentations with tab audio. Pre-join lobbies verify your
-                  camera, microphone, speaker output, and background blur before entering the call.
+                  Switch smoothly between responsive participant grids, speaker spotlight, and
+                  full-screen screen sharing with tab audio. Enhance every call with studio camera
+                  effects and virtual backgrounds, portrait blur, and pre-join device checks.
                 </p>
               </div>
 
@@ -244,8 +244,8 @@ export function LandingScreen({
                   02. Host Controls
                 </h3>
                 <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Admit guests from waiting rooms, lock active sessions, assign co-hosts, request
-                  mutes, or end the meeting for everyone in one click.
+                  Admit guests from waiting rooms, lock active sessions, assign co-hosts, manage
+                  participant audio and camera permissions, or end the meeting for everyone.
                 </p>
               </div>
 
@@ -257,12 +257,12 @@ export function LandingScreen({
                   <Sparkles className="h-5 w-5" />
                 </div>
                 <h3 className="font-display text-xl font-semibold text-[#0f2350] dark:text-white mb-2">
-                  03. Live Collaboration Toolkit
+                  03. Real-Time Chat &amp; Collaboration Toolkit
                 </h3>
                 <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Engage teams without leaving the call: synchronized meeting chat, emoji
-                  reactions, raised-hand queues, live polls, upvoted Q&A, breakout rooms, and a
-                  multi-user collaborative whiteboard.
+                  Engage teams during online meetings with real-time chat, shared meeting notes,
+                  live polls with response breakdowns, upvoted Q&amp;A, emoji reactions, raised
+                  hands, and host-managed breakout rooms.
                 </p>
               </div>
 
@@ -272,12 +272,12 @@ export function LandingScreen({
                   <Volume2 className="h-5 w-5 text-amber-600 dark:text-[#c4b5fd]" />
                 </div>
                 <h3 className="font-display text-xl font-semibold text-[#0f2350] dark:text-white mb-2">
-                  04. Optional Gemini Voice Co-Pilot & Spoken Recaps
+                  04. AI Meeting Assistant, Summaries &amp; Action Items
                 </h3>
                 <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Talk directly with an in-meeting voice assistant, extract structured key
-                  decisions and action items from your session, and listen to synthesized spoken
-                  briefings whenever you review meeting history.
+                  Use the built-in AI meeting assistant and live voice co-pilot during calls,
+                  automatically generate AI meeting summaries and structured meeting action items,
+                  and listen to spoken recaps in your meeting history.
                 </p>
               </div>
             </div>
@@ -345,11 +345,11 @@ export function LandingScreen({
                     <Calendar className="h-5 w-5" />
                   </div>
                   <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white mb-1.5">
-                    Durable Scheduling
+                    Meeting Scheduling
                   </h3>
                   <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                    Schedules, email invitations, chat archives, and meeting histories persist in
-                    PostgreSQL.
+                    Schedule upcoming online meetings, send calendar and email invitations, and
+                    keep chat archives and meeting histories organized.
                   </p>
                 </div>
               </div>

@@ -3420,38 +3420,79 @@ export function ActiveMeetingScreen({
   const autoEnteredPipRef = useRef(false);
 
   const pipActiveTile = useMemo(() => {
-    if (activeScreenTile) {
+    const hasLiveVideo = (stream: MediaStream | null | undefined) =>
+      Boolean(stream && getLiveVideoTracks(stream).length > 0);
+
+    // 1. Always show active presentation centered when someone is presenting
+    if (activeScreenTile && hasLiveVideo(activeScreenTile.stream)) {
       return {
         label: activeScreenTile.displayName,
         stream: activeScreenTile.stream,
         mirror: false,
+        isPresenting: true,
         avatarUrl: undefined as string | undefined,
         defaultAvatar: undefined as string | undefined,
         cameraEnabled: true,
       };
     }
-    const preferred =
+
+    // 2. Otherwise prioritize whoever has a live camera ON (spotlight -> remote speaking -> remote -> self)
+    const liveCameraTile =
+      (spotlightTile && spotlightTile.cameraEnabled && hasLiveVideo(spotlightTile.stream)
+        ? spotlightTile
+        : null) ||
+      visibleParticipants.find(
+        (t) =>
+          t.userId !== userId &&
+          t.isActiveSpeaker &&
+          t.cameraEnabled &&
+          hasLiveVideo(t.stream)
+      ) ||
+      visibleParticipants.find(
+        (t) => t.userId !== userId && t.cameraEnabled && hasLiveVideo(t.stream)
+      ) ||
+      visibleParticipants.find(
+        (t) => t.userId === userId && t.cameraEnabled && hasLiveVideo(t.stream)
+      );
+
+    if (liveCameraTile) {
+      return {
+        label: liveCameraTile.displayName,
+        stream: liveCameraTile.stream,
+        mirror: liveCameraTile.mirror,
+        isPresenting: false,
+        avatarUrl: liveCameraTile.avatarUrl,
+        defaultAvatar: liveCameraTile.defaultAvatar,
+        cameraEnabled: true,
+      };
+    }
+
+    // 3. Fallback avatar when nobody is presenting and all cameras are off
+    const fallback =
       spotlightTile ||
-      visibleParticipants.find((t) => t.userId !== userId && t.cameraEnabled) ||
+      visibleParticipants.find((t) => t.userId !== userId && t.isActiveSpeaker) ||
       visibleParticipants.find((t) => t.userId !== userId) ||
       visibleParticipants[0];
-    if (!preferred) {
+
+    if (!fallback) {
       return {
         label: joinConfig.displayName,
         stream: null,
         mirror: true,
+        isPresenting: false,
         avatarUrl: profile?.avatarUrl || undefined,
         defaultAvatar: profile?.defaultAvatar || undefined,
         cameraEnabled: false,
       };
     }
     return {
-      label: preferred.displayName,
-      stream: preferred.cameraEnabled ? preferred.stream : null,
-      mirror: preferred.mirror,
-      avatarUrl: preferred.avatarUrl,
-      defaultAvatar: preferred.defaultAvatar,
-      cameraEnabled: preferred.cameraEnabled,
+      label: fallback.displayName,
+      stream: null,
+      mirror: fallback.mirror,
+      isPresenting: false,
+      avatarUrl: fallback.avatarUrl,
+      defaultAvatar: fallback.defaultAvatar,
+      cameraEnabled: false,
     };
   }, [activeScreenTile, spotlightTile, visibleParticipants, userId, joinConfig.displayName, profile]);
 
@@ -3474,6 +3515,7 @@ export function ActiveMeetingScreen({
         activeLabel: pipActiveTile.label,
         activeStream: pipActiveTile.stream,
         mirror: pipActiveTile.mirror,
+        isPresenting: pipActiveTile.isPresenting,
         elapsedText: formatDuration(Math.floor((Date.now() - joinedAtRef.current) / 1000)),
       },
       {
@@ -3532,6 +3574,7 @@ export function ActiveMeetingScreen({
         activeLabel: pipActiveTile.label,
         activeStream: pipActiveTile.stream,
         mirror: pipActiveTile.mirror,
+        isPresenting: pipActiveTile.isPresenting,
         elapsedText: formatDuration(Math.floor((Date.now() - joinedAtRef.current) / 1000)),
       });
     };
@@ -3626,14 +3669,22 @@ export function ActiveMeetingScreen({
       }
     };
 
+    const handleWindowBlur = () => {
+      if (isMobileBrowser()) {
+        void tryAutoPip();
+      }
+    };
+
     document.addEventListener('visibilitychange', handleVisibility);
     window.addEventListener('pagehide', handlePageHide);
+    window.addEventListener('blur', handleWindowBlur);
     return () => {
       if (desktopFallbackTimer !== null) {
         window.clearTimeout(desktopFallbackTimer);
       }
       document.removeEventListener('visibilitychange', handleVisibility);
       window.removeEventListener('pagehide', handlePageHide);
+      window.removeEventListener('blur', handleWindowBlur);
     };
   }, [autoPopoutOnLeave]);
 
@@ -3718,9 +3769,6 @@ export function ActiveMeetingScreen({
               <span className="text-xs font-semibold truncate">
                 {roomDoc?.title || joinConfig.meeting.title}
               </span>
-              <span className="text-[10px] text-slate-400 tabular-nums shrink-0">
-                · {allMembers.length}
-              </span>
             </div>
             <div className="flex items-center gap-1 shrink-0">
               {isAnyOsPipSupported() && (
@@ -3744,10 +3792,14 @@ export function ActiveMeetingScreen({
             </div>
           </div>
 
-          {/* Live Video / Avatar Stage */}
+          {/* Live Video / Presentation / Avatar Stage */}
           <div
             onDoubleClick={() => onMinimizedChange?.(false)}
-            className="relative aspect-video w-full bg-gradient-to-b from-[#13203d] to-[#090d16] flex items-center justify-center overflow-hidden"
+            className={`relative aspect-video w-full flex items-center justify-center overflow-hidden ${
+              pipActiveTile.isPresenting
+                ? 'bg-[#050811]'
+                : 'bg-gradient-to-b from-[#13203d] to-[#090d16]'
+            }`}
           >
             {pipActiveTile.stream ? (
               <video
@@ -3755,7 +3807,11 @@ export function ActiveMeetingScreen({
                 autoPlay
                 muted
                 playsInline
-                className={`h-full w-full object-cover ${pipActiveTile.mirror ? '-scale-x-100' : ''}`}
+                className={`h-full w-full ${
+                  pipActiveTile.isPresenting
+                    ? 'object-contain bg-[#050811]'
+                    : `object-cover ${pipActiveTile.mirror ? '-scale-x-100' : ''}`
+                }`}
               />
             ) : (
               <div className="flex flex-col items-center gap-2 px-3">
@@ -3769,6 +3825,21 @@ export function ActiveMeetingScreen({
                   {pipActiveTile.label}
                 </span>
               </div>
+            )}
+            {pipActiveTile.isPresenting && (
+              <span className="absolute top-2 left-2 inline-flex items-center gap-1.5 rounded-full bg-[#090d16]/80 border border-white/15 px-2 py-0.5 text-[10px] font-semibold text-white pointer-events-none">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                Presenting
+              </span>
+            )}
+            {allMembers.length > 0 && (
+              <span
+                title={`${allMembers.length} in call`}
+                className="absolute top-2 right-2 inline-flex items-center gap-1 rounded-full bg-[#090d16]/80 border border-white/15 px-2 py-0.5 text-[11px] font-bold text-white tabular-nums pointer-events-none"
+              >
+                <Users className="h-3 w-3 text-[#93c5fd]" />
+                {allMembers.length}
+              </span>
             )}
           </div>
 
@@ -3928,8 +3999,8 @@ export function ActiveMeetingScreen({
                 : 'bg-white/8 hover:bg-white/15 text-slate-200'
             }`}
           >
-            <PictureInPicture2 className="h-3.5 w-3.5 text-[#93c5fd]" />
-            <span className="hidden sm:inline">{osPipActive ? 'In Pop-Up' : 'Pop-Up'}</span>
+            <PictureInPicture2 className="h-3.5 w-3.5 text-[#93c5fd] shrink-0" />
+            <span className="whitespace-nowrap">{osPipActive ? 'In Pop-Up' : 'Pop-Up'}</span>
           </button>
           <button
             type="button"
@@ -5194,17 +5265,9 @@ export function ActiveMeetingScreen({
           </div>
         )}
 
-        {/* Leave / Minimize to Pop-Up / End Call Choice Popover */}
-        {leaveMenuOpen && (
+        {/* Leave / End Call Choice Popover (Host Only) */}
+        {leaveMenuOpen && isHost && (
           <div className="mb-2.5 ml-auto w-60 rounded-2xl glass-dock border border-white/15 p-2 space-y-1 text-xs">
-            <button
-              type="button"
-              onClick={handleMinimizeToPopup}
-              className="w-full flex items-center gap-2 rounded-xl px-3 py-2.5 text-left font-medium text-[#93c5fd] hover:bg-white/10 cursor-pointer"
-            >
-              <PictureInPicture2 className="h-3.5 w-3.5 shrink-0" />
-              <span>Keep in Pop-Up Screen</span>
-            </button>
             <button
               type="button"
               onClick={() => finishAndExit(false)}
@@ -5212,18 +5275,16 @@ export function ActiveMeetingScreen({
             >
               Leave call only
             </button>
-            {isHost && (
-              <button
-                type="button"
-                onClick={() => {
-                  setLeaveMenuOpen(false);
-                  setConfirmEndOpen(true);
-                }}
-                className="w-full rounded-xl bg-rose-600 px-3 py-2.5 text-left font-semibold text-white hover:bg-rose-700 cursor-pointer"
-              >
-                End meeting for everyone
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                setLeaveMenuOpen(false);
+                setConfirmEndOpen(true);
+              }}
+              className="w-full rounded-xl bg-rose-600 px-3 py-2.5 text-left font-semibold text-white hover:bg-rose-700 cursor-pointer"
+            >
+              End meeting for everyone
+            </button>
           </div>
         )}
 
@@ -5469,12 +5530,16 @@ export function ActiveMeetingScreen({
           <button
             type="button"
             onClick={() => {
-              setLeaveMenuOpen((v) => !v);
-              setEffectsOpen(false);
-              setMoreOpen(false);
-              setReactionsOpen(false);
+              if (isHost) {
+                setLeaveMenuOpen((v) => !v);
+                setEffectsOpen(false);
+                setMoreOpen(false);
+                setReactionsOpen(false);
+              } else {
+                void finishAndExit(false);
+              }
             }}
-            title="Leave Call or Pop-Up Screen"
+            title="Leave Call"
             className="ml-1 flex h-11 sm:h-12 px-4 sm:px-5 shrink-0 items-center justify-center gap-2 rounded-full bg-[#ef4444] text-white font-semibold text-xs hover:bg-rose-600 transition-colors cursor-pointer"
           >
             <PhoneOff className="h-4 w-4" />
