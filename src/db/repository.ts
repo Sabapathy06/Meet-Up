@@ -852,6 +852,7 @@ export async function createScheduledMeeting(input: {
   duration: number;
   timezone: string;
   recurringRule: string;
+  reminderMinutesBefore?: number;
 }) {
   try {
     const [created] = await db
@@ -865,12 +866,35 @@ export async function createScheduledMeeting(input: {
         duration: input.duration,
         timezone: input.timezone,
         recurringRule: input.recurringRule,
+        reminderMinutesBefore: Math.min(60, Math.max(5, Number(input.reminderMinutesBefore) || 15)),
       })
       .returning();
     return created;
   } catch (error) {
     console.error('Database query failed (createScheduledMeeting):', error);
     throw new Error('Failed to schedule meeting.', { cause: error });
+  }
+}
+
+export async function getScheduledMeetingById(scheduleId: string, hostId: string) {
+  try {
+    const [row] = await db
+      .select({
+        schedule: scheduledMeetings,
+        meetingCode: meetings.meetingCode,
+        roomName: meetings.roomName,
+        hostName: profiles.fullName,
+        hostEmail: profiles.email,
+      })
+      .from(scheduledMeetings)
+      .innerJoin(meetings, eq(scheduledMeetings.meetingId, meetings.id))
+      .innerJoin(profiles, eq(scheduledMeetings.hostId, profiles.id))
+      .where(and(eq(scheduledMeetings.id, scheduleId), eq(scheduledMeetings.hostId, hostId)))
+      .limit(1);
+    return row || null;
+  } catch (error) {
+    console.error('Database query failed (getScheduledMeetingById):', error);
+    return null;
   }
 }
 
@@ -946,6 +970,8 @@ export async function updateScheduledMeeting(
     duration?: number;
     timezone?: string;
     recurringRule?: string;
+    reminderMinutesBefore?: number;
+    reminderSentAt?: Date | null;
   }
 ) {
   try {
@@ -979,15 +1005,47 @@ export async function createInvitation(input: {
   senderId: string;
   recipientEmail: string;
   invitationStatus: string;
+  providerEmailId?: string | null;
+  emailLogId?: string | null;
 }) {
   try {
+    const normalizedRecipient = input.recipientEmail.trim().toLowerCase();
+    const [existing] = await db
+      .select()
+      .from(invitations)
+      .where(
+        and(
+          eq(invitations.meetingId, input.meetingId),
+          sql`lower(${invitations.recipientEmail}) = ${normalizedRecipient}`
+        )
+      )
+      .orderBy(desc(invitations.createdAt))
+      .limit(1);
+
+    // Avoid duplicating invitation rows for the same meeting + recipient; update status & provider ID in place
+    if (existing) {
+      const [updated] = await db
+        .update(invitations)
+        .set({
+          invitationStatus: input.invitationStatus,
+          ...(input.providerEmailId !== undefined ? { providerEmailId: input.providerEmailId } : {}),
+          ...(input.emailLogId !== undefined ? { emailLogId: input.emailLogId } : {}),
+          updatedAt: new Date(),
+        })
+        .where(eq(invitations.id, existing.id))
+        .returning();
+      return updated;
+    }
+
     const [created] = await db
       .insert(invitations)
       .values({
         meetingId: input.meetingId,
         senderId: input.senderId,
-        recipientEmail: input.recipientEmail.trim().toLowerCase(),
+        recipientEmail: normalizedRecipient,
         invitationStatus: input.invitationStatus,
+        providerEmailId: input.providerEmailId || null,
+        emailLogId: input.emailLogId || null,
       })
       .returning();
     return created;

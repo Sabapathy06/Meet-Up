@@ -41,8 +41,14 @@
         "kicked": { "type": "boolean" },
         "muteRequested": { "type": "boolean" },
         "cameraOffRequested": { "type": "boolean" },
+        "stopScreenShareRequested": { "type": "boolean" },
         "micAllowed": { "type": "boolean" },
         "cameraAllowed": { "type": "boolean" },
+        "screenShareAllowed": { "type": "boolean" },
+        "qualityMode": {
+          "type": "string",
+          "enum": ["performance", "balanced", "quality", "fhd1080", "qhd1440", "uhd2160"]
+        },
         "joinedAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

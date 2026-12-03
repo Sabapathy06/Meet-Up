@@ -169,6 +169,7 @@ export function PreJoinLobbyScreen({
       audio: micEnabled,
       cameraDeviceId,
       micDeviceId,
+      qualityMode: visualEffectsRef.current.qualityMode,
     });
 
     // Discard stale resolution if user toggled camera/device or left the lobby while awaiting

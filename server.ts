@@ -22,6 +22,7 @@ import {
   getProfileWithSettings,
   getRecordingByEgressId,
   getRecordingById,
+  getScheduledMeetingById,
   isUserMeetingMember,
   listActiveMeetingParticipants,
   listMeetingInvitations,
@@ -45,7 +46,7 @@ import {
   updateScheduledMeeting,
   updateUserSettings,
 } from './src/db/repository.ts';
-import { AuthRequest, requireAuth } from './src/middleware/auth.ts';
+import { AuthRequest, requireAdmin, requireAuth } from './src/middleware/auth.ts';
 import {
   attachGeminiLiveBridge,
   generateMeetingSummary,
@@ -55,6 +56,23 @@ import {
   type AssistantSpeedMode,
 } from './src/server/gemini.ts';
 import {
+  dispatchDueMeetingReminders,
+  listAdminEmailLogs,
+  processResendWebhookEvent,
+  sendAdminTestEmail,
+  sendContactInquiryNotification,
+  sendMeetingCanceledEmail,
+  sendMeetingInvitationEmail,
+  sendMeetingRescheduledEmail,
+  sendScheduledConfirmationEmail,
+} from './src/server/email/emailService.ts';
+import {
+  getResendConfigSummary,
+  isAdminEmail,
+  isValidEmailAddress,
+  verifyResendWebhookSignature,
+} from './src/server/email/resend.ts';
+import {
   checkRateLimit,
   getIntegrationsStatus,
   hashPasscode,
@@ -63,12 +81,13 @@ import {
   mintLiveKitToken,
   muteLiveKitParticipantTrack,
   removeLiveKitParticipant,
-  sendMeetingInvitationEmail,
   startLiveKitRecording,
   stopLiveKitRecording,
   verifyLiveKitWebhook,
   verifyPasscode,
 } from './src/server/integrations.ts';
+import { getPublicScreenFromPath } from './src/seo/publicRoutes.ts';
+import { injectSeoIntoHtml } from './src/server/seoHtml.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
@@ -209,6 +228,15 @@ function removeOwnedLocalAvatar(uid: string, avatarUrl?: string | null): void {
   fs.promises.unlink(resolved).catch(() => {});
 }
 
+const VALID_QUALITY_MODES = new Set([
+  'performance',
+  'balanced',
+  'quality',
+  'fhd1080',
+  'qhd1440',
+  'uhd2160',
+]);
+
 interface ActiveSessionRecord {
   meetingId: string;
   roomName: string;
@@ -218,6 +246,7 @@ interface ActiveSessionRecord {
   isMuted: boolean;
   cameraEnabled: boolean;
   isScreenSharing: boolean;
+  qualityMode?: string;
   historyId?: number;
   joinedAt: number;
   lastHeartbeatAt: number;
@@ -231,8 +260,10 @@ const RECENTLY_LEFT_TTL_MS = 25_000;
 interface ParticipantMediaControlRecord {
   micAllowed: boolean;
   cameraAllowed: boolean;
+  screenShareAllowed: boolean | null;
   muteSeq: number;
   cameraOffSeq: number;
+  stopScreenShareSeq: number;
   updatedAt: number;
 }
 
@@ -244,8 +275,10 @@ function getParticipantMediaControl(meetingId: string, userId: string): Particip
   return {
     micAllowed: true,
     cameraAllowed: true,
+    screenShareAllowed: null,
     muteSeq: 0,
     cameraOffSeq: 0,
+    stopScreenShareSeq: 0,
     updatedAt: 0,
   };
 }
@@ -263,8 +296,10 @@ function upsertParticipantMediaControl(
   const current = bucket.get(userId) || {
     micAllowed: true,
     cameraAllowed: true,
+    screenShareAllowed: null,
     muteSeq: 0,
     cameraOffSeq: 0,
+    stopScreenShareSeq: 0,
     updatedAt: 0,
   };
   const next = updater(current);
@@ -393,12 +428,74 @@ async function bootstrap() {
     }
   );
 
+  // Authoritative signed Resend delivery webhook — MUST be mounted before express.json() for raw body signature check
+  app.post(
+    '/api/webhooks/resend',
+    express.raw({ type: '*/*', limit: '1mb' }),
+    async (req, res) => {
+      try {
+        const rawBody = Buffer.isBuffer(req.body)
+          ? req.body.toString('utf8')
+          : typeof req.body === 'string'
+            ? req.body
+            : '';
+
+        if (!rawBody) {
+          res.status(400).json({ error: 'Empty webhook payload.' });
+          return;
+        }
+
+        const svixId = req.get('svix-id') || req.get('webhook-id') || '';
+        const svixTimestamp = req.get('svix-timestamp') || req.get('webhook-timestamp') || '';
+        const svixSignature = req.get('svix-signature') || req.get('webhook-signature') || '';
+
+        const verification = verifyResendWebhookSignature(rawBody, {
+          id: svixId,
+          timestamp: svixTimestamp,
+          signature: svixSignature,
+        });
+
+        if (!verification.configured) {
+          res.status(503).json({ error: 'Resend webhook signing secret is not configured.' });
+          return;
+        }
+        if (!verification.valid) {
+          console.warn('Rejected Resend webhook request:', verification.reason);
+          res.status(401).json({ error: 'Invalid Resend webhook signature.' });
+          return;
+        }
+
+        const outcome = await processResendWebhookEvent(verification.event, svixId);
+        res.status(200).json({
+          received: true,
+          event: verification.event.type,
+          ...outcome,
+        });
+      } catch (error) {
+        console.error('Failed to process Resend webhook:', error);
+        res.status(500).json({ error: 'Failed to process Resend webhook event.' });
+      }
+    }
+  );
+
   app.use(express.json({ limit: '2mb' }));
 
   const sweeperInterval = setInterval(() => {
     sweepStaleSessions().catch(() => {});
   }, 15_000);
   sweeperInterval.unref?.();
+
+  // Automated scheduled meeting reminder dispatcher (deduplicated per schedule & occurrence)
+  const reminderBaseUrl =
+    (process.env.APP_URL || '').trim().replace(/\/+$/, '') || 'https://meet-up.ai.studio';
+  const initialReminderTimer = setTimeout(() => {
+    dispatchDueMeetingReminders(reminderBaseUrl).catch(() => {});
+  }, 15_000);
+  initialReminderTimer.unref?.();
+  const reminderInterval = setInterval(() => {
+    dispatchDueMeetingReminders(reminderBaseUrl).catch(() => {});
+  }, 60_000);
+  reminderInterval.unref?.();
 
   const httpServer = http.createServer(app);
   attachGeminiLiveBridge(httpServer);
@@ -526,7 +623,10 @@ async function bootstrap() {
       const email = req.user!.email || `${uid}@meetup.local`;
       await getOrCreateProfile(uid, email, req.user!.name, req.user!.picture || null);
       const data = await getProfileWithSettings(uid);
-      res.json(data);
+      res.json({
+        ...data,
+        isAdmin: isAdminEmail(req.user!.email),
+      });
     } catch (error: unknown) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load profile' });
     }
@@ -1090,12 +1190,18 @@ async function bootstrap() {
         return;
       }
 
-      const { displayName, isMuted, cameraEnabled, isScreenSharing } = (req.body || {}) as {
+      const { displayName, isMuted, cameraEnabled, isScreenSharing, qualityMode } = (req.body ||
+        {}) as {
         displayName?: string;
         isMuted?: boolean;
         cameraEnabled?: boolean;
         isScreenSharing?: boolean;
+        qualityMode?: string;
       };
+      const safeQualityMode =
+        typeof qualityMode === 'string' && VALID_QUALITY_MODES.has(qualityMode)
+          ? qualityMode
+          : undefined;
 
       const key = sessionKey(meetingId, uid);
       const now = Date.now();
@@ -1115,6 +1221,12 @@ async function bootstrap() {
         : typeof cameraEnabled === 'boolean'
           ? cameraEnabled
           : undefined;
+      const effectiveIsScreenSharing =
+        myMediaControl.screenShareAllowed === false
+          ? false
+          : typeof isScreenSharing === 'boolean'
+            ? isScreenSharing
+            : undefined;
 
       const existing = activeSessions.get(key);
       if (existing) {
@@ -1126,7 +1238,12 @@ async function bootstrap() {
         if (typeof effectiveCameraEnabled === 'boolean') {
           existing.cameraEnabled = effectiveCameraEnabled;
         }
-        if (typeof isScreenSharing === 'boolean') existing.isScreenSharing = isScreenSharing;
+        if (typeof effectiveIsScreenSharing === 'boolean') {
+          existing.isScreenSharing = effectiveIsScreenSharing;
+        }
+        if (safeQualityMode) {
+          existing.qualityMode = safeQualityMode;
+        }
       } else {
         const meeting = await getMeetingById(meetingId);
         if (!meeting || meeting.status === 'ended') {
@@ -1142,7 +1259,11 @@ async function bootstrap() {
           isMuted: effectiveIsMuted !== undefined ? effectiveIsMuted : Boolean(isMuted),
           cameraEnabled:
             effectiveCameraEnabled !== undefined ? effectiveCameraEnabled : cameraEnabled !== false,
-          isScreenSharing: Boolean(isScreenSharing),
+          isScreenSharing:
+            effectiveIsScreenSharing !== undefined
+              ? effectiveIsScreenSharing
+              : Boolean(isScreenSharing),
+          qualityMode: safeQualityMode,
           joinedAt: now,
           lastHeartbeatAt: now,
         });
@@ -1179,6 +1300,7 @@ async function bootstrap() {
           isMuted: boolean;
           cameraEnabled: boolean;
           isScreenSharing: boolean;
+          qualityMode?: string;
         }
       >();
 
@@ -1202,6 +1324,7 @@ async function bootstrap() {
             isMuted: session ? session.isMuted : false,
             cameraEnabled: session ? session.cameraEnabled : true,
             isScreenSharing: session ? session.isScreenSharing : false,
+            qualityMode: session?.qualityMode,
           });
         }
 
@@ -1220,6 +1343,7 @@ async function bootstrap() {
               isMuted: session.isMuted,
               cameraEnabled: session.cameraEnabled,
               isScreenSharing: session.isScreenSharing,
+              qualityMode: session.qualityMode,
             });
           }
         }
@@ -1238,6 +1362,7 @@ async function bootstrap() {
               isMuted: session.isMuted,
               cameraEnabled: session.cameraEnabled,
               isScreenSharing: session.isScreenSharing,
+              qualityMode: session.qualityMode,
             });
           }
         }
@@ -1280,8 +1405,12 @@ async function bootstrap() {
           defaultAvatar: dbProf?.defaultAvatar || null,
           isMuted: !ctrl.micAllowed ? true : p.isMuted,
           cameraEnabled: !ctrl.cameraAllowed ? false : p.cameraEnabled,
+          isScreenSharing: ctrl.screenShareAllowed === false ? false : p.isScreenSharing,
           micAllowed: ctrl.micAllowed,
           cameraAllowed: ctrl.cameraAllowed,
+          screenShareAllowed:
+            typeof ctrl.screenShareAllowed === 'boolean' ? ctrl.screenShareAllowed : null,
+          qualityMode: p.qualityMode || null,
         };
       });
 
@@ -1449,14 +1578,23 @@ async function bootstrap() {
           return;
         }
 
-        const { targetUserId, micAllowed, cameraAllowed, muteNow, turnOffCameraNow } =
-          (req.body || {}) as {
-            targetUserId?: string;
-            micAllowed?: boolean;
-            cameraAllowed?: boolean;
-            muteNow?: boolean;
-            turnOffCameraNow?: boolean;
-          };
+        const {
+          targetUserId,
+          micAllowed,
+          cameraAllowed,
+          screenShareAllowed,
+          muteNow,
+          turnOffCameraNow,
+          stopScreenShareNow,
+        } = (req.body || {}) as {
+          targetUserId?: string;
+          micAllowed?: boolean;
+          cameraAllowed?: boolean;
+          screenShareAllowed?: boolean;
+          muteNow?: boolean;
+          turnOffCameraNow?: boolean;
+          stopScreenShareNow?: boolean;
+        };
 
         if (
           !targetUserId ||
@@ -1473,8 +1611,10 @@ async function bootstrap() {
         if (
           typeof micAllowed !== 'boolean' &&
           typeof cameraAllowed !== 'boolean' &&
+          typeof screenShareAllowed !== 'boolean' &&
           muteNow !== true &&
-          turnOffCameraNow !== true
+          turnOffCameraNow !== true &&
+          stopScreenShareNow !== true
         ) {
           res.status(400).json({ error: 'At least one media control action is required.' });
           return;
@@ -1483,12 +1623,20 @@ async function bootstrap() {
         const now = Date.now();
         const shouldMuteNow = muteNow === true || micAllowed === false;
         const shouldTurnOffCameraNow = turnOffCameraNow === true || cameraAllowed === false;
+        const shouldStopScreenNow = stopScreenShareNow === true || screenShareAllowed === false;
 
         const control = upsertParticipantMediaControl(meeting.id, targetUserId, (cur) => ({
           micAllowed: typeof micAllowed === 'boolean' ? micAllowed : cur.micAllowed,
           cameraAllowed: typeof cameraAllowed === 'boolean' ? cameraAllowed : cur.cameraAllowed,
+          screenShareAllowed:
+            typeof screenShareAllowed === 'boolean'
+              ? screenShareAllowed
+              : cur.screenShareAllowed,
           muteSeq: shouldMuteNow ? cur.muteSeq + 1 : cur.muteSeq,
           cameraOffSeq: shouldTurnOffCameraNow ? cur.cameraOffSeq + 1 : cur.cameraOffSeq,
+          stopScreenShareSeq: shouldStopScreenNow
+            ? cur.stopScreenShareSeq + 1
+            : cur.stopScreenShareSeq,
           updatedAt: now,
         }));
 
@@ -1496,6 +1644,7 @@ async function bootstrap() {
         if (targetSession) {
           if (shouldMuteNow) targetSession.isMuted = true;
           if (shouldTurnOffCameraNow) targetSession.cameraEnabled = false;
+          if (shouldStopScreenNow) targetSession.isScreenSharing = false;
         }
 
         // Immediately enforce server-side SFU muting when LiveKit is active
@@ -1505,6 +1654,9 @@ async function bootstrap() {
         }
         if (shouldTurnOffCameraNow) {
           lkOps.push(muteLiveKitParticipantTrack(meeting.roomName, targetUserId, 'video'));
+        }
+        if (shouldStopScreenNow) {
+          lkOps.push(muteLiveKitParticipantTrack(meeting.roomName, targetUserId, 'screen'));
         }
         if (lkOps.length > 0) {
           await Promise.allSettled(lkOps);
@@ -1644,6 +1796,7 @@ async function bootstrap() {
         duration,
         timezone,
         recurringRule,
+        reminderMinutesBefore,
         isPrivate,
         passcode,
         inviteEmails,
@@ -1654,6 +1807,7 @@ async function bootstrap() {
         duration?: number;
         timezone?: string;
         recurringRule?: string;
+        reminderMinutesBefore?: number;
         isPrivate?: boolean;
         passcode?: string;
         inviteEmails?: string[];
@@ -1670,6 +1824,10 @@ async function bootstrap() {
         return;
       }
 
+      const safeDuration = Math.min(480, Math.max(15, Number(duration) || 60));
+      const safeTimezone = (timezone || 'UTC').slice(0, 64);
+      const safeReminderMinutes = Math.min(60, Math.max(5, Number(reminderMinutesBefore) || 15));
+
       const meeting = await createMeeting({
         hostId: uid,
         title: title.trim().slice(0, 140),
@@ -1685,11 +1843,12 @@ async function bootstrap() {
         title: meeting.title,
         description: meeting.description,
         scheduledAt: parsedDate,
-        duration: Math.min(480, Math.max(15, Number(duration) || 60)),
-        timezone: (timezone || 'UTC').slice(0, 64),
+        duration: safeDuration,
+        timezone: safeTimezone,
         recurringRule: ['none', 'daily', 'weekly', 'monthly'].includes(recurringRule || '')
           ? (recurringRule as string)
           : 'none',
+        reminderMinutesBefore: safeReminderMinutes,
       });
 
       const appBaseUrl = getPublicAppBaseUrl(req);
@@ -1699,29 +1858,53 @@ async function bootstrap() {
         email: string;
         status: string;
         sent: boolean;
+        accepted: boolean;
+        duplicate: boolean;
         inAppDelivered: boolean;
         testingDomainRestricted: boolean;
+        providerEmailId: string | null;
+        emailLogId: string | null;
+        errorCode: string | null;
+        errorMessage: string | null;
         joinUrl: string;
         mailtoUrl: string;
         note: string;
       }> = [];
-      const uniqueEmails = Array.from(
-        new Set(
-          (inviteEmails || [])
-            .map((e) => e.trim().toLowerCase())
-            .filter((e) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))
-        )
-      ).slice(0, 25);
 
-      for (const recipientEmail of uniqueEmails) {
+      const rawEmails = Array.isArray(inviteEmails) ? inviteEmails : [];
+      const invalidEmails: string[] = [];
+      const uniqueEmails: string[] = [];
+      const seenEmails = new Set<string>();
+      for (const candidate of rawEmails) {
+        if (typeof candidate !== 'string') continue;
+        const trimmed = candidate.trim().toLowerCase();
+        if (!trimmed) continue;
+        if (!isValidEmailAddress(trimmed)) {
+          invalidEmails.push(trimmed);
+          continue;
+        }
+        if (!seenEmails.has(trimmed)) {
+          seenEmails.add(trimmed);
+          uniqueEmails.push(trimmed);
+        }
+      }
+      const cappedEmails = uniqueEmails.slice(0, 25);
+
+      for (const recipientEmail of cappedEmails) {
         const delivery = await sendMeetingInvitationEmail({
           to: recipientEmail,
           senderName: profile.fullName,
+          meetingId: meeting.id,
+          scheduleId: schedule.id,
+          triggeredByUserId: uid,
           meetingTitle: meeting.title,
           meetingCode: meeting.meetingCode,
           joinUrl,
-          scheduledAt: parsedDate.toUTCString(),
+          scheduledAt: parsedDate,
+          timezone: safeTimezone,
+          durationMinutes: safeDuration,
           description: meeting.description,
+          idempotencyKey: `schedule-invite:${schedule.id}:${recipientEmail}`,
         });
 
         const recipientProfile = await findProfileByEmail(recipientEmail);
@@ -1736,30 +1919,85 @@ async function bootstrap() {
           inAppDelivered = true;
         }
 
+        const finalStatus = delivery.accepted
+          ? delivery.status
+          : inAppDelivered
+            ? 'in_app'
+            : delivery.status;
+
         await createInvitation({
           meetingId: meeting.id,
           senderId: uid,
           recipientEmail,
-          invitationStatus: delivery.sent ? 'sent' : inAppDelivered ? 'in_app' : delivery.status,
+          invitationStatus: finalStatus,
+          providerEmailId: delivery.providerEmailId,
+          emailLogId: delivery.emailLogId,
         });
 
         const enrichedNote =
-          inAppDelivered && !delivery.sent
-            ? 'Sent in Meet-Up.'
-            : inAppDelivered && delivery.sent
-              ? 'Email & in-app invite sent.'
+          inAppDelivered && !delivery.accepted
+            ? `Sent in MeetUp. Email not sent: ${delivery.errorMessage || delivery.note}`
+            : inAppDelivered && delivery.accepted
+              ? `${delivery.note} Also delivered in MeetUp.`
               : delivery.note;
 
         invitationResults.push({
           email: recipientEmail,
-          status: delivery.sent ? 'sent' : inAppDelivered ? 'in_app' : delivery.status,
-          sent: delivery.sent,
+          status: finalStatus,
+          sent: delivery.accepted,
+          accepted: delivery.accepted,
+          duplicate: delivery.duplicate,
           inAppDelivered,
           testingDomainRestricted: delivery.testingDomainRestricted,
+          providerEmailId: delivery.providerEmailId,
+          emailLogId: delivery.emailLogId,
+          errorCode: delivery.errorCode,
+          errorMessage: delivery.errorMessage,
           joinUrl: delivery.joinUrl,
           mailtoUrl: delivery.mailtoUrl,
           note: enrichedNote,
         });
+      }
+
+      // Send host scheduling confirmation email if enabled in user settings and host has a real email
+      let hostConfirmation: {
+        accepted: boolean;
+        status: string;
+        providerEmailId: string | null;
+        errorCode: string | null;
+        errorMessage: string | null;
+      } | null = null;
+
+      const hostData = await getProfileWithSettings(uid);
+      const hostWantsEmail =
+        (hostData.settings?.notificationPreferences as { emailInvites?: boolean } | undefined)
+          ?.emailInvites !== false;
+      if (hostWantsEmail && isValidEmailAddress(email) && !email.endsWith('@meetup.local')) {
+        const confirmRes = await sendScheduledConfirmationEmail({
+          to: email,
+          hostName: profile.fullName,
+          meetingId: meeting.id,
+          scheduleId: schedule.id,
+          triggeredByUserId: uid,
+          meetingTitle: meeting.title,
+          meetingCode: meeting.meetingCode,
+          joinUrl,
+          scheduledAt: parsedDate,
+          timezone: safeTimezone,
+          durationMinutes: safeDuration,
+          inviteeCount: cappedEmails.length,
+          description: meeting.description,
+        }).catch(() => null);
+
+        if (confirmRes) {
+          hostConfirmation = {
+            accepted: confirmRes.accepted,
+            status: confirmRes.status,
+            providerEmailId: confirmRes.providerEmailId,
+            errorCode: confirmRes.errorCode,
+            errorMessage: confirmRes.errorMessage,
+          };
+        }
       }
 
       await createNotification({
@@ -1780,6 +2018,8 @@ async function bootstrap() {
         },
         meeting,
         invitations: invitationResults,
+        invalidEmails,
+        hostConfirmation,
       });
     } catch (error: unknown) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to schedule meeting' });
@@ -1789,27 +2029,121 @@ async function bootstrap() {
   app.put('/api/schedules/:id', requireAuth, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
-      const { title, description, scheduledAt, duration, timezone, recurringRule } = req.body as {
+      const existingRow = await getScheduledMeetingById(req.params.id, uid);
+      if (!existingRow) {
+        res.status(404).json({ error: 'Scheduled meeting not found.' });
+        return;
+      }
+
+      const {
+        title,
+        description,
+        scheduledAt,
+        duration,
+        timezone,
+        recurringRule,
+        reminderMinutesBefore,
+      } = req.body as {
         title?: string;
         description?: string;
         scheduledAt?: string;
         duration?: number;
         timezone?: string;
         recurringRule?: string;
+        reminderMinutesBefore?: number;
       };
+
+      const nextScheduledAt = scheduledAt ? new Date(scheduledAt) : undefined;
+      if (nextScheduledAt && Number.isNaN(nextScheduledAt.getTime())) {
+        res.status(400).json({ error: 'Invalid scheduled date/time.' });
+        return;
+      }
+
+      const timeChanged =
+        Boolean(nextScheduledAt) &&
+        nextScheduledAt!.getTime() !== existingRow.schedule.scheduledAt.getTime();
+
       const updated = await updateScheduledMeeting(req.params.id, uid, {
         ...(title !== undefined ? { title: title.trim().slice(0, 140) } : {}),
         ...(description !== undefined ? { description: description.trim().slice(0, 1000) } : {}),
-        ...(scheduledAt ? { scheduledAt: new Date(scheduledAt) } : {}),
+        ...(nextScheduledAt ? { scheduledAt: nextScheduledAt } : {}),
         ...(duration !== undefined ? { duration: Math.min(480, Math.max(15, Number(duration))) } : {}),
         ...(timezone !== undefined ? { timezone: timezone.slice(0, 64) } : {}),
         ...(recurringRule !== undefined ? { recurringRule } : {}),
+        ...(reminderMinutesBefore !== undefined
+          ? { reminderMinutesBefore: Math.min(60, Math.max(5, Number(reminderMinutesBefore))) }
+          : {}),
+        // Reset reminder lock if meeting moved to a new future time
+        ...(timeChanged && nextScheduledAt!.getTime() > Date.now() ? { reminderSentAt: null } : {}),
       });
+
       if (!updated) {
         res.status(404).json({ error: 'Scheduled meeting not found.' });
         return;
       }
-      res.json({ schedule: updated });
+
+      if (title !== undefined || description !== undefined) {
+        await updateMeeting(existingRow.schedule.meetingId, {
+          ...(title !== undefined ? { title: updated.title } : {}),
+          ...(description !== undefined ? { description: updated.description } : {}),
+        }).catch(() => {});
+      }
+
+      // Notify invited participants when time, timezone, duration, or title changes
+      const inviteRows = await listMeetingInvitations(existingRow.schedule.meetingId);
+      const uniqueRecipients = Array.from(
+        new Set(inviteRows.map((inv) => inv.recipientEmail.trim().toLowerCase()).filter(isValidEmailAddress))
+      );
+
+      const appBaseUrl = getPublicAppBaseUrl(req);
+      const joinUrl = `${appBaseUrl}/?join=${existingRow.meetingCode}`;
+      const rescheduleNotifications: Array<{
+        email: string;
+        accepted: boolean;
+        status: string;
+        providerEmailId: string | null;
+        errorMessage: string | null;
+      }> = [];
+
+      for (const recipientEmail of uniqueRecipients) {
+        const emailRes = await sendMeetingRescheduledEmail({
+          to: recipientEmail,
+          hostName: existingRow.hostName,
+          meetingId: existingRow.schedule.meetingId,
+          scheduleId: updated.id,
+          triggeredByUserId: uid,
+          meetingTitle: updated.title,
+          meetingCode: existingRow.meetingCode,
+          joinUrl,
+          previousScheduledAt: existingRow.schedule.scheduledAt,
+          newScheduledAt: updated.scheduledAt,
+          timezone: updated.timezone,
+          durationMinutes: updated.duration,
+          description: updated.description,
+        }).catch(() => null);
+
+        if (emailRes) {
+          rescheduleNotifications.push({
+            email: recipientEmail,
+            accepted: emailRes.accepted,
+            status: emailRes.status,
+            providerEmailId: emailRes.providerEmailId,
+            errorMessage: emailRes.errorMessage,
+          });
+        }
+
+        const recipientProfile = await findProfileByEmail(recipientEmail);
+        if (recipientProfile) {
+          await createNotification({
+            userId: recipientProfile.id,
+            title: `Meeting rescheduled: ${updated.title}`,
+            message: `${existingRow.hostName} updated "${updated.title}" to ${updated.scheduledAt.toLocaleString()} (ID: ${existingRow.meetingCode}).`,
+            notificationType: 'reminder',
+          }).catch(() => {});
+        }
+      }
+
+      res.json({ schedule: updated, notifications: rescheduleNotifications });
     } catch (error: unknown) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to update schedule' });
     }
@@ -1817,18 +2151,79 @@ async function bootstrap() {
 
   app.delete('/api/schedules/:id', requireAuth, async (req: AuthRequest, res) => {
     try {
-      const deleted = await deleteScheduledMeeting(req.params.id, req.user!.uid);
+      const uid = req.user!.uid;
+      const existingRow = await getScheduledMeetingById(req.params.id, uid);
+      if (!existingRow) {
+        res.status(404).json({ error: 'Scheduled meeting not found.' });
+        return;
+      }
+
+      const inviteRows = await listMeetingInvitations(existingRow.schedule.meetingId);
+      const uniqueRecipients = Array.from(
+        new Set(inviteRows.map((inv) => inv.recipientEmail.trim().toLowerCase()).filter(isValidEmailAddress))
+      );
+
+      const cancelNotifications: Array<{
+        email: string;
+        accepted: boolean;
+        status: string;
+        providerEmailId: string | null;
+        errorMessage: string | null;
+      }> = [];
+
+      for (const recipientEmail of uniqueRecipients) {
+        const emailRes = await sendMeetingCanceledEmail({
+          to: recipientEmail,
+          hostName: existingRow.hostName,
+          meetingId: existingRow.schedule.meetingId,
+          scheduleId: existingRow.schedule.id,
+          triggeredByUserId: uid,
+          meetingTitle: existingRow.schedule.title,
+          meetingCode: existingRow.meetingCode,
+          scheduledAt: existingRow.schedule.scheduledAt,
+          timezone: existingRow.schedule.timezone,
+        }).catch(() => null);
+
+        if (emailRes) {
+          cancelNotifications.push({
+            email: recipientEmail,
+            accepted: emailRes.accepted,
+            status: emailRes.status,
+            providerEmailId: emailRes.providerEmailId,
+            errorMessage: emailRes.errorMessage,
+          });
+        }
+
+        const recipientProfile = await findProfileByEmail(recipientEmail);
+        if (recipientProfile) {
+          await createNotification({
+            userId: recipientProfile.id,
+            title: `Meeting canceled: ${existingRow.schedule.title}`,
+            message: `${existingRow.hostName} canceled "${existingRow.schedule.title}" originally scheduled for ${existingRow.schedule.scheduledAt.toLocaleString()}.`,
+            notificationType: 'system',
+          }).catch(() => {});
+        }
+      }
+
+      const deleted = await deleteScheduledMeeting(req.params.id, uid);
       if (!deleted) {
         res.status(404).json({ error: 'Scheduled meeting not found.' });
         return;
       }
-      res.json({ ok: true });
+
+      // Mark underlying scheduled meeting ended so no future reminders can ever trigger for it
+      await updateMeeting(existingRow.schedule.meetingId, {
+        status: 'ended',
+        endedAt: new Date(),
+      }).catch(() => {});
+
+      res.json({ ok: true, notifications: cancelNotifications });
     } catch (error: unknown) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to cancel schedule' });
     }
   });
 
-  // Standalone invitations endpoint
+  // Standalone invitations endpoint (requires legitimate meeting access + rate limiting + duplicate prevention)
   app.post('/api/meetings/:id/invitations', requireAuth, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
@@ -1846,8 +2241,11 @@ async function bootstrap() {
         res.status(403).json({ error: 'Only meeting hosts or participants can send invitations.' });
         return;
       }
-      const { recipientEmail } = req.body as { recipientEmail?: string };
-      if (!recipientEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(recipientEmail.trim())) {
+      const { recipientEmail, idempotencyKey } = req.body as {
+        recipientEmail?: string;
+        idempotencyKey?: string;
+      };
+      if (!isValidEmailAddress(recipientEmail)) {
         res.status(400).json({ error: 'Enter a valid recipient email address.' });
         return;
       }
@@ -1855,20 +2253,25 @@ async function bootstrap() {
       const normalizedRecipient = recipientEmail.trim().toLowerCase();
       const appBaseUrl = getPublicAppBaseUrl(req);
       const joinUrl = `${appBaseUrl}/?join=${meeting.meetingCode}`;
-      const senderName = req.user!.name || 'Meet-Up Host';
+      const senderName = req.user!.name || 'MeetUp Host';
 
       const delivery = await sendMeetingInvitationEmail({
         to: normalizedRecipient,
         senderName,
+        meetingId: meeting.id,
+        triggeredByUserId: uid,
         meetingTitle: meeting.title,
         meetingCode: meeting.meetingCode,
         joinUrl,
         description: meeting.description,
+        ...(typeof idempotencyKey === 'string' && idempotencyKey.trim()
+          ? { idempotencyKey: `manual-invite:${meeting.id}:${idempotencyKey.trim().slice(0, 80)}` }
+          : {}),
       });
 
       const recipientProfile = await findProfileByEmail(normalizedRecipient);
       let inAppDelivered = false;
-      if (recipientProfile) {
+      if (recipientProfile && !delivery.duplicate) {
         await createNotification({
           userId: recipientProfile.id,
           title: `Meeting invite: ${meeting.title}`,
@@ -1876,29 +2279,50 @@ async function bootstrap() {
           notificationType: 'invite',
         }).catch(() => {});
         inAppDelivered = true;
+      } else if (recipientProfile) {
+        inAppDelivered = true;
       }
 
-      const finalStatus = delivery.sent ? 'sent' : inAppDelivered ? 'in_app' : delivery.status;
+      const finalStatus = delivery.accepted
+        ? delivery.status
+        : inAppDelivered
+          ? 'in_app'
+          : delivery.status;
+
       const record = await createInvitation({
         meetingId: meeting.id,
         senderId: uid,
         recipientEmail: normalizedRecipient,
         invitationStatus: finalStatus,
+        providerEmailId: delivery.providerEmailId,
+        emailLogId: delivery.emailLogId,
       });
 
       const enrichedNote =
-        inAppDelivered && !delivery.sent
-          ? 'Sent in Meet-Up.'
-          : inAppDelivered && delivery.sent
-            ? 'Email & in-app invite sent.'
-            : delivery.note;
+        delivery.duplicate
+          ? 'Invitation already accepted moments ago (duplicate prevented).'
+          : inAppDelivered && !delivery.accepted
+            ? `Sent in MeetUp. Email not sent: ${delivery.errorMessage || delivery.note}`
+            : inAppDelivered && delivery.accepted
+              ? `${delivery.note} Also delivered in MeetUp.`
+              : delivery.note;
 
       res.status(201).json({
         invitation: record,
         delivery: {
-          ...delivery,
+          sent: delivery.accepted,
+          accepted: delivery.accepted,
+          duplicate: delivery.duplicate,
           status: finalStatus,
+          providerEmailId: delivery.providerEmailId,
+          emailLogId: delivery.emailLogId,
+          errorCode: delivery.errorCode,
+          errorMessage: delivery.errorMessage,
+          testingDomain: delivery.testingDomain,
+          testingDomainRestricted: delivery.testingDomainRestricted,
           inAppDelivered,
+          joinUrl: delivery.joinUrl,
+          mailtoUrl: delivery.mailtoUrl,
           note: enrichedNote,
         },
       });
@@ -2326,6 +2750,163 @@ async function bootstrap() {
     }
   });
 
+  // Public Contact Inquiry Endpoint (rate-limited, validated, notifies configured internal support inbox only)
+  app.post('/api/contact', async (req, res) => {
+    const clientIp =
+      (req.get('x-forwarded-for') || req.ip || 'unknown').split(',')[0].trim() || 'unknown';
+    if (!checkRateLimit(`contact:${clientIp}`, 5, 10 * 60_000)) {
+      res.status(429).json({
+        error: 'Too many messages submitted recently. Please wait a few minutes and try again.',
+      });
+      return;
+    }
+
+    const { name, email, topic, message } = (req.body || {}) as {
+      name?: string;
+      email?: string;
+      topic?: string;
+      message?: string;
+    };
+
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    const cleanEmail = typeof email === 'string' ? email.trim() : '';
+    const cleanTopic = typeof topic === 'string' ? topic.trim().slice(0, 60) : 'General Question';
+    const cleanMessage = typeof message === 'string' ? message.trim() : '';
+
+    if (cleanName.length < 1 || cleanName.length > 80) {
+      res.status(400).json({ error: 'Please provide a valid name (1–80 characters).' });
+      return;
+    }
+    if (!isValidEmailAddress(cleanEmail) || cleanEmail.length > 120) {
+      res.status(400).json({ error: 'Please provide a valid email address.' });
+      return;
+    }
+    if (cleanMessage.length < 10 || cleanMessage.length > 2000) {
+      res.status(400).json({ error: 'Message must be between 10 and 2000 characters.' });
+      return;
+    }
+
+    const referenceId = `MU-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+    console.info(
+      `[Contact Inquiry ${referenceId}] topic="${cleanTopic}" length=${cleanMessage.length}`
+    );
+
+    // Notify internal support/admin inbox via Resend (never relays to arbitrary external addresses)
+    const emailOutcome = await sendContactInquiryNotification({
+      referenceId,
+      senderName: cleanName,
+      senderEmail: cleanEmail,
+      topic: cleanTopic,
+      message: cleanMessage,
+    }).catch(() => null);
+
+    res.status(201).json({
+      ok: true,
+      referenceId,
+      emailQueued: Boolean(emailOutcome?.accepted),
+    });
+  });
+
+  // Administrator-Only Email Diagnostics, Testing & Delivery Monitoring APIs
+  app.get('/api/admin/email/status', requireAdmin, (req: AuthRequest, res) => {
+    const summary = getResendConfigSummary();
+    const baseUrl = getPublicAppBaseUrl(req);
+    res.json({
+      ...summary,
+      webhookEndpoint: `${baseUrl}/api/webhooks/resend`,
+      authEmailsProvider: 'Firebase Authentication (built-in email verification & password reset)',
+      supportedWebhookEvents: [
+        'email.sent',
+        'email.delivered',
+        'email.delivery_delayed',
+        'email.bounced',
+        'email.complained',
+        'email.failed',
+        'email.suppressed',
+      ],
+    });
+  });
+
+  app.post('/api/admin/email/test', requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      if (!checkRateLimit(`admin-email-test:${uid}`, 10, 5 * 60_000)) {
+        res.status(429).json({
+          error: 'Test email rate limit reached. Wait a few minutes before sending another diagnostic test.',
+        });
+        return;
+      }
+
+      const { recipientEmail } = (req.body || {}) as { recipientEmail?: string };
+      if (!isValidEmailAddress(recipientEmail)) {
+        res.status(400).json({ error: 'Please enter a valid permitted test recipient email address.' });
+        return;
+      }
+
+      const result = await sendAdminTestEmail({
+        to: recipientEmail.trim().toLowerCase(),
+        triggeredByUserId: uid,
+        triggeredByEmail: req.user!.email || uid,
+      });
+
+      const httpStatus = result.accepted
+        ? 200
+        : result.errorCode === 'MISSING_API_KEY'
+          ? 503
+          : result.errorCode === 'RATE_LIMIT_EXCEEDED'
+            ? 429
+            : 400;
+
+      res.status(httpStatus).json({
+        result,
+        config: getResendConfigSummary(),
+      });
+    } catch (error: unknown) {
+      console.error('Admin test email route error:', error);
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Failed to execute email diagnostic test.',
+      });
+    }
+  });
+
+  app.get('/api/admin/email/logs', requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const limit = Number(req.query.limit) || 50;
+      const status = typeof req.query.status === 'string' ? req.query.status : 'all';
+      const emailType = typeof req.query.emailType === 'string' ? req.query.emailType : 'all';
+      const revealRecipients = req.query.reveal === 'true';
+
+      const data = await listAdminEmailLogs({
+        limit,
+        status,
+        emailType,
+        revealRecipients,
+      });
+      res.json(data);
+    } catch (error: unknown) {
+      console.error('Failed to load admin email logs:', error);
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Failed to load email delivery logs.',
+      });
+    }
+  });
+
+  app.post('/api/admin/email/dispatch-reminders', requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      if (!checkRateLimit(`admin-reminders:${uid}`, 5, 60_000)) {
+        res.status(429).json({ error: 'Please wait before running another reminder check.' });
+        return;
+      }
+      const outcome = await dispatchDueMeetingReminders(getPublicAppBaseUrl(req));
+      res.json({ ok: true, ...outcome });
+    } catch (error: unknown) {
+      res.status(500).json({
+        error: error instanceof Error ? error.message : 'Failed to run reminder dispatcher.',
+      });
+    }
+  });
+
   // Explicitly serve /robots.txt and /sitemap.xml with proper MIME types before SPA routing
   const resolveStaticRootFile = (filename: string): string | null => {
     const candidates = isProduction
@@ -2356,18 +2937,52 @@ async function bootstrap() {
     res.status(404).type('text/plain').send('Not Found');
   });
 
-  // Mount Vite middleware in development or serve dist in production
+  // Canonicalize trailing slashes on nested public SEO pages (e.g. /features/ -> /features)
+  app.use((req, res, next) => {
+    if (req.method === 'GET' && req.path.length > 1 && req.path.endsWith('/')) {
+      const stripped = req.path.replace(/\/+$/, '');
+      if (getPublicScreenFromPath(stripped)) {
+        const query = req.originalUrl.includes('?')
+          ? req.originalUrl.slice(req.originalUrl.indexOf('?'))
+          : '';
+        res.redirect(301, `${stripped}${query}`);
+        return;
+      }
+    }
+    next();
+  });
+
+  // Mount Vite middleware in development or serve dist in production with per-route SEO HTML
   if (!isProduction) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
-      appType: 'spa',
+      appType: 'custom',
     });
     app.use(vite.middlewares);
+    app.get('*', async (req, res, next) => {
+      try {
+        const indexPath = path.resolve(process.cwd(), 'index.html');
+        const rawHtml = await fs.promises.readFile(indexPath, 'utf-8');
+        const seoHtml = injectSeoIntoHtml(rawHtml, req.path);
+        const transformed = await vite.transformIndexHtml(req.originalUrl, seoHtml);
+        res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').end(transformed);
+      } catch (err) {
+        vite.ssrFixStacktrace(err as Error);
+        next(err);
+      }
+    });
   } else {
     const distPath = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+    const distIndexPath = path.join(distPath, 'index.html');
+    const cachedProdHtml = fs.existsSync(distIndexPath)
+      ? fs.readFileSync(distIndexPath, 'utf-8')
+      : null;
+
+    app.use(express.static(distPath, { index: false }));
+    app.get('*', (req, res) => {
+      const baseHtml = cachedProdHtml ?? fs.readFileSync(distIndexPath, 'utf-8');
+      const seoHtml = injectSeoIntoHtml(baseHtml, req.path);
+      res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(seoHtml);
     });
   }
 

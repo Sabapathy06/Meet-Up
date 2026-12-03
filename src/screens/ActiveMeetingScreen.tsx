@@ -22,6 +22,7 @@ import {
   Mic,
   MicOff,
   Minimize2,
+  MonitorOff,
   MonitorUp,
   MoreHorizontal,
   Pause,
@@ -62,6 +63,7 @@ import {
   acquireLocalMedia,
   acquireRearCameraShareStream,
   acquireScreenShareStream,
+  applyCameraQualityConstraints,
   applyScreenShareMode,
   buildLiveKitLocalStream,
   connectLiveKitRoom,
@@ -73,6 +75,7 @@ import {
   isDisplayMediaSupported,
   publishLiveKitScreenShare,
   retryLiveKitVisualEffects,
+  setScreenShareAudioMuted,
   switchLiveKitDevice,
   syncLiveKitVisualEffects,
   unpublishLiveKitScreenShare,
@@ -108,6 +111,8 @@ import {
 import {
   createDefaultVisualEffectsConfig,
   getActiveEffectLabel,
+  getQualityModeOption,
+  isValidQualityMode,
   isVisualEffectsActive,
 } from '../lib/visualEffectsCatalog';
 import { StandaloneVideoEffectsPipeline } from '../lib/visualEffectsEngine';
@@ -145,6 +150,8 @@ interface ServerSessionParticipant {
   isScreenSharing: boolean;
   micAllowed?: boolean;
   cameraAllowed?: boolean;
+  screenShareAllowed?: boolean | null;
+  qualityMode?: string | null;
 }
 
 function getFirestoreTimestampMs(value: unknown): number | null {
@@ -619,6 +626,9 @@ export function ActiveMeetingScreen({
   const [screenAudioAvailable, setScreenAudioAvailable] = useState<boolean>(() =>
     Boolean(joinConfig.initialScreenStream?.getAudioTracks().some((t) => t.readyState === 'live'))
   );
+  const [includeScreenAudio, setIncludeScreenAudio] = useState(true);
+  const [screenAudioMutedByPresenter, setScreenAudioMutedByPresenter] = useState(false);
+  const [presentMenuOpen, setPresentMenuOpen] = useState(false);
   const [presenterMode, setPresenterMode] = useState<PresenterMode>(defaultPresenterMode);
   const [remoteStreams, setRemoteStreams] = useState<RemoteStreamEntry[]>([]);
   const [remoteScreenAudio, setRemoteScreenAudio] = useState<RemoteScreenAudioEntry[]>([]);
@@ -692,12 +702,25 @@ export function ActiveMeetingScreen({
   const micAllowedByHostRef = useRef(true);
   const [cameraAllowedByHost, setCameraAllowedByHost] = useState(true);
   const cameraAllowedByHostRef = useRef(true);
+  // null = inherit room allowScreenShare setting; true = explicitly granted by host; false = explicitly denied by host
+  const [screenShareAllowedByHost, setScreenShareAllowedByHost] = useState<boolean | null>(null);
+  const screenShareAllowedByHostRef = useRef<boolean | null>(null);
   const lastHandledMuteSeqRef = useRef(0);
   const lastHandledCameraOffSeqRef = useRef(0);
+  const lastHandledStopScreenSeqRef = useRef(0);
   const lastFirestoreMicAllowedRef = useRef<boolean | undefined>(undefined);
   const lastFirestoreCamAllowedRef = useRef<boolean | undefined>(undefined);
+  const lastFirestoreScreenAllowedRef = useRef<boolean | undefined>(undefined);
   const [optimisticMediaPerms, setOptimisticMediaPerms] = useState<
-    Record<string, { micAllowed?: boolean; cameraAllowed?: boolean; expiresAt: number }>
+    Record<
+      string,
+      {
+        micAllowed?: boolean;
+        cameraAllowed?: boolean;
+        screenShareAllowed?: boolean;
+        expiresAt: number;
+      }
+    >
   >({});
   const [mediaControlBusyKey, setMediaControlBusyKey] = useState<string | null>(null);
 
@@ -708,6 +731,10 @@ export function ActiveMeetingScreen({
   const [lastInviteDelivery, setLastInviteDelivery] = useState<{
     email: string;
     sent: boolean;
+    accepted?: boolean;
+    duplicate?: boolean;
+    status?: string;
+    errorMessage?: string | null;
     inAppDelivered: boolean;
     testingDomainRestricted: boolean;
     joinUrl: string;
@@ -726,6 +753,13 @@ export function ActiveMeetingScreen({
   const isHost = activeHostId === userId;
   const isCoHost = Boolean(roomDoc?.coHostIds?.includes(userId));
   const isHostOrCoHost = isHost || isCoHost;
+  const canLocalUserPresent =
+    isHostOrCoHost ||
+    (screenShareAllowedByHost === true
+      ? true
+      : screenShareAllowedByHost === false
+        ? false
+        : roomPerms.allowScreenShare);
   const showConnectionIndicators = settings?.meetingPreferences?.showConnectionIndicators !== false;
 
   useEffect(() => {
@@ -971,6 +1005,40 @@ export function ActiveMeetingScreen({
       }
     }
   }, [visualEffects, cameraEnabled, applyFallbackStreamWithEffects]);
+
+  // Apply chosen Processing Quality (360p through 2160p 4K) to live camera & report to Host in real time
+  useEffect(() => {
+    if (leaveExecutedRef.current) return;
+    const chosenQuality = visualEffects.qualityMode;
+
+    updateOwnPresence(roomId, userId, { qualityMode: chosenQuality }).catch(() => {});
+    api
+      .sendHeartbeat(joinConfig.meeting.id, {
+        displayName: joinConfig.displayName,
+        isMuted: !micEnabledRef.current,
+        cameraEnabled: cameraEnabledRef.current,
+        isScreenSharing: Boolean(screenStreamRef.current),
+        qualityMode: chosenQuality,
+      })
+      .catch(() => {});
+
+    if (cameraEnabled) {
+      applyCameraQualityConstraints(
+        liveKitRoomRef.current,
+        rawFallbackStreamRef.current,
+        chosenQuality,
+        cameraDeviceId
+      ).catch(() => {});
+    }
+  }, [
+    visualEffects.qualityMode,
+    cameraEnabled,
+    cameraDeviceId,
+    joinConfig.displayName,
+    joinConfig.meeting.id,
+    roomId,
+    userId,
+  ]);
 
   const handleRetryVisualEffects = useCallback(() => {
     if (liveKitRoomRef.current) {
@@ -1311,6 +1379,7 @@ export function ActiveMeetingScreen({
     setSlideState(null);
     setScreenStream(null);
     setScreenAudioAvailable(false);
+    setScreenAudioMutedByPresenter(false);
 
     if (liveKitRoomRef.current) {
       unpublishLiveKitScreenShare(liveKitRoomRef.current, publishedHandle).catch(() => {});
@@ -1323,13 +1392,17 @@ export function ActiveMeetingScreen({
         t.stop();
       });
     }
-    updateOwnPresence(roomId, userId, { isScreenSharing: false }).catch(() => {});
+    updateOwnPresence(roomId, userId, {
+      isScreenSharing: false,
+      stopScreenShareRequested: false,
+    }).catch(() => {});
     api
       .sendHeartbeat(joinConfig.meeting.id, {
         displayName: joinConfig.displayName,
         isMuted: !micEnabledRef.current,
         cameraEnabled: cameraEnabledRef.current,
         isScreenSharing: false,
+        qualityMode: visualEffectsRef.current.qualityMode,
       })
       .catch(() => {});
   }, [joinConfig.displayName, joinConfig.meeting.id, roomId, userId]);
@@ -1430,7 +1503,24 @@ export function ActiveMeetingScreen({
       cameraAllowedByHostRef.current = true;
       setCameraAllowedByHost(true);
     }
+    if (screenShareAllowedByHostRef.current === false) {
+      screenShareAllowedByHostRef.current = null;
+      setScreenShareAllowedByHost(null);
+    }
   }, [isHost]);
+
+  // Enforce room-level or per-participant screen-share denial immediately if currently presenting
+  useEffect(() => {
+    if (!canLocalUserPresent && screenStreamRef.current) {
+      stopScreenShare();
+      setPresentMenuOpen(false);
+      pushToastRef.current(
+        'Screen presenting stopped by host',
+        'info',
+        'The host restricted your screen presenting access.'
+      );
+    }
+  }, [canLocalUserPresent, stopScreenShare]);
 
   const forceDisableLocalMic = useCallback(
     (toastTitle?: string, toastDesc?: string) => {
@@ -1538,15 +1628,19 @@ export function ActiveMeetingScreen({
     (incoming?: {
       micAllowed?: boolean;
       cameraAllowed?: boolean;
+      screenShareAllowed?: boolean | null;
       muteRequested?: boolean;
       cameraOffRequested?: boolean;
+      stopScreenShareRequested?: boolean;
       muteSeq?: number;
       cameraOffSeq?: number;
+      stopScreenShareSeq?: number;
     }) => {
       if (!incoming || isHost) return;
 
       let micForcedThisTick = false;
       let camForcedThisTick = false;
+      let screenForcedThisTick = false;
 
       if (
         typeof incoming.micAllowed === 'boolean' &&
@@ -1586,6 +1680,34 @@ export function ActiveMeetingScreen({
             'Host enabled your camera access',
             'success',
             'You can turn on your camera now.'
+          );
+        }
+      }
+
+      if (
+        typeof incoming.screenShareAllowed === 'boolean' &&
+        incoming.screenShareAllowed !== screenShareAllowedByHostRef.current
+      ) {
+        screenShareAllowedByHostRef.current = incoming.screenShareAllowed;
+        setScreenShareAllowedByHost(incoming.screenShareAllowed);
+        if (!incoming.screenShareAllowed) {
+          screenForcedThisTick = true;
+          setPresentMenuOpen(false);
+          if (screenStreamRef.current) {
+            stopScreenShare();
+          } else {
+            updateOwnPresence(roomId, userId, { stopScreenShareRequested: false }).catch(() => {});
+          }
+          pushToastRef.current(
+            'Host denied your screen presenting access',
+            'info',
+            'You cannot present your screen until the host grants permission again.'
+          );
+        } else {
+          pushToastRef.current(
+            'Host granted you screen presenting access',
+            'success',
+            'You can present your screen now.'
           );
         }
       }
@@ -1634,8 +1756,39 @@ export function ActiveMeetingScreen({
           }).catch(() => {});
         }
       }
+
+      const hasNewStopScreenSeq =
+        typeof incoming.stopScreenShareSeq === 'number' &&
+        incoming.stopScreenShareSeq > lastHandledStopScreenSeqRef.current;
+      if (hasNewStopScreenSeq) {
+        lastHandledStopScreenSeqRef.current = incoming.stopScreenShareSeq!;
+      }
+
+      if (
+        (incoming.stopScreenShareRequested ||
+          hasNewStopScreenSeq ||
+          screenShareAllowedByHostRef.current === false) &&
+        !screenForcedThisTick
+      ) {
+        if (screenStreamRef.current) {
+          stopScreenShare();
+          setPresentMenuOpen(false);
+          pushToastRef.current(
+            'Host stopped your screen presentation',
+            'info',
+            screenShareAllowedByHostRef.current === false
+              ? 'Screen presenting access is locked until the host allows it again.'
+              : undefined
+          );
+        } else if (incoming.stopScreenShareRequested) {
+          updateOwnPresence(roomId, userId, {
+            isScreenSharing: false,
+            stopScreenShareRequested: false,
+          }).catch(() => {});
+        }
+      }
     },
-    [forceDisableLocalCamera, forceDisableLocalMic, isHost, roomId, userId]
+    [forceDisableLocalCamera, forceDisableLocalMic, isHost, roomId, stopScreenShare, userId]
   );
 
   const applyIncomingMediaControlRef = useRef(applyIncomingMediaControl);
@@ -1653,6 +1806,7 @@ export function ActiveMeetingScreen({
           isMuted: !micEnabledRef.current,
           cameraEnabled: cameraEnabledRef.current,
           isScreenSharing: Boolean(screenStreamRef.current),
+          qualityMode: visualEffectsRef.current.qualityMode,
         })
         .then((res) => {
           if (leaveExecutedRef.current) return;
@@ -1674,6 +1828,7 @@ export function ActiveMeetingScreen({
           isMuted: !micEnabledRef.current,
           cameraEnabled: cameraEnabledRef.current,
           isScreenSharing: Boolean(screenStreamRef.current),
+          qualityMode: visualEffectsRef.current.qualityMode,
         }).catch(() => {});
       } else {
         heartbeatOwnPresence(roomId, userId).catch(() => {});
@@ -1774,6 +1929,7 @@ export function ActiveMeetingScreen({
         audio: joinConfig.micEnabled,
         cameraDeviceId: joinConfig.cameraDeviceId,
         micDeviceId: joinConfig.micDeviceId,
+        qualityMode: visualEffectsRef.current.qualityMode,
       });
       if (cancelled) {
         stream?.getTracks().forEach((t) => t.stop());
@@ -1808,6 +1964,7 @@ export function ActiveMeetingScreen({
         isMuted: !joinConfig.micEnabled,
         cameraEnabled: joinConfig.cameraEnabled,
         isScreenSharing: Boolean(initialScreen),
+        qualityMode: visualEffectsRef.current.qualityMode,
       }).catch(() => {});
 
       if (initialScreen) {
@@ -1823,6 +1980,7 @@ export function ActiveMeetingScreen({
             micEnabled: joinConfig.micEnabled,
             cameraDeviceId: joinConfig.cameraDeviceId,
             micDeviceId: joinConfig.micDeviceId,
+            qualityMode: visualEffectsRef.current.qualityMode,
             onLocalStreamChange: (lkLocalStream) => {
               if (cancelled) return;
               localStreamRef.current = lkLocalStream;
@@ -2002,18 +2160,25 @@ export function ActiveMeetingScreen({
       if (mine) {
         const nextFsMic = typeof mine.micAllowed === 'boolean' ? mine.micAllowed : undefined;
         const nextFsCam = typeof mine.cameraAllowed === 'boolean' ? mine.cameraAllowed : undefined;
+        const nextFsScreen =
+          typeof mine.screenShareAllowed === 'boolean' ? mine.screenShareAllowed : undefined;
         const micChangedInFirestore =
           nextFsMic !== undefined && nextFsMic !== lastFirestoreMicAllowedRef.current;
         const camChangedInFirestore =
           nextFsCam !== undefined && nextFsCam !== lastFirestoreCamAllowedRef.current;
+        const screenChangedInFirestore =
+          nextFsScreen !== undefined && nextFsScreen !== lastFirestoreScreenAllowedRef.current;
         if (micChangedInFirestore) lastFirestoreMicAllowedRef.current = nextFsMic;
         if (camChangedInFirestore) lastFirestoreCamAllowedRef.current = nextFsCam;
+        if (screenChangedInFirestore) lastFirestoreScreenAllowedRef.current = nextFsScreen;
 
         applyIncomingMediaControlRef.current({
           micAllowed: micChangedInFirestore ? nextFsMic : undefined,
           cameraAllowed: camChangedInFirestore ? nextFsCam : undefined,
+          screenShareAllowed: screenChangedInFirestore ? nextFsScreen : undefined,
           muteRequested: Boolean(mine.muteRequested),
           cameraOffRequested: Boolean(mine.cameraOffRequested),
+          stopScreenShareRequested: Boolean(mine.stopScreenShareRequested),
         });
       }
     });
@@ -2055,6 +2220,7 @@ export function ActiveMeetingScreen({
       isMuted: !micEnabledRef.current,
       cameraEnabled: cameraEnabledRef.current,
       isScreenSharing: Boolean(screenStreamRef.current),
+      qualityMode: visualEffectsRef.current.qualityMode,
     }).catch(() => {});
   }, [
     isHost,
@@ -2305,6 +2471,7 @@ export function ActiveMeetingScreen({
           video: true,
           audio: false,
           cameraDeviceId,
+          qualityMode: visualEffectsRef.current.qualityMode,
         });
         if (error || !camOnlyStream) {
           cameraEnabledRef.current = false;
@@ -2370,12 +2537,20 @@ export function ActiveMeetingScreen({
     action: {
       micAllowed?: boolean;
       cameraAllowed?: boolean;
+      screenShareAllowed?: boolean;
       muteNow?: boolean;
       turnOffCameraNow?: boolean;
+      stopScreenShareNow?: boolean;
     }
   ) => {
     if (!isHostOrCoHost || target.userId === userId || target.role === 'host') return;
-    const busyKey = `${target.userId}:${action.micAllowed !== undefined || action.muteNow ? 'mic' : 'cam'}`;
+    const actionKind =
+      action.screenShareAllowed !== undefined || action.stopScreenShareNow
+        ? 'screen'
+        : action.micAllowed !== undefined || action.muteNow
+          ? 'mic'
+          : 'cam';
+    const busyKey = `${target.userId}:${actionKind}`;
     setMediaControlBusyKey(busyKey);
 
     // Optimistic host UI update so buttons toggle instantaneously without flicker
@@ -2391,12 +2566,24 @@ export function ActiveMeetingScreen({
           typeof action.cameraAllowed === 'boolean'
             ? action.cameraAllowed
             : prev[target.userId]?.cameraAllowed,
+        screenShareAllowed:
+          typeof action.screenShareAllowed === 'boolean'
+            ? action.screenShareAllowed
+            : prev[target.userId]?.screenShareAllowed,
         expiresAt,
       },
     }));
 
     const firestoreUpdates: Partial<
-      Pick<RoomPresence, 'muteRequested' | 'cameraOffRequested' | 'micAllowed' | 'cameraAllowed'>
+      Pick<
+        RoomPresence,
+        | 'muteRequested'
+        | 'cameraOffRequested'
+        | 'stopScreenShareRequested'
+        | 'micAllowed'
+        | 'cameraAllowed'
+        | 'screenShareAllowed'
+      >
     > = {};
     if (typeof action.micAllowed === 'boolean') {
       firestoreUpdates.micAllowed = action.micAllowed;
@@ -2409,6 +2596,12 @@ export function ActiveMeetingScreen({
       if (!action.cameraAllowed) firestoreUpdates.cameraOffRequested = true;
     } else if (action.turnOffCameraNow) {
       firestoreUpdates.cameraOffRequested = true;
+    }
+    if (typeof action.screenShareAllowed === 'boolean') {
+      firestoreUpdates.screenShareAllowed = action.screenShareAllowed;
+      if (!action.screenShareAllowed) firestoreUpdates.stopScreenShareRequested = true;
+    } else if (action.stopScreenShareNow) {
+      firestoreUpdates.stopScreenShareRequested = true;
     }
 
     try {
@@ -2429,8 +2622,11 @@ export function ActiveMeetingScreen({
                   ...sp,
                   micAllowed: ctrl.micAllowed,
                   cameraAllowed: ctrl.cameraAllowed,
+                  screenShareAllowed: ctrl.screenShareAllowed,
                   isMuted: !ctrl.micAllowed ? true : sp.isMuted,
                   cameraEnabled: !ctrl.cameraAllowed ? false : sp.cameraEnabled,
+                  isScreenSharing:
+                    ctrl.screenShareAllowed === false ? false : sp.isScreenSharing,
                 }
               : sp
           )
@@ -2453,6 +2649,14 @@ export function ActiveMeetingScreen({
         );
       } else if (action.cameraAllowed === true) {
         pushToast(`Allowed ${target.displayName} to turn on their camera`, 'success');
+      } else if (action.screenShareAllowed === false) {
+        pushToast(
+          `Denied ${target.displayName}'s screen presenting access`,
+          'info',
+          'Any active screen share was stopped and presenting is locked for them.'
+        );
+      } else if (action.screenShareAllowed === true) {
+        pushToast(`Granted ${target.displayName} access to present their screen`, 'success');
       }
     } catch (err) {
       pushToast(
@@ -2615,15 +2819,14 @@ export function ActiveMeetingScreen({
     }
   };
 
-  const toggleScreenShare = async () => {
-    if (!roomPerms.allowScreenShare && !isHostOrCoHost) {
-      pushToast('Screen sharing is currently restricted by the host', 'info');
-      return;
-    }
-
-    if (screenStreamRef.current) {
-      stopScreenShare();
-      pushToast('Presentation stopped', 'info');
+  const startScreenShareWithOptions = async (withAudio: boolean) => {
+    setPresentMenuOpen(false);
+    if (!canLocalUserPresent) {
+      pushToast(
+        'Screen presenting restricted by host',
+        'info',
+        'The host has denied your screen presenting access. Wait until the host grants permission.'
+      );
       return;
     }
 
@@ -2634,7 +2837,8 @@ export function ActiveMeetingScreen({
     }
 
     const { stream, hasAudio, error, cancelled } = await acquireScreenShareStream(
-      presenterModeRef.current
+      presenterModeRef.current,
+      { includeAudio: withAudio }
     );
     if (cancelled) {
       return;
@@ -2650,7 +2854,58 @@ export function ActiveMeetingScreen({
       return;
     }
 
-    await publishAcquiredScreenStream(stream, hasAudio);
+    // If replacing an existing presentation (e.g. re-sharing with screen audio), cleanly release the previous one first
+    if (screenStreamRef.current) {
+      stopScreenShare();
+    }
+    setScreenAudioMutedByPresenter(false);
+    await publishAcquiredScreenStream(stream, hasAudio, {
+      suppressNoAudioTip: !withAudio,
+    });
+    if (withAudio && hasAudio) {
+      pushToast('Presenting screen with audio', 'success');
+    }
+  };
+
+  const handleTogglePresenterScreenAudio = async () => {
+    const nextMuted = !screenAudioMutedByPresenter;
+    const ok = await setScreenShareAudioMuted(
+      liveKitRoomRef.current,
+      screenStreamRef.current,
+      nextMuted
+    );
+    if (ok) {
+      setScreenAudioMutedByPresenter(nextMuted);
+      pushToast(
+        nextMuted ? 'Screen presentation audio muted' : 'Screen presentation audio unmuted',
+        'info'
+      );
+    }
+  };
+
+  const toggleScreenShare = async () => {
+    if (!canLocalUserPresent) {
+      pushToast(
+        'Screen presenting restricted by host',
+        'info',
+        'The host has denied your screen presenting access. Wait until the host grants permission.'
+      );
+      return;
+    }
+
+    if (screenStreamRef.current) {
+      setPresentMenuOpen(false);
+      stopScreenShare();
+      pushToast('Presentation stopped', 'info');
+      return;
+    }
+
+    // Open compact Present Options popover so user can confirm "Allow audio for screen presenting" & mode
+    setPresentMenuOpen((v) => !v);
+    setEffectsOpen(false);
+    setMoreOpen(false);
+    setReactionsOpen(false);
+    setLeaveMenuOpen(false);
   };
 
   const toggleHandRaise = async () => {
@@ -2932,12 +3187,19 @@ export function ActiveMeetingScreen({
         email: targetEmail,
         ...res.delivery,
       });
-      if (res.delivery.sent) {
-        pushToast('Invite sent', 'success', targetEmail);
+      const isAccepted = Boolean(res.delivery.accepted ?? res.delivery.sent);
+      if (res.delivery.duplicate) {
+        pushToast('Invitation already sent recently', 'info', targetEmail);
+      } else if (isAccepted) {
+        pushToast('Invite accepted by Resend', 'success', targetEmail);
       } else if (res.delivery.inAppDelivered) {
-        pushToast('Invite sent in Meet-Up', 'success', targetEmail);
+        pushToast('Invite sent in Meet-Up', 'success', res.delivery.note || targetEmail);
       } else {
-        pushToast('Invite saved', 'info', 'Open Email App to send.');
+        pushToast(
+          'Email not sent',
+          'info',
+          res.delivery.errorMessage || res.delivery.note || 'Open Email App to send.'
+        );
       }
       setInviteEmail('');
     } catch (err) {
@@ -2989,8 +3251,12 @@ export function ActiveMeetingScreen({
       kicked: false,
       muteRequested: Boolean(ownPresence?.muteRequested),
       cameraOffRequested: Boolean(ownPresence?.cameraOffRequested),
+      stopScreenShareRequested: Boolean(ownPresence?.stopScreenShareRequested),
       micAllowed: micAllowedByHost,
       cameraAllowed: cameraAllowedByHost,
+      screenShareAllowed:
+        typeof screenShareAllowedByHost === 'boolean' ? screenShareAllowedByHost : undefined,
+      qualityMode: visualEffects.qualityMode,
     });
 
     // 2. Merge backend active sessions (LiveKit Server API / Heartbeat / Cloud SQL with avatars)
@@ -3020,6 +3286,9 @@ export function ActiveMeetingScreen({
         cameraOffRequested: false,
         micAllowed: typeof sp.micAllowed === 'boolean' ? sp.micAllowed : true,
         cameraAllowed: typeof sp.cameraAllowed === 'boolean' ? sp.cameraAllowed : true,
+        screenShareAllowed:
+          typeof sp.screenShareAllowed === 'boolean' ? sp.screenShareAllowed : undefined,
+        qualityMode: isValidQualityMode(sp.qualityMode) ? sp.qualityMode : undefined,
       });
     });
 
@@ -3055,6 +3324,8 @@ export function ActiveMeetingScreen({
         cameraOffRequested: existing?.cameraOffRequested || false,
         micAllowed: existing?.micAllowed ?? true,
         cameraAllowed: existing?.cameraAllowed ?? true,
+        screenShareAllowed: existing?.screenShareAllowed,
+        qualityMode: existing?.qualityMode,
       });
     });
 
@@ -3089,7 +3360,7 @@ export function ActiveMeetingScreen({
       });
     });
 
-    // 5. Merge Firestore presence (enriches reactions, hand raises, avatars, breakouts, and host controls)
+    // 5. Merge Firestore presence (enriches reactions, hand raises, avatars, breakouts, quality, and host controls)
     presenceList.forEach((p) => {
       if (!p.userId || p.userId === userId) return;
       if (p.kicked) {
@@ -3138,6 +3409,15 @@ export function ActiveMeetingScreen({
             : typeof p.cameraAllowed === 'boolean'
               ? p.cameraAllowed
               : true,
+        screenShareAllowed:
+          typeof existing?.screenShareAllowed === 'boolean'
+            ? existing.screenShareAllowed
+            : typeof p.screenShareAllowed === 'boolean'
+              ? p.screenShareAllowed
+              : undefined,
+        qualityMode: isValidQualityMode(p.qualityMode)
+          ? p.qualityMode
+          : existing?.qualityMode,
         breakoutRoom: p.breakoutRoom || existing?.breakoutRoom || 'main',
       });
     });
@@ -3164,6 +3444,10 @@ export function ActiveMeetingScreen({
           optActive && typeof opt.cameraAllowed === 'boolean'
             ? opt.cameraAllowed
             : member.cameraAllowed,
+        screenShareAllowed:
+          optActive && typeof opt.screenShareAllowed === 'boolean'
+            ? opt.screenShareAllowed
+            : member.screenShareAllowed,
       });
     });
 
@@ -3180,6 +3464,8 @@ export function ActiveMeetingScreen({
     liveKitParticipants,
     micAllowedByHost,
     cameraAllowedByHost,
+    screenShareAllowedByHost,
+    visualEffects.qualityMode,
     optimisticMediaPerms,
     serverParticipants,
     remoteStreams,
@@ -3591,19 +3877,60 @@ export function ActiveMeetingScreen({
     pipActiveTile,
   ]);
 
-  // Bind live video stream to the in-app floating pop-up preview
+  // Bind live video stream reliably to the in-app floating pop-up preview (re-binds whenever video tracks change)
+  const pipStreamTrackKey = pipActiveTile.stream
+    ? `${pipActiveTile.stream.id}:${getLiveVideoTracks(pipActiveTile.stream)
+        .map((t) => t.id)
+        .join(',')}`
+    : '';
+
   useEffect(() => {
     const el = miniVideoRef.current;
     if (!el) return;
-    if (isMinimized && pipActiveTile.stream) {
+    if (isMinimized && pipActiveTile.stream && pipStreamTrackKey) {
       if (el.srcObject !== pipActiveTile.stream) {
         el.srcObject = pipActiveTile.stream;
       }
-      el.play().catch(() => {});
+      const tryPlay = () => {
+        el.play().catch(() => {});
+      };
+      tryPlay();
+      el.addEventListener('loadedmetadata', tryPlay);
+      return () => {
+        el.removeEventListener('loadedmetadata', tryPlay);
+      };
     } else if (el.srcObject) {
       detachVideoElement(el);
     }
-  }, [isMinimized, pipActiveTile.stream]);
+  }, [isMinimized, pipActiveTile.stream, pipStreamTrackKey]);
+
+  // Keep PiP manager action callbacks fresh (prevents stale onMinimizedChange closures)
+  useEffect(() => {
+    pipManagerRef.current?.updateActions({
+      onToggleMic: () => void toggleMicRef.current(),
+      onToggleCamera: () => void toggleCameraRef.current(),
+      onReturnToTab: () => onMinimizedChange?.(false),
+      onLeaveCall: () => void finishAndExitRef.current(false),
+    });
+  }, [onMinimizedChange]);
+
+  // Clamp draggable floating pop-up position inside viewport when window resizes
+  useEffect(() => {
+    if (!isMinimized || !miniPos) return;
+    const handleResize = () => {
+      setMiniPos((prev) => {
+        if (!prev) return prev;
+        const maxX = Math.max(8, window.innerWidth - 260);
+        const maxY = Math.max(8, window.innerHeight - 240);
+        return {
+          x: Math.max(8, Math.min(maxX, prev.x)),
+          y: Math.max(8, Math.min(maxY, prev.y)),
+        };
+      });
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [isMinimized, miniPos]);
 
   // Automatic Picture-in-Picture when user switches browser tabs or leaves the app on mobile
   useEffect(() => {
@@ -3631,11 +3958,8 @@ export function ActiveMeetingScreen({
         desktopFallbackTimer = null;
       }
       if (isMobileBrowser()) {
-        // Trigger immediately on mobile so OS-level over-screen PiP catches app/tab switches
         void tryAutoPip();
       } else {
-        // On desktop, give MediaSession enterpictureinpicture (which carries Document PiP activation)
-        // first shot before falling back to visibilitychange Video PiP
         desktopFallbackTimer = window.setTimeout(() => {
           desktopFallbackTimer = null;
           if (document.visibilityState === 'hidden') {
@@ -3658,7 +3982,6 @@ export function ActiveMeetingScreen({
           autoEnteredPipRef.current = false;
           void pipManagerRef.current?.close();
         }
-        // Re-ensure video keepalive is running upon returning to tab
         pipManagerRef.current?.warmUp(true, false);
       }
     };
@@ -3689,20 +4012,27 @@ export function ActiveMeetingScreen({
   }, [autoPopoutOnLeave]);
 
   const handleOpenOsPopout = async () => {
-    if (!pipManagerRef.current) return;
-    pipManagerRef.current.warmUp(autoPopoutOnLeave, true);
+    if (!pipManagerRef.current) {
+      if (onMinimizedChange) {
+        onMinimizedChange(!isMinimized);
+      }
+      return;
+    }
     if (pipManagerRef.current.isActive()) {
       await pipManagerRef.current.close();
       return;
     }
+    // Invoke open() immediately on the user click gesture (no preceding warmUp) so Document PiP
+    // and requestPictureInPicture always retain fresh user activation.
     const mode = await pipManagerRef.current.open({ preferDocumentPip: !isMobileBrowser() });
-    if (mode === 'fullscreen') {
-      pushToast('Go Home or switch apps to keep Meet-Up floating over any app', 'info');
-    } else if (mode) {
-      pushToast('Pop-up screen active', 'success');
+    if (mode) {
+      if (isMinimized) {
+        onMinimizedChange?.(false);
+      }
+      pushToast('Pop-up window active', 'success');
     } else if (onMinimizedChange) {
       onMinimizedChange(true);
-      pushToast('Switched to floating pop-up screen', 'info');
+      pushToast('Floating pop-up screen active', 'success');
     } else {
       pushToast('Pop-up screen unavailable in this browser frame', 'info');
     }
@@ -3711,7 +4041,10 @@ export function ActiveMeetingScreen({
   const handleMinimizeToPopup = () => {
     setLeaveMenuOpen(false);
     setMoreOpen(false);
-    pipManagerRef.current?.warmUp(autoPopoutOnLeave, true);
+    setPresentMenuOpen(false);
+    if (pipManagerRef.current?.isActive()) {
+      void pipManagerRef.current.close();
+    }
     if (onMinimizedChange) {
       onMinimizedChange(true);
     } else {
@@ -3721,11 +4054,17 @@ export function ActiveMeetingScreen({
 
   const handleMiniPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('button')) return;
-    const container = e.currentTarget.parentElement;
+    const headerEl = e.currentTarget;
+    const container = headerEl.parentElement;
     const rect = container?.getBoundingClientRect();
     if (!rect) return;
     const boxW = rect.width;
     const boxH = rect.height;
+    try {
+      headerEl.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore pointer capture restriction
+    }
     dragOffsetRef.current = {
       dx: e.clientX - rect.left,
       dy: e.clientY - rect.top,
@@ -3738,6 +4077,11 @@ export function ActiveMeetingScreen({
     };
     const handleUp = () => {
       dragOffsetRef.current = null;
+      try {
+        headerEl.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore
+      }
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', handleUp);
       window.removeEventListener('pointercancel', handleUp);
@@ -4038,17 +4382,52 @@ export function ActiveMeetingScreen({
                         ·
                       </span>
                       {screenAudioAvailable ? (
-                        <span className="inline-flex items-center gap-1.5 text-emerald-300 font-medium">
-                          <Volume2 className="h-3.5 w-3.5 shrink-0" />
-                          <span>Screen audio on</span>
-                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleTogglePresenterScreenAudio()}
+                          title={
+                            screenAudioMutedByPresenter
+                              ? 'Unmute shared screen audio'
+                              : 'Mute shared screen audio'
+                          }
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 font-medium transition-colors cursor-pointer ${
+                            screenAudioMutedByPresenter
+                              ? 'bg-rose-500/20 text-rose-200 hover:bg-rose-500/30 border border-rose-400/30'
+                              : 'bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25 border border-emerald-400/25'
+                          }`}
+                        >
+                          {screenAudioMutedByPresenter ? (
+                            <>
+                              <VolumeX className="h-3.5 w-3.5 shrink-0" />
+                              <span>Screen audio muted</span>
+                            </>
+                          ) : (
+                            <>
+                              <Volume2 className="h-3.5 w-3.5 shrink-0" />
+                              <span>Screen audio on</span>
+                            </>
+                          )}
+                        </button>
                       ) : (
-                        <span className="inline-flex items-center gap-1.5 text-amber-300 truncate">
-                          <VolumeX className="h-3.5 w-3.5 shrink-0" />
-                          <span className="truncate">
-                            Screen audio unavailable. Select a browser tab and enable Share tab audio.
+                        <div className="inline-flex items-center gap-2 min-w-0">
+                          <span className="inline-flex items-center gap-1.5 text-amber-300 truncate">
+                            <VolumeX className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">Screen audio off</span>
                           </span>
-                        </span>
+                          {isDisplayMediaSupported() && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIncludeScreenAudio(true);
+                                void startScreenShareWithOptions(true);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#2563eb]/25 hover:bg-[#2563eb]/40 border border-[#60a5fa]/35 px-2 py-0.5 text-[11px] font-semibold text-blue-100 shrink-0 cursor-pointer"
+                            >
+                              <Volume2 className="h-3 w-3" />
+                              <span>Allow screen audio</span>
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
 
@@ -4616,8 +4995,21 @@ export function ActiveMeetingScreen({
                         isHostOrCoHost && p.userId !== userId && p.role !== 'host';
                       const micLocked = p.micAllowed === false;
                       const camLocked = p.cameraAllowed === false;
+                      const participantCanPresent =
+                        p.role === 'host' || p.role === 'co_host'
+                          ? true
+                          : p.screenShareAllowed === true
+                            ? true
+                            : p.screenShareAllowed === false
+                              ? false
+                              : roomPerms.allowScreenShare;
+                      const screenLocked = !participantCanPresent;
                       const micBusy = mediaControlBusyKey === `${p.userId}:mic`;
                       const camBusy = mediaControlBusyKey === `${p.userId}:cam`;
+                      const screenBusy = mediaControlBusyKey === `${p.userId}:screen`;
+                      const qualityPreset = p.qualityMode
+                        ? getQualityModeOption(p.qualityMode)
+                        : null;
 
                       return (
                         <div
@@ -4645,10 +5037,18 @@ export function ActiveMeetingScreen({
                                     <MonitorUp className="h-3.5 w-3.5 text-emerald-500 shrink-0" />
                                   )}
                                 </p>
-                                <p className="text-[11px] text-slate-500 flex items-center gap-1.5 flex-wrap">
+                                <p className="text-[11px] text-slate-500 flex items-center gap-1.5 flex-wrap mt-0.5">
                                   <span className="capitalize">
                                     {p.role === 'co_host' ? 'Co-Host' : p.role}
                                   </span>
+                                  {isHostOrCoHost && qualityPreset && (
+                                    <span
+                                      title={`Processing Quality: ${qualityPreset.label} (${qualityPreset.maxWidth}×${qualityPreset.maxHeight} · ${qualityPreset.targetFps}fps)`}
+                                      className="inline-flex items-center rounded-md bg-[#2563eb]/15 border border-[#2563eb]/30 px-1.5 py-0.5 text-[10px] font-semibold text-[#2563eb] dark:text-[#93c5fd]"
+                                    >
+                                      Quality: {qualityPreset.badge}
+                                    </span>
+                                  )}
                                   {micLocked && (
                                     <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-amber-500">
                                       · Mic locked
@@ -4659,6 +5059,18 @@ export function ActiveMeetingScreen({
                                       · Cam locked
                                     </span>
                                   )}
+                                  {p.role === 'participant' && screenLocked && (
+                                    <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-amber-500">
+                                      · Screen denied
+                                    </span>
+                                  )}
+                                  {p.role === 'participant' &&
+                                    !roomPerms.allowScreenShare &&
+                                    p.screenShareAllowed === true && (
+                                      <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-emerald-500">
+                                        · Present allowed
+                                      </span>
+                                    )}
                                 </p>
                               </div>
                             </div>
@@ -4700,10 +5112,10 @@ export function ActiveMeetingScreen({
                             </div>
                           </div>
 
-                          {/* Host / Co-Host interactive media permission & role controls */}
+                          {/* Host / Co-Host interactive media & screen-present permission controls */}
                           {canManageParticipant && (
                             <div className="pt-2 border-t border-slate-200/80 dark:border-white/8 flex items-center justify-between gap-2 flex-wrap">
-                              <div className="flex items-center gap-1.5">
+                              <div className="flex items-center gap-1.5 flex-wrap">
                                 <button
                                   type="button"
                                   disabled={micBusy}
@@ -4773,6 +5185,43 @@ export function ActiveMeetingScreen({
                                     </>
                                   )}
                                 </button>
+
+                                {p.role === 'participant' && (
+                                  <button
+                                    type="button"
+                                    disabled={screenBusy}
+                                    title={
+                                      screenLocked
+                                        ? 'Give participant access to present their screen'
+                                        : 'Deny participant access to present their screen'
+                                    }
+                                    onClick={() =>
+                                      handleHostMediaControl(
+                                        p,
+                                        screenLocked
+                                          ? { screenShareAllowed: true }
+                                          : { screenShareAllowed: false, stopScreenShareNow: true }
+                                      )
+                                    }
+                                    className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-60 ${
+                                      screenLocked
+                                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 hover:bg-emerald-500/25 border border-emerald-500/25'
+                                        : 'bg-amber-500/12 text-amber-700 dark:text-amber-300 hover:bg-rose-500/20 hover:text-rose-500 border border-amber-500/25'
+                                    }`}
+                                  >
+                                    {screenLocked ? (
+                                      <>
+                                        <MonitorUp className="h-3 w-3" />
+                                        Allow Present
+                                      </>
+                                    ) : (
+                                      <>
+                                        <MonitorOff className="h-3 w-3" />
+                                        Deny Present
+                                      </>
+                                    )}
+                                  </button>
+                                )}
                               </div>
 
                               <div className="flex items-center gap-1">
@@ -4909,30 +5358,40 @@ export function ActiveMeetingScreen({
 
                   {lastInviteDelivery && (
                     <div
-                      className={`rounded-xl border px-3 py-2 text-[11px] flex items-center justify-between gap-2 ${
-                        lastInviteDelivery.sent
+                      className={`rounded-xl border px-3 py-2 text-[11px] space-y-1.5 ${
+                        lastInviteDelivery.accepted ?? lastInviteDelivery.sent
                           ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-200'
                           : 'border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-100'
                       }`}
                     >
-                      <p className="truncate">
-                        <span className="font-semibold">{lastInviteDelivery.email}</span>
-                        {' · '}
-                        {lastInviteDelivery.sent
-                          ? 'Sent'
-                          : lastInviteDelivery.inAppDelivered
-                            ? 'Sent in Meet-Up'
-                            : 'Ready'}
-                      </p>
-                      {!lastInviteDelivery.sent && (
-                        <a
-                          href={lastInviteDelivery.mailtoUrl}
-                          className="inline-flex items-center gap-1 rounded-full bg-[#2563eb] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-600 shrink-0"
-                        >
-                          <ExternalLink className="h-3 w-3" />
-                          Email App
-                        </a>
-                      )}
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="truncate">
+                          <span className="font-semibold">{lastInviteDelivery.email}</span>
+                          {' · '}
+                          {lastInviteDelivery.duplicate
+                            ? 'Duplicate prevented'
+                            : lastInviteDelivery.accepted ?? lastInviteDelivery.sent
+                              ? 'Accepted by Resend'
+                              : lastInviteDelivery.inAppDelivered
+                                ? 'Sent in Meet-Up'
+                                : 'Email not sent'}
+                        </p>
+                        {!(lastInviteDelivery.accepted ?? lastInviteDelivery.sent) && (
+                          <a
+                            href={lastInviteDelivery.mailtoUrl}
+                            className="inline-flex items-center gap-1 rounded-full bg-[#2563eb] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-600 shrink-0"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                            Email App
+                          </a>
+                        )}
+                      </div>
+                      {!(lastInviteDelivery.accepted ?? lastInviteDelivery.sent) &&
+                        lastInviteDelivery.note && (
+                          <p className="text-[10px] leading-snug opacity-90">
+                            {lastInviteDelivery.note}
+                          </p>
+                        )}
                     </div>
                   )}
                 </form>
@@ -5110,6 +5569,106 @@ export function ActiveMeetingScreen({
               onRetry={handleRetryVisualEffects}
               onClose={() => setEffectsOpen(false)}
             />
+          </div>
+        )}
+
+        {/* Present Screen Options Popover (Audio + Optimization Mode) */}
+        {presentMenuOpen && !screenStream && canLocalUserPresent && (
+          <div className="mb-2.5 mx-auto w-[min(92vw,320px)] rounded-2xl glass-dock border border-white/15 p-4 space-y-3.5 text-xs text-white shadow-2xl">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <MonitorUp className="h-4 w-4 text-[#93c5fd]" />
+                <span className="font-semibold text-sm">Present Screen</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPresentMenuOpen(false)}
+                aria-label="Close present options"
+                className="p-1 rounded-lg text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <label className="flex items-center justify-between gap-3 rounded-xl border border-white/12 bg-white/6 px-3 py-2.5 cursor-pointer hover:bg-white/10 transition-colors">
+              <div className="flex items-center gap-2.5 min-w-0">
+                {includeScreenAudio ? (
+                  <Volume2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                ) : (
+                  <VolumeX className="h-4 w-4 text-slate-400 shrink-0" />
+                )}
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-white">Allow screen audio</p>
+                  <p className="text-[10px] text-slate-300 mt-0.5">
+                    Share browser tab or system sound with viewers
+                  </p>
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={includeScreenAudio}
+                onChange={(e) => setIncludeScreenAudio(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-500 text-[#2563eb] focus:ring-[#2563eb]"
+              />
+            </label>
+
+            <div className="space-y-1.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                Optimize for
+              </p>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void handlePresenterModeChange('slides')}
+                  className={`rounded-xl px-2.5 py-2 text-left border transition-colors cursor-pointer ${
+                    presenterMode === 'slides'
+                      ? 'border-[#2563eb] bg-[#2563eb]/20 text-white'
+                      : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  <p className="text-xs font-semibold">Slides &amp; Text</p>
+                  <p className="text-[10px] text-slate-300 mt-0.5">Sharp readability</p>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handlePresenterModeChange('video')}
+                  className={`rounded-xl px-2.5 py-2 text-left border transition-colors cursor-pointer ${
+                    presenterMode === 'video'
+                      ? 'border-[#2563eb] bg-[#2563eb]/20 text-white'
+                      : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  <p className="text-xs font-semibold">Video &amp; Motion</p>
+                  <p className="text-[10px] text-slate-300 mt-0.5">Smooth 30fps</p>
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2 pt-0.5">
+              <button
+                type="button"
+                onClick={() => void startScreenShareWithOptions(includeScreenAudio)}
+                className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#2563eb] hover:bg-blue-600 px-3.5 py-2.5 text-xs font-semibold text-white transition-colors cursor-pointer"
+              >
+                <MonitorUp className="h-4 w-4" />
+                <span>
+                  {includeScreenAudio
+                    ? 'Start Presenting with Audio'
+                    : 'Start Presenting (No Audio)'}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPresentMenuOpen(false);
+                  setMobileShareModalOpen(true);
+                }}
+                className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-white/8 hover:bg-white/14 px-3 py-2 text-[11px] font-medium text-slate-200 transition-colors cursor-pointer"
+              >
+                <ImageIcon className="h-3.5 w-3.5 text-[#93c5fd]" />
+                <span>Present Slides / Rear Camera</span>
+              </button>
+            </div>
           </div>
         )}
 
@@ -5369,6 +5928,7 @@ export function ActiveMeetingScreen({
               setMoreOpen(false);
               setReactionsOpen(false);
               setLeaveMenuOpen(false);
+              setPresentMenuOpen(false);
             }}
             aria-label="Visual Effects"
             title={
@@ -5405,12 +5965,41 @@ export function ActiveMeetingScreen({
           <button
             type="button"
             onClick={toggleScreenShare}
-            title={screenStream ? 'Stop presenting' : 'Present screen'}
-            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
-              screenStream ? 'bg-[#2563eb] text-white' : 'bg-white/10 text-white hover:bg-white/20'
+            title={
+              !canLocalUserPresent
+                ? 'Screen presenting denied by host'
+                : screenStream
+                  ? 'Stop presenting'
+                  : 'Present screen & audio options'
+            }
+            aria-label={
+              !canLocalUserPresent
+                ? 'Screen presenting denied by host'
+                : screenStream
+                  ? 'Stop presenting'
+                  : 'Present screen'
+            }
+            className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
+              !canLocalUserPresent
+                ? 'bg-[#ef4444]/80 text-white ring-2 ring-amber-400/80'
+                : screenStream || presentMenuOpen
+                  ? 'bg-[#2563eb] text-white'
+                  : 'bg-white/10 text-white hover:bg-white/20'
             }`}
           >
-            <MonitorUp className="h-4 w-4" />
+            {!canLocalUserPresent ? (
+              <MonitorOff className="h-4 w-4" />
+            ) : (
+              <MonitorUp className="h-4 w-4" />
+            )}
+            {!canLocalUserPresent && (
+              <span
+                className="absolute -top-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-amber-400 text-slate-950 shadow"
+                aria-hidden="true"
+              >
+                <Lock className="h-2.5 w-2.5" />
+              </span>
+            )}
           </button>
 
           <button
@@ -5431,6 +6020,7 @@ export function ActiveMeetingScreen({
               setEffectsOpen(false);
               setMoreOpen(false);
               setLeaveMenuOpen(false);
+              setPresentMenuOpen(false);
             }}
             title="Send Reaction"
             className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
@@ -5518,6 +6108,7 @@ export function ActiveMeetingScreen({
               setEffectsOpen(false);
               setReactionsOpen(false);
               setLeaveMenuOpen(false);
+              setPresentMenuOpen(false);
             }}
             title="More Options"
             className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
@@ -5535,6 +6126,7 @@ export function ActiveMeetingScreen({
                 setEffectsOpen(false);
                 setMoreOpen(false);
                 setReactionsOpen(false);
+                setPresentMenuOpen(false);
               } else {
                 void finishAndExit(false);
               }

@@ -1,6 +1,9 @@
 import { onIdTokenChanged } from 'firebase/auth';
 import { auth } from './firebase';
 import type {
+  AdminEmailConfigStatus,
+  AdminEmailLogsResponse,
+  AdminEmailSendResult,
   IntegrationsStatus,
   MeetingHistoryRecord,
   MeetingRecord,
@@ -75,7 +78,9 @@ export const api = {
   getConfigStatus: () => requestJson<IntegrationsStatus>('/api/config/status', {}, false),
 
   getProfile: () =>
-    requestJson<{ profile: UserProfile | null; settings: UserSettings | null }>('/api/profile'),
+    requestJson<{ profile: UserProfile | null; settings: UserSettings | null; isAdmin?: boolean }>(
+      '/api/profile'
+    ),
 
   updateProfile: (body: {
     fullName?: string;
@@ -286,6 +291,7 @@ export const api = {
       isMuted?: boolean;
       cameraEnabled?: boolean;
       isScreenSharing?: boolean;
+      qualityMode?: string;
     }
   ) =>
     requestJson<{
@@ -294,8 +300,10 @@ export const api = {
       myMediaControl?: {
         micAllowed: boolean;
         cameraAllowed: boolean;
+        screenShareAllowed: boolean | null;
         muteSeq: number;
         cameraOffSeq: number;
+        stopScreenShareSeq: number;
         updatedAt: number;
       };
     }>(`/api/meetings/${encodeURIComponent(meetingId)}/heartbeat`, {
@@ -316,8 +324,10 @@ export const api = {
       myMediaControl?: {
         micAllowed: boolean;
         cameraAllowed: boolean;
+        screenShareAllowed: boolean | null;
         muteSeq: number;
         cameraOffSeq: number;
+        stopScreenShareSeq: number;
         updatedAt: number;
       };
       activeUserIds: string[];
@@ -333,6 +343,8 @@ export const api = {
         isScreenSharing: boolean;
         micAllowed?: boolean;
         cameraAllowed?: boolean;
+        screenShareAllowed?: boolean | null;
+        qualityMode?: string | null;
       }>;
       source: 'livekit' | 'heartbeat';
     }>(`/api/meetings/${encodeURIComponent(meetingId)}/active-sessions`),
@@ -343,8 +355,10 @@ export const api = {
       targetUserId: string;
       micAllowed?: boolean;
       cameraAllowed?: boolean;
+      screenShareAllowed?: boolean;
       muteNow?: boolean;
       turnOffCameraNow?: boolean;
+      stopScreenShareNow?: boolean;
     }
   ) =>
     requestJson<{
@@ -352,8 +366,10 @@ export const api = {
       control: {
         micAllowed: boolean;
         cameraAllowed: boolean;
+        screenShareAllowed: boolean | null;
         muteSeq: number;
         cameraOffSeq: number;
+        stopScreenShareSeq: number;
         updatedAt: number;
       };
     }>(`/api/meetings/${encodeURIComponent(meetingId)}/participant-media-control`, {
@@ -423,6 +439,7 @@ export const api = {
     duration: number;
     timezone: string;
     recurringRule: string;
+    reminderMinutesBefore?: number;
     isPrivate?: boolean;
     passcode?: string;
     inviteEmails?: string[];
@@ -434,12 +451,26 @@ export const api = {
         email: string;
         status: string;
         sent: boolean;
+        accepted?: boolean;
+        duplicate?: boolean;
         inAppDelivered: boolean;
         testingDomainRestricted: boolean;
+        providerEmailId?: string | null;
+        emailLogId?: string | null;
+        errorCode?: string | null;
+        errorMessage?: string | null;
         joinUrl: string;
         mailtoUrl: string;
         note: string;
       }>;
+      invalidEmails?: string[];
+      hostConfirmation?: {
+        accepted: boolean;
+        status: string;
+        providerEmailId: string | null;
+        errorCode: string | null;
+        errorMessage: string | null;
+      } | null;
     }>('/api/schedules', {
       method: 'POST',
       body: JSON.stringify(body),
@@ -454,24 +485,50 @@ export const api = {
       duration?: number;
       timezone?: string;
       recurringRule?: string;
+      reminderMinutesBefore?: number;
     }
   ) =>
-    requestJson<{ schedule: ScheduledMeetingRecord }>(`/api/schedules/${encodeURIComponent(id)}`, {
+    requestJson<{
+      schedule: ScheduledMeetingRecord;
+      notifications?: Array<{
+        email: string;
+        accepted: boolean;
+        status: string;
+        providerEmailId: string | null;
+        errorMessage: string | null;
+      }>;
+    }>(`/api/schedules/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
 
   deleteSchedule: (id: string) =>
-    requestJson<{ ok: boolean }>(`/api/schedules/${encodeURIComponent(id)}`, {
+    requestJson<{
+      ok: boolean;
+      notifications?: Array<{
+        email: string;
+        accepted: boolean;
+        status: string;
+        providerEmailId: string | null;
+        errorMessage: string | null;
+      }>;
+    }>(`/api/schedules/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
 
-  sendInvitation: (meetingId: string, recipientEmail: string) =>
+  sendInvitation: (meetingId: string, recipientEmail: string, idempotencyKey?: string) =>
     requestJson<{
       invitation: unknown;
       delivery: {
         sent: boolean;
+        accepted?: boolean;
+        duplicate?: boolean;
         status: string;
+        providerEmailId?: string | null;
+        emailLogId?: string | null;
+        errorCode?: string | null;
+        errorMessage?: string | null;
+        testingDomain?: boolean;
         inAppDelivered: boolean;
         testingDomainRestricted: boolean;
         joinUrl: string;
@@ -480,7 +537,7 @@ export const api = {
       };
     }>(`/api/meetings/${encodeURIComponent(meetingId)}/invitations`, {
       method: 'POST',
-      body: JSON.stringify({ recipientEmail }),
+      body: JSON.stringify({ recipientEmail, idempotencyKey }),
     }),
 
   listHistory: () => requestJson<{ history: MeetingHistoryRecord[] }>('/api/history'),
@@ -601,4 +658,47 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  getAdminEmailStatus: () => requestJson<AdminEmailConfigStatus>('/api/admin/email/status'),
+
+  sendAdminTestEmail: async (
+    recipientEmail: string
+  ): Promise<{ result: AdminEmailSendResult; config?: AdminEmailConfigStatus }> => {
+    const headers = await getAuthHeaders();
+    const res = await fetch('/api/admin/email/test', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ recipientEmail }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      result?: AdminEmailSendResult;
+      config?: AdminEmailConfigStatus;
+      error?: string;
+    };
+    if (data.result) {
+      return { result: data.result, config: data.config };
+    }
+    throw new Error(data.error || `Test email request failed (${res.status})`);
+  },
+
+  getAdminEmailLogs: (params?: {
+    limit?: number;
+    status?: string;
+    emailType?: string;
+    reveal?: boolean;
+  }) => {
+    const query = new URLSearchParams();
+    if (params?.limit) query.set('limit', String(params.limit));
+    if (params?.status && params.status !== 'all') query.set('status', params.status);
+    if (params?.emailType && params.emailType !== 'all') query.set('emailType', params.emailType);
+    if (params?.reveal) query.set('reveal', 'true');
+    const qs = query.toString();
+    return requestJson<AdminEmailLogsResponse>(`/api/admin/email/logs${qs ? `?${qs}` : ''}`);
+  },
+
+  dispatchMeetingReminders: () =>
+    requestJson<{ checked: number; remindersSent: number; failures: number }>(
+      '/api/admin/email/dispatch-reminders',
+      { method: 'POST' }
+    ),
 };

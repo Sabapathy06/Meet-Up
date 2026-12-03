@@ -45,12 +45,41 @@ type ExtendedMediaSession = Omit<MediaSession, 'setMicrophoneActive' | 'setCamer
 
 function getDocumentPipApi(): DocumentPictureInPictureAPI | null {
   if (typeof window === 'undefined') return null;
+  // Document Picture-in-Picture is restricted to top-level browsing contexts.
+  // Skipping inside iframes preserves the user gesture for Standard Video PiP or in-app floating pop-up.
+  try {
+    if (window.self !== window.top) return null;
+  } catch {
+    return null;
+  }
   const api = (window as unknown as { documentPictureInPicture?: DocumentPictureInPictureAPI })
     .documentPictureInPicture;
   if (api && typeof api.requestWindow === 'function') {
     return api;
   }
   return null;
+}
+
+function waitForVideoMetadata(video: HTMLVideoElement, timeoutMs = 1200): Promise<void> {
+  if (video.readyState >= 1 && video.videoWidth > 0) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      video.removeEventListener('loadedmetadata', done);
+      video.removeEventListener('canplay', done);
+      video.removeEventListener('playing', done);
+      resolve();
+    };
+    const timer = window.setTimeout(done, timeoutMs);
+    video.addEventListener('loadedmetadata', done, { once: true });
+    video.addEventListener('canplay', done, { once: true });
+    video.addEventListener('playing', done, { once: true });
+  });
 }
 
 export function isMobileBrowser(): boolean {
@@ -100,7 +129,7 @@ export function isVideoPipSupported(): boolean {
 }
 
 export function isAnyOsPipSupported(): boolean {
-  return Boolean(getDocumentPipApi() || isVideoPipSupported() || isAndroidBrowser());
+  return Boolean(getDocumentPipApi() || isVideoPipSupported());
 }
 
 /**
@@ -472,10 +501,25 @@ export class CallPipManager {
     }
 
     if (!this.sourceVideo) {
-      this.sourceVideo = document.createElement('video');
-      this.sourceVideo.muted = true;
-      this.sourceVideo.playsInline = true;
-      this.sourceVideo.autoplay = true;
+      const srcVid = document.createElement('video');
+      srcVid.muted = true;
+      srcVid.playsInline = true;
+      srcVid.autoplay = true;
+      srcVid.setAttribute('playsinline', '');
+      srcVid.setAttribute('webkit-playsinline', '');
+      srcVid.setAttribute('aria-hidden', 'true');
+      // Mounting sourceVideo in the DOM prevents Chrome/Safari from throttling video frame decoding
+      // when the main tab is backgrounded or minimized.
+      srcVid.style.position = 'fixed';
+      srcVid.style.top = '-2px';
+      srcVid.style.left = '-2px';
+      srcVid.style.width = '2px';
+      srcVid.style.height = '2px';
+      srcVid.style.opacity = '0.001';
+      srcVid.style.pointerEvents = 'none';
+      srcVid.style.zIndex = '-1';
+      document.body.appendChild(srcVid);
+      this.sourceVideo = srcVid;
     }
 
     if (!this.pipVideo) {
@@ -670,6 +714,9 @@ export class CallPipManager {
     }
 
     const hasLiveTrack = Boolean(this.getStreamVideoSignature(this.snapshot.activeStream));
+    if (hasLiveTrack && this.sourceVideo && this.sourceVideo.paused) {
+      this.sourceVideo.play().catch(() => {});
+    }
     const hasLiveVideo =
       hasLiveTrack &&
       this.sourceVideo &&
@@ -899,7 +946,7 @@ export class CallPipManager {
 
     this.opening = true;
     try {
-      // 1. Desktop interactive Document Picture-in-Picture (clean bottom-only controls: Mute, Decline, Camera)
+      // 1. Desktop interactive Document Picture-in-Picture (invoked FIRST to preserve user gesture)
       const docPip = preferDocumentPip && !isMobileBrowser() ? getDocumentPipApi() : null;
       if (docPip) {
         try {
@@ -907,7 +954,7 @@ export class CallPipManager {
             this.docPipWindow.focus();
             return 'document';
           }
-          const pipWin = await docPip.requestWindow({ width: 340, height: 248 });
+          const pipWin = await docPip.requestWindow({ width: 360, height: 268 });
           this.docPipWindow = pipWin;
           this.activeMode = 'document';
 
@@ -930,9 +977,14 @@ export class CallPipManager {
                 <div id="mu-pip-initials" style="width:62px;height:62px;border-radius:999px;background:#2563eb;display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:700;color:#ffffff;"></div>
                 <span id="mu-pip-label" style="font-size:13px;color:#cbd5e1;font-weight:600;max-width:260px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></span>
               </div>
-              <div id="mu-pip-presenting" style="position:absolute;top:8px;left:8px;display:none;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;background:rgba(9,13,22,0.78);border:1px solid rgba(255,255,255,0.14);font-size:11px;font-weight:600;color:#f8fafc;pointer-events:none;">
-                <span style="width:6px;height:6px;border-radius:999px;background:#10b981;"></span>
-                <span>Presenting</span>
+              <div style="position:absolute;top:8px;left:8px;display:flex;align-items:center;gap:6px;">
+                <button id="mu-pip-return" type="button" title="Return to full meeting" style="display:inline-flex;align-items:center;gap:4px;padding:4px 10px;border-radius:999px;background:rgba(15,23,42,0.86);border:1px solid rgba(255,255,255,0.18);font-size:11px;font-weight:600;color:#e2e8f0;cursor:pointer;">
+                  <span>Back to call</span>
+                </button>
+                <div id="mu-pip-presenting" style="display:none;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;background:rgba(9,13,22,0.78);border:1px solid rgba(255,255,255,0.14);font-size:11px;font-weight:600;color:#f8fafc;pointer-events:none;">
+                  <span style="width:6px;height:6px;border-radius:999px;background:#10b981;"></span>
+                  <span>Presenting</span>
+                </div>
               </div>
               <div id="mu-pip-members" style="position:absolute;top:8px;right:8px;display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;background:rgba(9,13,22,0.78);border:1px solid rgba(255,255,255,0.16);font-size:11px;font-weight:700;color:#ffffff;font-variant-numeric:tabular-nums;pointer-events:none;">
                 <span style="color:#93c5fd;display:inline-flex;align-items:center;">${USERS_SVG}</span>
@@ -941,20 +993,34 @@ export class CallPipManager {
             </div>
             <div style="display:flex;align-items:center;justify-content:center;gap:14px;padding:10px 14px;background:#0b1326;border-top:1px solid rgba(255,255,255,0.08);">
               <button id="mu-pip-mic" type="button" style="width:40px;height:40px;border:none;border-radius:999px;display:flex;align-items:center;justify-content:center;color:#ffffff;cursor:pointer;transition:transform 0.12s ease,opacity 0.15s ease;"></button>
-              <button id="mu-pip-leave" type="button" title="Decline / Leave call" aria-label="Leave call" style="width:46px;height:40px;border:none;border-radius:999px;display:flex;align-items:center;justify-content:center;color:#ffffff;background:#ef4444;cursor:pointer;transition:transform 0.12s ease,opacity 0.15s ease;">${HANGUP_SVG}</button>
+              <button id="mu-pip-leave" type="button" title="Leave call" aria-label="Leave call" style="width:46px;height:40px;border:none;border-radius:999px;display:flex;align-items:center;justify-content:center;color:#ffffff;background:#ef4444;cursor:pointer;transition:transform 0.12s ease,opacity 0.15s ease;">${HANGUP_SVG}</button>
               <button id="mu-pip-cam" type="button" style="width:40px;height:40px;border:none;border-radius:999px;display:flex;align-items:center;justify-content:center;color:#ffffff;cursor:pointer;transition:transform 0.12s ease,opacity 0.15s ease;"></button>
             </div>
           `;
 
-          this.docPipVideoEl = doc.getElementById('mu-pip-video') as HTMLVideoElement | null;
+          const pipVideoEl = doc.getElementById('mu-pip-video') as HTMLVideoElement | null;
+          if (pipVideoEl) {
+            pipVideoEl.muted = true;
+            pipVideoEl.playsInline = true;
+            pipVideoEl.autoplay = true;
+            pipVideoEl.addEventListener('loadedmetadata', () => {
+              pipVideoEl.play().catch(() => {});
+            });
+          }
+          this.docPipVideoEl = pipVideoEl;
           this.syncSourceVideo();
           this.updateDocumentPipUi();
 
-          doc.getElementById('mu-pip-stage')?.addEventListener('dblclick', () => {
+          const returnToCall = () => {
             window.focus();
             this.actions.onReturnToTab();
             void this.close();
+          };
+          doc.getElementById('mu-pip-return')?.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            returnToCall();
           });
+          doc.getElementById('mu-pip-stage')?.addEventListener('dblclick', returnToCall);
           doc.getElementById('mu-pip-mic')?.addEventListener('click', () => {
             this.actions.onToggleMic();
           });
@@ -978,11 +1044,11 @@ export class CallPipManager {
           this.onStateChange(true, 'document', { viaBackground: fromAutoTrigger });
           return 'document';
         } catch {
-          // Fall through immediately to pre-warmed Video PiP
+          // Fall through immediately to pre-warmed Standard Video PiP
         }
       }
 
-      // 2. Standard HTML5 Video PiP (Desktop iframe fallback, Desktop Safari/Edge/Chrome, Android Chrome/Edge/Samsung)
+      // 2. Standard HTML5 Video PiP (Desktop iframe fallback, Desktop Safari/Edge/Chrome, Android Chrome/Edge)
       const video = this.ensureCanvasElements();
       if (!video) return null;
 
@@ -991,8 +1057,8 @@ export class CallPipManager {
         this.attachInfrasonicAudioKeepalive();
       }
       this.startRenderLoop(50);
+      this.drawFrame();
 
-      // Ensure infrasonic audio track is unmuted for OS PiP audibility check when unlocked
       if (this.gestureUnlocked && this.keepaliveAudioTrack) {
         video.muted = false;
       }
@@ -1004,6 +1070,9 @@ export class CallPipManager {
         });
       }
 
+      // Wait briefly for canvas stream metadata so requestPictureInPicture never throws InvalidStateError
+      await waitForVideoMetadata(video, 1200);
+
       if (supportsStandardVideoPip()) {
         try {
           if (document.pictureInPictureElement !== video) {
@@ -1013,11 +1082,24 @@ export class CallPipManager {
           this.onStateChange(true, 'video', { viaBackground: fromAutoTrigger });
           return 'video';
         } catch {
-          // Try iOS WebKit PiP or Android fullscreen-to-OS-PiP below
+          // Retry once with muted video in case browser rejected audible keepalive track
+          try {
+            video.muted = true;
+            await video.play().catch(() => {});
+            await waitForVideoMetadata(video, 600);
+            if (document.pictureInPictureElement !== video) {
+              await video.requestPictureInPicture();
+            }
+            this.activeMode = 'video';
+            this.onStateChange(true, 'video', { viaBackground: fromAutoTrigger });
+            return 'video';
+          } catch {
+            // Try iOS WebKit PiP below or return null for clean in-app floating pop-up
+          }
         }
       }
 
-      // 3. iOS Safari WebKit Picture-in-Picture (true system-wide floating window over Home & all iOS apps)
+      // 3. iOS Safari WebKit Picture-in-Picture (floating window over Home & all iOS apps)
       if (supportsWebKitVideoPip(video) && typeof video.webkitSetPresentationMode === 'function') {
         try {
           if (video.webkitPresentationMode !== 'picture-in-picture') {
@@ -1041,6 +1123,7 @@ export class CallPipManager {
             if (directVideo.paused) {
               await directVideo.play().catch(() => {});
             }
+            await waitForVideoMetadata(directVideo, 800);
             if (directVideo.webkitPresentationMode !== 'picture-in-picture') {
               directVideo.webkitSetPresentationMode('picture-in-picture');
             }
@@ -1050,34 +1133,6 @@ export class CallPipManager {
           } catch {
             // Ignore if blocked without gesture
           }
-        }
-      }
-
-      // 4. Android Chrome over-screen OS PiP via native unmuted fullscreen <video>:
-      //    When document.pictureInPictureEnabled is false on Android Chrome phones, Android OS
-      //    automatically converts an active audible fullscreen <video> into a floating system-wide
-      //    PiP window over the Home screen and EVERY other app the moment you press Home or switch apps.
-      if (isAndroidBrowser() && !fromAutoTrigger) {
-        try {
-          this.applyFullscreenVideoStyles(true);
-          if (this.keepaliveAudioTrack) {
-            video.muted = false;
-          }
-          await video.play().catch(() => {});
-          if (typeof video.requestFullscreen === 'function') {
-            await video.requestFullscreen();
-            this.activeMode = 'fullscreen';
-            this.onStateChange(true, 'fullscreen', { viaBackground: false });
-            return 'fullscreen';
-          }
-          if (typeof video.webkitRequestFullscreen === 'function') {
-            await Promise.resolve(video.webkitRequestFullscreen());
-            this.activeMode = 'fullscreen';
-            this.onStateChange(true, 'fullscreen', { viaBackground: false });
-            return 'fullscreen';
-          }
-        } catch {
-          this.applyFullscreenVideoStyles(false);
         }
       }
 
@@ -1173,6 +1228,7 @@ export class CallPipManager {
     }
     if (this.sourceVideo) {
       this.sourceVideo.srcObject = null;
+      this.sourceVideo.remove();
       this.sourceVideo = null;
     }
     this.canvas = null;

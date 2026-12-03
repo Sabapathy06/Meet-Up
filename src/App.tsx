@@ -2,7 +2,7 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
-import React, { Suspense, lazy, useEffect, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { CheckCircle2, Info, X, AlertCircle } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { WorkspaceLayout } from './components/WorkspaceLayout';
@@ -10,12 +10,37 @@ import { AppProvider, useApp } from './context/AppContext';
 import { AuthScreens } from './screens/AuthScreens';
 import { DashboardScreen } from './screens/DashboardScreen';
 import { LandingScreen } from './screens/LandingScreen';
+import {
+  getPublicScreenFromPath,
+  isPublicScreen,
+  PUBLIC_ROUTES,
+} from './seo/publicRoutes';
+import { useDocumentSeo } from './seo/useDocumentSeo';
 import type {
   AppScreen,
   EndedMeetingSummary,
   LobbyJoinConfig,
   MeetingRecord,
 } from './types/connectmeet';
+
+const FeaturesPage = lazy(() =>
+  import('./screens/PublicPages').then((m) => ({ default: m.FeaturesPage }))
+);
+const AboutPage = lazy(() =>
+  import('./screens/PublicPages').then((m) => ({ default: m.AboutPage }))
+);
+const FaqPage = lazy(() =>
+  import('./screens/PublicPages').then((m) => ({ default: m.FaqPage }))
+);
+const ContactPage = lazy(() =>
+  import('./screens/PublicPages').then((m) => ({ default: m.ContactPage }))
+);
+const PrivacyPage = lazy(() =>
+  import('./screens/PublicPages').then((m) => ({ default: m.PrivacyPage }))
+);
+const TermsPage = lazy(() =>
+  import('./screens/PublicPages').then((m) => ({ default: m.TermsPage }))
+);
 
 const ActiveMeetingScreen = lazy(() =>
   import('./screens/ActiveMeetingScreen').then((m) => ({ default: m.ActiveMeetingScreen }))
@@ -74,6 +99,11 @@ const PROTECTED_SCREENS = new Set<AppScreen>([
   'meeting-ended',
 ]);
 
+function getInitialScreenFromUrl(): AppScreen {
+  if (typeof window === 'undefined') return 'landing';
+  return getPublicScreenFromPath(window.location.pathname) ?? 'landing';
+}
+
 function ToastContainer() {
   const { toasts, dismissToast } = useApp();
   if (toasts.length === 0) return null;
@@ -122,7 +152,7 @@ function ToastContainer() {
 
 function ConnectMeetRouter() {
   const { firebaseUser, authLoading, pushToast, t } = useApp();
-  const [screen, setScreen] = useState<AppScreen>('landing');
+  const [screen, setScreen] = useState<AppScreen>(getInitialScreenFromUrl);
   const [pendingJoinCode, setPendingJoinCode] = useState<string>('');
   const [refreshLeaveNotice, setRefreshLeaveNotice] = useState<{ title?: string } | null>(null);
   const [lobbyMeeting, setLobbyMeeting] = useState<MeetingRecord | null>(null);
@@ -130,6 +160,21 @@ function ConnectMeetRouter() {
   const [activeJoinConfig, setActiveJoinConfig] = useState<LobbyJoinConfig | null>(null);
   const [isCallMinimized, setIsCallMinimized] = useState(false);
   const [endedSummary, setEndedSummary] = useState<EndedMeetingSummary | null>(null);
+
+  useDocumentSeo(screen);
+
+  // Keep browser Back/Forward navigation synchronized with public SEO routes
+  useEffect(() => {
+    const handlePopState = () => {
+      const publicScreen = getPublicScreenFromPath(window.location.pathname);
+      if (publicScreen) {
+        setScreen(publicScreen);
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
 
   // Detect post-refresh leave flag first (prevent auto-rejoining previous meeting) or ?join=<code> deep link
   useEffect(() => {
@@ -184,13 +229,23 @@ function ConnectMeetRouter() {
     }
   }, [firebaseUser, authLoading, pendingJoinCode, refreshLeaveNotice, screen, pushToast]);
 
-  const navigate = (next: AppScreen) => {
-    if (!firebaseUser && PROTECTED_SCREENS.has(next)) {
-      setScreen('login');
-      return;
-    }
-    setScreen(next);
-  };
+  const navigate = useCallback(
+    (next: AppScreen) => {
+      if (!firebaseUser && PROTECTED_SCREENS.has(next)) {
+        setScreen('login');
+        return;
+      }
+      setScreen(next);
+      if (isPublicScreen(next)) {
+        const targetPath = PUBLIC_ROUTES[next].path;
+        if (window.location.pathname !== targetPath || window.location.search) {
+          window.history.pushState({}, '', targetPath);
+        }
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+    },
+    [firebaseUser]
+  );
 
   const handleQuickJoinCode = (code: string) => {
     setPendingJoinCode(code);
@@ -207,6 +262,7 @@ function ConnectMeetRouter() {
     setScreen('lobby');
   };
 
+  // Render all public SEO pages immediately without blocking on Firebase Auth hydration
   if (screen === 'landing') {
     return (
       <LandingScreen
@@ -214,6 +270,20 @@ function ConnectMeetRouter() {
         onNavigate={navigate}
         onQuickJoinCode={handleQuickJoinCode}
       />
+    );
+  }
+
+  if (isPublicScreen(screen)) {
+    const isAuth = Boolean(firebaseUser);
+    return (
+      <Suspense fallback={<ScreenLoadingFallback fullScreen />}>
+        {screen === 'features' && <FeaturesPage isAuthenticated={isAuth} onNavigate={navigate} />}
+        {screen === 'about' && <AboutPage isAuthenticated={isAuth} onNavigate={navigate} />}
+        {screen === 'faq' && <FaqPage isAuthenticated={isAuth} onNavigate={navigate} />}
+        {screen === 'contact' && <ContactPage isAuthenticated={isAuth} onNavigate={navigate} />}
+        {screen === 'privacy' && <PrivacyPage isAuthenticated={isAuth} onNavigate={navigate} />}
+        {screen === 'terms' && <TermsPage isAuthenticated={isAuth} onNavigate={navigate} />}
+      </Suspense>
     );
   }
 

@@ -234,6 +234,7 @@ export async function joinRoomPresence(input: {
   isMuted: boolean;
   cameraEnabled: boolean;
   isScreenSharing?: boolean;
+  qualityMode?: RoomPresence['qualityMode'];
 }) {
   if (!canUseFirestore() || auth.currentUser?.uid !== input.userId) return;
 
@@ -271,6 +272,8 @@ export async function joinRoomPresence(input: {
             handRaised: false,
             muteRequested: false,
             cameraOffRequested: false,
+            stopScreenShareRequested: false,
+            ...(input.qualityMode ? { qualityMode: input.qualityMode } : {}),
             updatedAt: serverTimestamp(),
           };
           tx.update(presenceRef, updatePayload);
@@ -291,6 +294,8 @@ export async function joinRoomPresence(input: {
           kicked: false,
           muteRequested: false,
           cameraOffRequested: false,
+          stopScreenShareRequested: false,
+          ...(input.qualityMode ? { qualityMode: input.qualityMode } : {}),
           joinedAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         };
@@ -325,6 +330,8 @@ export async function updateOwnPresence(
       | 'breakoutRoom'
       | 'muteRequested'
       | 'cameraOffRequested'
+      | 'stopScreenShareRequested'
+      | 'qualityMode'
     >
   >
 ) {
@@ -362,8 +369,10 @@ export async function hostUpdateParticipant(
       | 'kicked'
       | 'muteRequested'
       | 'cameraOffRequested'
+      | 'stopScreenShareRequested'
       | 'micAllowed'
       | 'cameraAllowed'
+      | 'screenShareAllowed'
       | 'breakoutRoom'
     >
   >

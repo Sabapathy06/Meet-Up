@@ -17,6 +17,7 @@ import {
   Lock,
   LogIn,
   LogOut,
+  Mail,
   Mic,
   Moon,
   Palette,
@@ -37,6 +38,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { AdminEmailPanel } from '../components/AdminEmailPanel';
 import { ConnectMeetLogo, formatDuration } from '../components/BrandLogo';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import {
@@ -917,7 +919,8 @@ type SettingsSectionId =
   | 'notifications'
   | 'meeting'
   | 'privacy'
-  | 'ai';
+  | 'ai'
+  | 'email-delivery';
 
 const SETTINGS_NAV_ITEMS: Array<{
   id: SettingsSectionId;
@@ -959,6 +962,7 @@ export function SettingsScreen({
   const {
     profile,
     settings,
+    isAdmin,
     firebaseUser,
     theme,
     setTheme,
@@ -971,11 +975,13 @@ export function SettingsScreen({
     refreshProfile,
     applyProfileUpdate,
     requestPasswordReset,
+    resendVerificationEmail,
     logout,
     pushToast,
   } = useApp();
   const [activeSection, setActiveSection] = useState<SettingsSectionId>('profile');
   const [signingOut, setSigningOut] = useState(false);
+  const [resendingVerification, setResendingVerification] = useState(false);
   const [copiedPersonalLink, setCopiedPersonalLink] = useState(false);
 
   // --- Profile state ---
@@ -1415,6 +1421,37 @@ export function SettingsScreen({
               </button>
             );
           })}
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setActiveSection('email-delivery')}
+              className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors cursor-pointer shrink-0 lg:w-full ${
+                activeSection === 'email-delivery'
+                  ? 'bg-[#2563eb] text-white shadow-xs'
+                  : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.05]'
+              }`}
+            >
+              <Mail
+                className={`h-4 w-4 shrink-0 ${
+                  activeSection === 'email-delivery'
+                    ? 'text-white'
+                    : 'text-slate-400 dark:text-slate-400'
+                }`}
+              />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold whitespace-nowrap">Email Delivery</p>
+                <p
+                  className={`hidden lg:block text-[11px] truncate ${
+                    activeSection === 'email-delivery'
+                      ? 'text-blue-100'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                >
+                  Admin Resend & webhooks
+                </p>
+              </div>
+            </button>
+          )}
         </nav>
       </aside>
 
@@ -2000,6 +2037,34 @@ export function SettingsScreen({
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
+                  {firebaseUser && !firebaseUser.emailVerified && (
+                    <button
+                      type="button"
+                      disabled={resendingVerification}
+                      onClick={async () => {
+                        setResendingVerification(true);
+                        try {
+                          await resendVerificationEmail();
+                          pushToast(
+                            'Verification email requested',
+                            'success',
+                            'Check your inbox and spam folder for the Firebase verification link.'
+                          );
+                        } catch (err) {
+                          pushToast(
+                            'Could not send verification email',
+                            'error',
+                            err instanceof Error ? err.message : undefined
+                          );
+                        } finally {
+                          setResendingVerification(false);
+                        }
+                      }}
+                      className="rounded-full border border-amber-400/50 bg-amber-500/10 px-4 py-2 text-xs font-semibold text-amber-700 dark:text-amber-300 hover:bg-amber-500/20 transition-colors disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                    >
+                      {resendingVerification ? 'Sending...' : 'Resend Verification Email'}
+                    </button>
+                  )}
                   {profile?.email && (
                     <button
                       type="button"
@@ -2044,9 +2109,16 @@ export function SettingsScreen({
         )}
 
         {/* ====================================================================
+         * ADMIN-ONLY: EMAIL DELIVERY DIAGNOSTICS & WEBHOOK LOGS
+         * ================================================================== */}
+        {activeSection === 'email-delivery' && isAdmin && <AdminEmailPanel />}
+
+        {/* ====================================================================
          * 3–8. WORKSPACE PREFERENCES FORM
          * ================================================================== */}
-        {activeSection !== 'profile' && activeSection !== 'account' && (
+        {activeSection !== 'profile' &&
+          activeSection !== 'account' &&
+          activeSection !== 'email-delivery' && (
           <form onSubmit={handleSavePreferences} className="space-y-6">
             {/* 3. Audio & Video Devices */}
             {activeSection === 'devices' && (

@@ -11,12 +11,13 @@ import {
 } from 'livekit-client';
 import type {
   ConnectionQualityLevel,
+  EffectsQualityMode,
   PresenterMode,
   VisualEffectsConfig,
   VisualEffectsStatus,
 } from '../types/connectmeet';
 import { sendWebRtcSignal, subscribeIncomingWebRtcSignals } from './roomRealtime';
-import { isVisualEffectsActive } from './visualEffectsCatalog';
+import { getQualityModeOption, isVisualEffectsActive } from './visualEffectsCatalog';
 import { MeetUpLiveKitVideoProcessor } from './visualEffectsEngine';
 
 export interface MediaDevicesSnapshot {
@@ -76,6 +77,7 @@ export async function acquireLocalMedia(opts: {
   audio: boolean;
   cameraDeviceId?: string;
   micDeviceId?: string;
+  qualityMode?: EffectsQualityMode;
 }): Promise<{ stream: MediaStream | null; error: string | null }> {
   if (!navigator.mediaDevices?.getUserMedia) {
     return {
@@ -87,36 +89,51 @@ export async function acquireLocalMedia(opts: {
     return { stream: null, error: null };
   }
 
+  const preset = getQualityModeOption(opts.qualityMode);
+  const audioConstraints: boolean | MediaTrackConstraints = opts.audio
+    ? opts.micDeviceId && opts.micDeviceId !== 'default'
+      ? {
+          deviceId: { ideal: opts.micDeviceId },
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        }
+      : { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
+    : false;
+
+  const videoConstraints: boolean | MediaTrackConstraints = opts.video
+    ? {
+        ...(opts.cameraDeviceId && opts.cameraDeviceId !== 'default'
+          ? { deviceId: { ideal: opts.cameraDeviceId } }
+          : {}),
+        width: { ideal: preset.maxWidth },
+        height: { ideal: preset.maxHeight },
+        frameRate: { ideal: preset.targetFps, max: 30 },
+      }
+    : false;
+
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
-      video: opts.video
-        ? opts.cameraDeviceId && opts.cameraDeviceId !== 'default'
-          ? {
-              deviceId: { ideal: opts.cameraDeviceId },
-              width: { ideal: 1280, max: 1280 },
-              height: { ideal: 720, max: 720 },
-              frameRate: { ideal: 24, max: 30 },
-            }
-          : {
-              width: { ideal: 1280, max: 1280 },
-              height: { ideal: 720, max: 720 },
-              frameRate: { ideal: 24, max: 30 },
-            }
-        : false,
-      audio: opts.audio
-        ? opts.micDeviceId && opts.micDeviceId !== 'default'
-          ? {
-              deviceId: { ideal: opts.micDeviceId },
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-            }
-          : { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
-        : false,
+      video: videoConstraints,
+      audio: audioConstraints,
     });
     return { stream, error: null };
   } catch (err: unknown) {
     const name = (err as { name?: string })?.name || '';
+    if (opts.video && (name === 'OverconstrainedError' || name === 'ConstraintNotSatisfiedError')) {
+      try {
+        const fallbackStream = await navigator.mediaDevices.getUserMedia({
+          video:
+            opts.cameraDeviceId && opts.cameraDeviceId !== 'default'
+              ? { deviceId: { ideal: opts.cameraDeviceId } }
+              : true,
+          audio: audioConstraints,
+        });
+        return { stream: fallbackStream, error: null };
+      } catch {
+        // Fall through to standard error handling
+      }
+    }
     if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
       return {
         stream: null,
@@ -133,6 +150,76 @@ export async function acquireLocalMedia(opts: {
       stream: null,
       error: err instanceof Error ? err.message : 'Unable to access camera or microphone.',
     };
+  }
+}
+
+/**
+ * Dynamically apply a participant's chosen camera processing quality (360p through 2160p 4K)
+ * to the active LiveKit or WebRTC camera track without disconnecting the call.
+ */
+export async function applyCameraQualityConstraints(
+  room: Room | null,
+  fallbackStream: MediaStream | null,
+  qualityMode: EffectsQualityMode,
+  cameraDeviceId?: string
+): Promise<void> {
+  const preset = getQualityModeOption(qualityMode);
+
+  if (room) {
+    const camPub = room.localParticipant.getTrackPublication(Track.Source.Camera);
+    const camTrack = camPub?.track as LocalVideoTrack | undefined;
+    if (camTrack && room.localParticipant.isCameraEnabled) {
+      try {
+        await camTrack.mediaStreamTrack.applyConstraints({
+          width: { ideal: preset.maxWidth },
+          height: { ideal: preset.maxHeight },
+          frameRate: { ideal: preset.targetFps, max: 30 },
+        });
+      } catch {
+        try {
+          await camTrack.restartTrack({
+            ...(cameraDeviceId && cameraDeviceId !== 'default'
+              ? { deviceId: cameraDeviceId }
+              : {}),
+            resolution: {
+              width: preset.maxWidth,
+              height: preset.maxHeight,
+              frameRate: preset.targetFps,
+            },
+          });
+        } catch {
+          // Hardware camera stays at its highest supported resolution
+        }
+      }
+      // Adjust RTP sender maxBitrate for crisp 1080p/1440p/2160p delivery
+      try {
+        const sender = (camTrack as unknown as { sender?: RTCRtpSender }).sender;
+        if (sender && typeof sender.getParameters === 'function') {
+          const params = sender.getParameters();
+          if (params.encodings && params.encodings.length > 0) {
+            params.encodings[0].maxBitrate = preset.maxBitrate;
+            params.encodings[0].maxFramerate = preset.targetFps;
+            await sender.setParameters(params);
+          }
+        }
+      } catch {
+        // Ignore browser-managed sender encoding errors
+      }
+    }
+    return;
+  }
+
+  const videoTrack = fallbackStream?.getVideoTracks().find((t) => t.readyState === 'live');
+  if (videoTrack) {
+    try {
+      await videoTrack.applyConstraints({
+        width: { ideal: preset.maxWidth },
+        height: { ideal: preset.maxHeight },
+        frameRate: { ideal: preset.targetFps, max: 30 },
+      });
+    } catch {
+      // Camera stays at its best supported resolution
+    }
   }
 }
 
@@ -360,7 +447,8 @@ export class ImageDeckPresenter {
  * Chrome/Edge expose tab audio when the user selects a browser tab and keeps "Share tab audio" enabled.
  */
 export async function acquireScreenShareStream(
-  mode: PresenterMode = 'slides'
+  mode: PresenterMode = 'slides',
+  options?: { includeAudio?: boolean }
 ): Promise<ScreenShareCaptureResult> {
   if (!isDisplayMediaSupported()) {
     return {
@@ -373,16 +461,19 @@ export async function acquireScreenShareStream(
     };
   }
 
+  const includeAudio = options?.includeAudio !== false;
   const videoConstraints = getScreenVideoConstraints(mode, false);
   const extendedOptions: DisplayMediaStreamOptions & Record<string, unknown> = {
     video: videoConstraints,
     // Disable speech-only processing on tab/system audio so shared videos stay crisp and stereo
-    audio: {
-      echoCancellation: false,
-      noiseSuppression: false,
-      autoGainControl: false,
-    },
-    systemAudio: 'include',
+    audio: includeAudio
+      ? {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+        }
+      : false,
+    systemAudio: includeAudio ? 'include' : 'exclude',
     selfBrowserSurface: 'exclude',
     surfaceSwitching: 'include',
   };
@@ -392,12 +483,12 @@ export async function acquireScreenShareStream(
     stream = await navigator.mediaDevices.getDisplayMedia(extendedOptions);
   } catch (firstErr: unknown) {
     const firstName = (firstErr as { name?: string })?.name || '';
-    // If browser rejects Chromium-specific hints or audio constraints, retry with standard video+audio
+    // If browser rejects Chromium-specific hints or audio constraints, retry with standard constraints
     if (firstName === 'TypeError' || firstName === 'OverconstrainedError') {
       try {
         stream = await navigator.mediaDevices.getDisplayMedia({
           video: true,
-          audio: true,
+          audio: includeAudio,
         });
       } catch (retryErr: unknown) {
         return classifyDisplayMediaError(retryErr);
@@ -407,10 +498,58 @@ export async function acquireScreenShareStream(
     }
   }
 
+  if (!includeAudio) {
+    stream.getAudioTracks().forEach((t) => {
+      try {
+        t.stop();
+        stream.removeTrack(t);
+      } catch {
+        // Ignore
+      }
+    });
+  }
+
   const videoTrack = stream.getVideoTracks()[0];
   applyTrackContentHint(videoTrack, mode);
-  const hasAudio = stream.getAudioTracks().some((t) => t.readyState === 'live');
+  const hasAudio = includeAudio && stream.getAudioTracks().some((t) => t.readyState === 'live');
   return { stream, hasAudio, error: null, cancelled: false };
+}
+
+/**
+ * Mute or unmute the presenter's captured screen/tab audio track live without stopping the presentation.
+ */
+export async function setScreenShareAudioMuted(
+  room: Room | null,
+  screenStream: MediaStream | null,
+  muted: boolean
+): Promise<boolean> {
+  let changed = false;
+  if (screenStream) {
+    const audioTracks = screenStream.getAudioTracks().filter((t) => t.readyState === 'live');
+    if (audioTracks.length > 0) {
+      audioTracks.forEach((t) => {
+        t.enabled = !muted;
+      });
+      changed = true;
+    }
+  }
+  if (room) {
+    const pub = room.localParticipant.getTrackPublication(Track.Source.ScreenShareAudio);
+    const track = pub?.track;
+    if (track) {
+      try {
+        if (muted) {
+          await track.mute();
+        } else {
+          await track.unmute();
+        }
+        changed = true;
+      } catch {
+        // Track enabled flag above already applied
+      }
+    }
+  }
+  return changed;
 }
 
 function classifyDisplayMediaError(err: unknown): ScreenShareCaptureResult {
@@ -874,6 +1013,7 @@ export async function connectLiveKitRoom(opts: {
   micEnabled: boolean;
   cameraDeviceId?: string;
   micDeviceId?: string;
+  qualityMode?: EffectsQualityMode;
   onLocalStreamChange: (stream: MediaStream | null) => void;
   onLocalCameraInterrupted?: () => void;
   onRemoteStreamsChange: (streams: RemoteStreamEntry[]) => void;
@@ -887,12 +1027,17 @@ export async function connectLiveKitRoom(opts: {
   onReconnecting?: () => void;
   onReconnected?: () => void;
 }): Promise<Room> {
+  const initialQualityPreset = getQualityModeOption(opts.qualityMode);
   const room = new Room({
     adaptiveStream: true,
     dynacast: true,
     stopLocalTrackOnUnpublish: true,
     videoCaptureDefaults: {
-      resolution: { width: 1280, height: 720, frameRate: 24 },
+      resolution: {
+        width: initialQualityPreset.maxWidth,
+        height: initialQualityPreset.maxHeight,
+        frameRate: initialQualityPreset.targetFps,
+      },
     },
     audioCaptureDefaults: {
       echoCancellation: true,
@@ -904,6 +1049,10 @@ export async function connectLiveKitRoom(opts: {
       red: true,
       dtx: true,
       videoCodec: 'vp8',
+      videoEncoding: {
+        maxBitrate: initialQualityPreset.maxBitrate,
+        maxFramerate: initialQualityPreset.targetFps,
+      },
       stopMicTrackOnMute: false,
     },
   });

@@ -662,12 +662,18 @@ export function VisualEffectsPanel({
             </div>
 
             <div className="space-y-2">
-              <p className={`text-[11px] font-semibold uppercase tracking-wider ${mutedText}`}>
-                Processing Quality
-              </p>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className={`text-[11px] font-semibold uppercase tracking-wider ${mutedText}`}>
+                  Processing Quality
+                </p>
+                <span className="text-[10px] font-semibold text-[#2563eb] dark:text-[#93c5fd]">
+                  {QUALITY_MODE_OPTIONS.find((q) => q.id === config.qualityMode)?.badge || '720p HD'}
+                </span>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {QUALITY_MODE_OPTIONS.map((opt) => {
                   const selected = config.qualityMode === opt.id;
+                  const isHighRes = opt.maxHeight >= 1080;
                   return (
                     <button
                       key={opt.id}
@@ -675,13 +681,30 @@ export function VisualEffectsPanel({
                       onClick={() => handleQualityChange(opt.id)}
                       className={`rounded-xl border px-2.5 py-2 text-left transition-colors cursor-pointer ${
                         selected
-                          ? 'border-[#2563eb] bg-[#2563eb]/15'
+                          ? 'border-[#2563eb] bg-[#2563eb]/15 ring-1 ring-[#2563eb]/40'
                           : isMeeting
                             ? 'border-white/10 bg-white/4 hover:bg-white/8'
                             : 'border-[#0f2350]/10 dark:border-white/10 bg-slate-50/70 dark:bg-white/4 hover:bg-slate-100 dark:hover:bg-white/8'
                       }`}
                     >
-                      <p className={`text-xs font-semibold ${headingText}`}>{opt.label}</p>
+                      <div className="flex items-center justify-between gap-1">
+                        <p className={`text-xs font-semibold ${headingText}`}>{opt.label}</p>
+                        {isHighRes && (
+                          <span
+                            className={`text-[9px] font-bold px-1.5 py-0.5 rounded-md ${
+                              selected
+                                ? 'bg-[#2563eb] text-white'
+                                : 'bg-[#2563eb]/15 text-[#2563eb] dark:text-[#93c5fd]'
+                            }`}
+                          >
+                            {opt.maxHeight === 2160
+                              ? '4K'
+                              : opt.maxHeight === 1440
+                                ? '2K'
+                                : 'FHD'}
+                          </span>
+                        )}
+                      </div>
                       <p className={`text-[10px] leading-snug mt-0.5 ${mutedText}`}>
                         {opt.maxHeight}p · {opt.targetFps}fps
                       </p>

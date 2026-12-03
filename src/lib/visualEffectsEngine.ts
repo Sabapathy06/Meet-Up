@@ -556,15 +556,26 @@ export class BackgroundCompositor {
 
   private syncCanvasDimensions(videoW: number, videoH: number): { w: number; h: number } {
     const preset = this.getQualityPreset();
-    const scale = Math.min(1, preset.maxWidth / videoW, preset.maxHeight / videoH);
-    const w = Math.max(160, Math.round((videoW * scale) / 2) * 2);
-    const h = Math.max(90, Math.round((videoH * scale) / 2) * 2);
+    // Respect preset resolution up to 3840x2160; allow gentle upscaling only when user explicitly
+    // chose 1080p/1440p/2160p so virtual backgrounds & composited overlays render at full target clarity.
+    const downScale = Math.min(1, preset.maxWidth / videoW, preset.maxHeight / videoH);
+    const targetScale =
+      preset.maxHeight >= 1080
+        ? Math.min(preset.maxWidth / videoW, preset.maxHeight / videoH)
+        : downScale;
+    const clampedScale = Math.min(targetScale, 2);
+    const w = Math.max(160, Math.min(preset.maxWidth, Math.round((videoW * clampedScale) / 2) * 2));
+    const h = Math.max(90, Math.min(preset.maxHeight, Math.round((videoH * clampedScale) / 2) * 2));
 
     if (this.outputCanvas.width !== w || this.outputCanvas.height !== h) {
       this.outputCanvas.width = w;
       this.outputCanvas.height = h;
       this.fgCanvas.width = w;
       this.fgCanvas.height = h;
+      this.outputCtx.imageSmoothingEnabled = true;
+      this.outputCtx.imageSmoothingQuality = 'high';
+      this.fgCtx.imageSmoothingEnabled = true;
+      this.fgCtx.imageSmoothingQuality = 'high';
     }
     return { w, h };
   }

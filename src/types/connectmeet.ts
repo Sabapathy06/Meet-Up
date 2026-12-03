@@ -1,5 +1,11 @@
 export type AppScreen =
   | 'landing'
+  | 'features'
+  | 'about'
+  | 'faq'
+  | 'contact'
+  | 'privacy'
+  | 'terms'
   | 'login'
   | 'register'
   | 'dashboard'
@@ -81,6 +87,9 @@ export interface IntegrationsStatus {
   resend: {
     configured: boolean;
     testingDomain?: boolean;
+    productionReady?: boolean;
+    webhookConfigured?: boolean;
+    mode?: 'unconfigured' | 'testing' | 'production';
     fromAddress?: string;
   };
   gemini: {
@@ -185,7 +194,13 @@ export type BackgroundEffectMode = 'none' | 'blur' | 'virtual' | 'custom';
 
 export type BlurIntensity = 'light' | 'standard' | 'strong';
 
-export type EffectsQualityMode = 'performance' | 'balanced' | 'quality';
+export type EffectsQualityMode =
+  | 'performance'
+  | 'balanced'
+  | 'quality'
+  | 'fhd1080'
+  | 'qhd1440'
+  | 'uhd2160';
 
 export type VirtualBackgroundId =
   | 'office'
@@ -275,8 +290,11 @@ export interface RoomPresence {
   kicked: boolean;
   muteRequested: boolean;
   cameraOffRequested?: boolean;
+  stopScreenShareRequested?: boolean;
   micAllowed?: boolean;
   cameraAllowed?: boolean;
+  screenShareAllowed?: boolean;
+  qualityMode?: EffectsQualityMode;
   joinedAt?: unknown;
   updatedAt?: unknown;
 }
@@ -366,4 +384,73 @@ export interface EndedMeetingSummary {
   endedByHost: boolean;
   transcriptText: string;
   chatMessages: Array<{ senderName: string; message: string }>;
+}
+
+export type EmailDeliveryStatus =
+  | 'pending'
+  | 'accepted'
+  | 'sent'
+  | 'delivered'
+  | 'delivery_delayed'
+  | 'bounced'
+  | 'complained'
+  | 'suppressed'
+  | 'failed';
+
+export interface AdminEmailConfigStatus {
+  configured: boolean;
+  apiKeyFormatValid: boolean;
+  fromAddress: string;
+  senderEmail: string;
+  senderDomain: string;
+  senderValid: boolean;
+  testingDomain: boolean;
+  productionReady: boolean;
+  webhookSecretConfigured: boolean;
+  mode: 'unconfigured' | 'testing' | 'production';
+  issues: string[];
+  webhookEndpoint: string;
+  authEmailsProvider: string;
+  supportedWebhookEvents: string[];
+}
+
+export interface AdminEmailSendResult {
+  ok: boolean;
+  accepted: boolean;
+  duplicate: boolean;
+  status: EmailDeliveryStatus;
+  emailLogId: string | null;
+  providerEmailId: string | null;
+  sender: string;
+  testingDomain: boolean;
+  testingDomainRestricted: boolean;
+  errorCode: string | null;
+  errorMessage: string | null;
+  providerMessage: string | null;
+  retryable: boolean;
+  attempts: number;
+  timestamp: string;
+}
+
+export interface AdminEmailLogItem {
+  id: string;
+  emailType: string;
+  recipientMasked: string;
+  recipientEmail?: string;
+  senderAddress: string;
+  subject: string;
+  status: EmailDeliveryStatus;
+  provider: string;
+  providerEmailId: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  attempts: number;
+  lastWebhookAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminEmailLogsResponse {
+  logs: AdminEmailLogItem[];
+  summary: Record<EmailDeliveryStatus, number> & { total: number };
 }

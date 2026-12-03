@@ -41,6 +41,7 @@ interface AppContextValue {
   authLoading: boolean;
   profile: UserProfile | null;
   settings: UserSettings | null;
+  isAdmin: boolean;
   integrations: IntegrationsStatus | null;
   notifications: NotificationRecord[];
   theme: 'dark' | 'light';
@@ -54,6 +55,7 @@ interface AppContextValue {
   signInWithEmail: (email: string, password: string, rememberMe?: boolean) => Promise<void>;
   registerWithEmail: (fullName: string, email: string, password: string) => Promise<void>;
   requestPasswordReset: (email: string) => Promise<void>;
+  resendVerificationEmail: () => Promise<void>;
   logout: () => Promise<void>;
   refreshProfile: () => Promise<void>;
   applyProfileUpdate: (nextProfile: UserProfile) => void;
@@ -71,6 +73,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [authLoading, setAuthLoading] = useState(true);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [settings, setSettings] = useState<UserSettings | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [integrations, setIntegrations] = useState<IntegrationsStatus | null>(null);
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
   const [theme, setThemeState] = useState<'dark' | 'light'>(() => {
@@ -194,6 +197,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const data = await api.getProfile();
       setProfile(data.profile);
       setSettings(data.settings);
+      setIsAdmin(Boolean(data.isAdmin));
       if (data.profile) {
         syncUserProfileToFirestore(data.profile).catch(() => {});
       }
@@ -276,6 +280,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         notificationsInitializedRef.current = false;
         setProfile(null);
         setSettings(null);
+        setIsAdmin(false);
         setNotifications([]);
       }
       setAuthLoading(false);
@@ -377,6 +382,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     await sendPasswordResetEmail(auth, email.trim());
   }, []);
 
+  const resendVerificationEmail = useCallback(async () => {
+    if (!auth.currentUser) {
+      throw new Error('Please sign in to resend a verification email.');
+    }
+    await sendEmailVerification(auth.currentUser);
+  }, []);
+
   const logout = useCallback(async () => {
     clearCachedAuthToken();
     try {
@@ -388,6 +400,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setFirebaseUser(null);
     setProfile(null);
     setSettings(null);
+    setIsAdmin(false);
     setNotifications([]);
     pushToast('Signed out of Meet-Up', 'info');
   }, [pushToast]);
@@ -399,6 +412,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         authLoading,
         profile,
         settings,
+        isAdmin,
         integrations,
         notifications,
         theme,
@@ -412,6 +426,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         signInWithEmail,
         registerWithEmail,
         requestPasswordReset,
+        resendVerificationEmail,
         logout,
         refreshProfile,
         applyProfileUpdate,

@@ -35,7 +35,10 @@ export function ConnectMeetLogo({
         {!imgFailed ? (
           <img
             src="/meetup-icon.png"
-            alt="Meet-Up logo"
+            alt="MeetUp logo"
+            width={size === 'lg' ? 44 : size === 'sm' ? 32 : 36}
+            height={size === 'lg' ? 44 : size === 'sm' ? 32 : 36}
+            decoding="async"
             onError={() => setImgFailed(true)}
             className="h-full w-full object-contain"
           />

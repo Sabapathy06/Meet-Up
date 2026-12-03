@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { DecodedIdToken } from 'firebase-admin/auth';
 import { adminAuth } from '../lib/firebase-admin.ts';
+import { isAdminEmail } from '../server/email/resend.ts';
 
 export interface AuthRequest extends Request {
   user?: DecodedIdToken;
@@ -26,4 +27,21 @@ export const requireAuth = async (
     console.error('Error verifying Firebase ID token:', error);
     res.status(401).json({ error: 'Unauthorized: Invalid or expired token' });
   }
+};
+
+export const requireAdmin = async (
+  req: AuthRequest,
+  res: Response,
+  next: NextFunction
+) => {
+  await requireAuth(req, res, () => {
+    const email = req.user?.email;
+    if (!isAdminEmail(email)) {
+      res.status(403).json({
+        error: 'Forbidden: Administrator access is required for email diagnostics and delivery logs.',
+      });
+      return;
+    }
+    next();
+  });
 };

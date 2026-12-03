@@ -114,24 +114,32 @@ export const BLUR_INTENSITY_OPTIONS: Array<{
   },
 ];
 
-export const QUALITY_MODE_OPTIONS: Array<{
+export interface QualityModePreset {
   id: EffectsQualityMode;
   label: string;
+  shortLabel: string;
+  badge: string;
   description: string;
   maxWidth: number;
   maxHeight: number;
   targetFps: number;
+  maxBitrate: number;
   segmentInterval: number;
   maskFeatherPx: number;
   temporalAlpha: number;
-}> = [
+}
+
+export const QUALITY_MODE_OPTIONS: QualityModePreset[] = [
   {
     id: 'performance',
     label: 'Performance',
-    description: 'Lower CPU/GPU usage for battery & older laptops',
+    shortLabel: '360p',
+    badge: '360p',
+    description: 'Lower CPU/GPU usage for battery & older laptops (640×360)',
     maxWidth: 640,
     maxHeight: 360,
     targetFps: 20,
+    maxBitrate: 700_000,
     segmentInterval: 2,
     maskFeatherPx: 2.0,
     temporalAlpha: 0.62,
@@ -139,26 +147,85 @@ export const QUALITY_MODE_OPTIONS: Array<{
   {
     id: 'balanced',
     label: 'Balanced',
-    description: 'Smooth edges and steady frame rate',
+    shortLabel: '540p',
+    badge: '540p',
+    description: 'Smooth edges and steady frame rate (960×540)',
     maxWidth: 960,
     maxHeight: 540,
     targetFps: 24,
+    maxBitrate: 1_200_000,
     segmentInterval: 1,
     maskFeatherPx: 2.5,
     temporalAlpha: 0.68,
   },
   {
     id: 'quality',
-    label: 'Quality',
-    description: 'Full HD 720p compositing with finest hair detail',
+    label: 'HD 720p',
+    shortLabel: '720p',
+    badge: '720p HD',
+    description: 'Crisp 720p HD camera & effect processing (1280×720)',
     maxWidth: 1280,
     maxHeight: 720,
     targetFps: 30,
+    maxBitrate: 2_200_000,
     segmentInterval: 1,
     maskFeatherPx: 2.8,
     temporalAlpha: 0.72,
   },
+  {
+    id: 'fhd1080',
+    label: 'Full HD',
+    shortLabel: '1080p',
+    badge: '1080p FHD',
+    description: 'Sharp 1080p Full HD video & background compositing (1920×1080)',
+    maxWidth: 1920,
+    maxHeight: 1080,
+    targetFps: 30,
+    maxBitrate: 4_000_000,
+    segmentInterval: 1,
+    maskFeatherPx: 3.0,
+    temporalAlpha: 0.74,
+  },
+  {
+    id: 'qhd1440',
+    label: '2K QHD',
+    shortLabel: '1440p',
+    badge: '1440p 2K',
+    description: 'Ultra-sharp 1440p QHD studio clarity for high-res webcams (2560×1440)',
+    maxWidth: 2560,
+    maxHeight: 1440,
+    targetFps: 30,
+    maxBitrate: 6_500_000,
+    segmentInterval: 1,
+    maskFeatherPx: 3.2,
+    temporalAlpha: 0.75,
+  },
+  {
+    id: 'uhd2160',
+    label: '4K UHD',
+    shortLabel: '2160p',
+    badge: '2160p 4K',
+    description: 'Maximum 2160p 4K Ultra HD processing for 4K cameras & displays (3840×2160)',
+    maxWidth: 3840,
+    maxHeight: 2160,
+    targetFps: 30,
+    maxBitrate: 10_000_000,
+    segmentInterval: 2,
+    maskFeatherPx: 3.5,
+    temporalAlpha: 0.76,
+  },
 ];
+
+export function isValidQualityMode(value: unknown): value is EffectsQualityMode {
+  return typeof value === 'string' && QUALITY_MODE_OPTIONS.some((q) => q.id === value);
+}
+
+export function getQualityModeOption(mode?: EffectsQualityMode | string | null): QualityModePreset {
+  return (
+    QUALITY_MODE_OPTIONS.find((q) => q.id === mode) ||
+    QUALITY_MODE_OPTIONS[2] // default 720p fallback when unknown
+  );
+}
 
 export function hasWebGlSupport(): boolean {
   if (typeof document === 'undefined') return false;
@@ -233,8 +300,8 @@ export function getActiveEffectLabel(config: VisualEffectsConfig): string {
 const ALLOWED_IMAGE_MIME_TYPES = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
 const ALLOWED_EXTENSIONS = /\.(jpe?g|png|webp)$/i;
 const MAX_CUSTOM_BG_BYTES = 10 * 1024 * 1024; // 10 MB
-const MAX_EXPORT_WIDTH = 1920;
-const MAX_EXPORT_HEIGHT = 1080;
+const MAX_EXPORT_WIDTH = 3840;
+const MAX_EXPORT_HEIGHT = 2160;
 
 export async function validateAndLoadCustomBackgroundFile(
   file: File

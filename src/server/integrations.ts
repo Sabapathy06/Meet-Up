@@ -10,7 +10,8 @@ import {
   WebhookReceiver,
   type WebhookEvent,
 } from 'livekit-server-sdk';
-import { Resend } from 'resend';
+import { getResendConfigSummary } from './email/resend.ts';
+export { buildInviteMailtoUrl, sendMeetingInvitationEmail } from './email/emailService.ts';
 
 // Cryptographic passcode hashing (scrypt)
 export function hashPasscode(passcode: string): string {
@@ -50,11 +51,8 @@ export function getIntegrationsStatus() {
   const livekitConfigured = Boolean(
     process.env.LIVEKIT_URL && process.env.LIVEKIT_API_KEY && process.env.LIVEKIT_API_SECRET
   );
-  const resendConfigured = Boolean(process.env.RESEND_API_KEY);
   const geminiConfigured = Boolean(process.env.GEMINI_API_KEY);
-
-  const resendFrom = process.env.RESEND_FROM_EMAIL || 'Meet-Up <onboarding@resend.dev>';
-  const resendTestingDomain = /@resend\.dev>?$/i.test(resendFrom.trim());
+  const resendSummary = getResendConfigSummary();
 
   return {
     livekit: {
@@ -62,9 +60,12 @@ export function getIntegrationsStatus() {
       mode: livekitConfigured ? 'livekit' : 'webrtc-fallback',
     },
     resend: {
-      configured: resendConfigured,
-      testingDomain: resendTestingDomain,
-      fromAddress: resendFrom,
+      configured: resendSummary.configured,
+      testingDomain: resendSummary.testingDomain,
+      productionReady: resendSummary.productionReady,
+      webhookConfigured: resendSummary.webhookSecretConfigured,
+      mode: resendSummary.mode,
+      fromAddress: resendSummary.fromAddress,
     },
     gemini: {
       configured: geminiConfigured,
@@ -137,7 +138,7 @@ export async function removeLiveKitParticipant(roomName: string, identity: strin
 export async function muteLiveKitParticipantTrack(
   roomName: string,
   identity: string,
-  kind: 'audio' | 'video'
+  kind: 'audio' | 'video' | 'screen'
 ): Promise<{ mutedCount: number }> {
   const httpUrl = getLiveKitHttpUrl();
   const apiKey = process.env.LIVEKIT_API_KEY;
@@ -154,9 +155,13 @@ export async function muteLiveKitParticipantTrack(
       if (!track.sid || track.muted) continue;
       const isMatch =
         kind === 'audio'
-          ? track.source === TrackSource.MICROPHONE || track.type === TrackType.AUDIO
-          : track.source === TrackSource.CAMERA ||
-            (track.type === TrackType.VIDEO && track.source !== TrackSource.SCREEN_SHARE);
+          ? track.source === TrackSource.MICROPHONE ||
+            (track.type === TrackType.AUDIO && track.source !== TrackSource.SCREEN_SHARE_AUDIO)
+          : kind === 'video'
+            ? track.source === TrackSource.CAMERA ||
+              (track.type === TrackType.VIDEO && track.source !== TrackSource.SCREEN_SHARE)
+            : track.source === TrackSource.SCREEN_SHARE ||
+              track.source === TrackSource.SCREEN_SHARE_AUDIO;
       if (isMatch) {
         try {
           await client.mutePublishedTrack(roomName, identity, track.sid, true);
@@ -259,126 +264,4 @@ export async function stopLiveKitRecording(egressId: string) {
   const egressClient = new EgressClient(httpUrl, apiKey, apiSecret);
   await egressClient.stopEgress(egressId);
   return true;
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
-export function buildInviteMailtoUrl(input: {
-  to: string;
-  senderName: string;
-  meetingTitle: string;
-  meetingCode: string;
-  joinUrl: string;
-  scheduledAt?: string;
-  description?: string;
-}): string {
-  const subject = `Meet-Up Invitation: ${input.meetingTitle}`;
-  const bodyLines = [
-    `Hi,`,
-    ``,
-    `${input.senderName} invited you to join "${input.meetingTitle}" on Meet-Up.`,
-    input.scheduledAt ? `When: ${input.scheduledAt}` : '',
-    input.description ? `Agenda: ${input.description}` : '',
-    ``,
-    `Join Meeting: ${input.joinUrl}`,
-    `Meeting ID: ${input.meetingCode}`,
-  ].filter((line, idx, arr) => line !== '' || (idx > 0 && arr[idx - 1] !== ''));
-  return `mailto:${encodeURIComponent(input.to)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(bodyLines.join('\n'))}`;
-}
-
-// Resend Email Integration
-export async function sendMeetingInvitationEmail(input: {
-  to: string;
-  senderName: string;
-  meetingTitle: string;
-  meetingCode: string;
-  joinUrl: string;
-  scheduledAt?: string;
-  description?: string;
-}) {
-  const mailtoUrl = buildInviteMailtoUrl(input);
-  const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey) {
-    return {
-      sent: false,
-      status: 'pending' as const,
-      testingDomainRestricted: false,
-      joinUrl: input.joinUrl,
-      mailtoUrl,
-      note: 'Open Email App to send.',
-    };
-  }
-
-  const resend = new Resend(apiKey);
-  const from = process.env.RESEND_FROM_EMAIL || 'Meet-Up <onboarding@resend.dev>';
-  const safeTitle = escapeHtml(input.meetingTitle);
-  const safeSender = escapeHtml(input.senderName);
-  const safeDesc = escapeHtml(input.description || '');
-  const safeCode = escapeHtml(input.meetingCode);
-  const safeScheduled = input.scheduledAt ? escapeHtml(input.scheduledAt) : '';
-  const safeJoinUrl = /^https?:\/\//i.test(input.joinUrl) ? escapeHtml(input.joinUrl) : '#';
-
-  const html = `
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; background: #0b1326; color: #dae2fd; border-radius: 16px;">
-      <h2 style="margin: 0 0 8px; color: #ffffff;">Meet-Up Invitation</h2>
-      <p style="margin: 0 0 16px; color: #c3c6d7;">${safeSender} invited you to join <strong>${safeTitle}</strong>.</p>
-      ${safeScheduled ? `<p style="margin: 0 0 12px; color: #b4c5ff;"><strong>When:</strong> ${safeScheduled}</p>` : ''}
-      ${safeDesc ? `<p style="margin: 0 0 16px; color: #c3c6d7;">${safeDesc}</p>` : ''}
-      <p style="margin: 0 0 20px; font-family: monospace; color: #4edea3;">Meeting ID: ${safeCode}</p>
-      <a href="${safeJoinUrl}" style="display: inline-block; background: #2563eb; color: #ffffff; text-decoration: none; padding: 12px 24px; border-radius: 999px; font-weight: 600;">Join Meeting</a>
-      <p style="margin: 18px 0 0; font-size: 12px; color: #94a3b8; word-break: break-all;">Or open directly: ${safeJoinUrl}</p>
-    </div>
-  `;
-
-  try {
-    const result = await resend.emails.send({
-      from,
-      to: [input.to],
-      subject: `Meet-Up Invite: ${input.meetingTitle.replace(/[\r\n]+/g, ' ').slice(0, 140)}`,
-      html,
-    });
-    if (result && typeof result === 'object' && 'error' in result && result.error) {
-      const errMsg =
-        typeof (result.error as { message?: string }).message === 'string'
-          ? (result.error as { message: string }).message
-          : 'Email delivery restricted.';
-      const isTestingRestriction =
-        /testing emails|verify a domain|onboarding@resend\.dev/i.test(errMsg) ||
-        /@resend\.dev>?$/i.test(from.trim());
-      console.warn('Resend delivery warning:', errMsg);
-      return {
-        sent: false,
-        status: 'pending' as const,
-        testingDomainRestricted: isTestingRestriction,
-        joinUrl: input.joinUrl,
-        mailtoUrl,
-        note: 'Open Email App to send.',
-      };
-    }
-    return {
-      sent: true,
-      status: 'sent' as const,
-      testingDomainRestricted: false,
-      joinUrl: input.joinUrl,
-      mailtoUrl,
-      note: 'Email sent.',
-    };
-  } catch (error) {
-    console.error('Resend email delivery error:', error);
-    return {
-      sent: false,
-      status: 'pending' as const,
-      testingDomainRestricted: /@resend\.dev>?$/i.test(from.trim()),
-      joinUrl: input.joinUrl,
-      mailtoUrl,
-      note: 'Open Email App to send.',
-    };
-  }
 }

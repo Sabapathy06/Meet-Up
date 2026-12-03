@@ -78,7 +78,8 @@ service cloud.firestore {
           'roomId', 'userId', 'displayName', 'avatarUrl', 'defaultAvatar', 'role', 'isMuted',
           'cameraEnabled', 'isScreenSharing', 'handRaised', 'reaction',
           'reactionAt', 'breakoutRoom', 'kicked', 'muteRequested',
-          'cameraOffRequested', 'micAllowed', 'cameraAllowed', 'joinedAt', 'updatedAt'
+          'cameraOffRequested', 'stopScreenShareRequested', 'micAllowed', 'cameraAllowed',
+          'screenShareAllowed', 'qualityMode', 'joinedAt', 'updatedAt'
         ])
         && isValidId(data.roomId)
         && data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128
@@ -96,8 +97,11 @@ service cloud.firestore {
         && data.kicked is bool
         && data.muteRequested is bool
         && (!('cameraOffRequested' in data) || data.cameraOffRequested is bool)
+        && (!('stopScreenShareRequested' in data) || data.stopScreenShareRequested is bool)
         && (!('micAllowed' in data) || data.micAllowed is bool)
         && (!('cameraAllowed' in data) || data.cameraAllowed is bool)
+        && (!('screenShareAllowed' in data) || data.screenShareAllowed is bool)
+        && (!('qualityMode' in data) || data.qualityMode in ['performance', 'balanced', 'quality', 'fhd1080', 'qhd1440', 'uhd2160'])
         && data.joinedAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -324,22 +328,24 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && isRoomActive(roomId)
           && (
-            // Participant updating own media/hand/reaction/breakout state (cannot alter host micAllowed/cameraAllowed locks)
+            // Participant updating own media/hand/reaction/breakout/quality state (cannot alter host micAllowed/cameraAllowed/screenShareAllowed locks)
             (
               participantId == request.auth.uid
               && incoming().role == existing().role
               && incoming().kicked == existing().kicked
               && incoming().diff(existing()).affectedKeys().hasOnly([
                 'displayName', 'avatarUrl', 'defaultAvatar', 'isMuted', 'cameraEnabled', 'isScreenSharing',
-                'handRaised', 'reaction', 'reactionAt', 'breakoutRoom', 'muteRequested', 'cameraOffRequested', 'updatedAt'
+                'handRaised', 'reaction', 'reactionAt', 'breakoutRoom', 'muteRequested', 'cameraOffRequested',
+                'stopScreenShareRequested', 'qualityMode', 'updatedAt'
               ])
             )
             ||
-            // Host / co-host managing participant role, mic/camera access, mute/camera-off request, kick, or breakout
+            // Host / co-host managing participant role, mic/camera/screen-share access, mute/camera-off/stop-screen request, kick, or breakout
             (
               isRoomHostOrCoHost(roomId)
               && incoming().diff(existing()).affectedKeys().hasOnly([
-                'role', 'kicked', 'muteRequested', 'cameraOffRequested', 'micAllowed', 'cameraAllowed', 'breakoutRoom', 'updatedAt'
+                'role', 'kicked', 'muteRequested', 'cameraOffRequested', 'stopScreenShareRequested',
+                'micAllowed', 'cameraAllowed', 'screenShareAllowed', 'breakoutRoom', 'updatedAt'
               ])
             )
           );

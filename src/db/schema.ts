@@ -114,6 +114,8 @@ export const scheduledMeetings = pgTable(
     duration: integer('duration').default(60).notNull(), // minutes
     timezone: text('timezone').default('UTC').notNull(),
     recurringRule: text('recurring_rule').default('none').notNull(), // none | daily | weekly | monthly
+    reminderMinutesBefore: integer('reminder_minutes_before').default(15).notNull(),
+    reminderSentAt: timestamp('reminder_sent_at', { withTimezone: true }),
     meetingId: uuid('meeting_id')
       .references(() => meetings.id, { onDelete: 'cascade' })
       .notNull(),
@@ -137,12 +139,16 @@ export const invitations = pgTable(
       .references(() => profiles.id, { onDelete: 'cascade' })
       .notNull(),
     recipientEmail: text('recipient_email').notNull(),
-    invitationStatus: text('invitation_status').default('pending').notNull(), // pending | sent | accepted | declined
+    invitationStatus: text('invitation_status').default('pending').notNull(), // pending | accepted | sent | delivered | delivery_delayed | bounced | suppressed | failed | in_app
+    providerEmailId: text('provider_email_id'),
+    emailLogId: uuid('email_log_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [
     index('idx_invitations_meeting_id').on(table.meetingId),
     index('idx_invitations_recipient').on(table.recipientEmail),
+    index('idx_invitations_provider_email_id').on(table.providerEmailId),
   ]
 );
 
@@ -258,6 +264,52 @@ export const userSettings = pgTable('user_settings', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
+
+// 11. Email Delivery Logs (provider email IDs, idempotency keys, webhook delivery states)
+export const emailLogs = pgTable(
+  'email_logs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    emailType: text('email_type').notNull(), // meeting_invitation | meeting_confirmation | meeting_reminder | meeting_rescheduled | meeting_canceled | admin_test | contact_inquiry
+    recipientEmail: text('recipient_email').notNull(),
+    senderAddress: text('sender_address').notNull(),
+    subject: text('subject').notNull(),
+    status: text('status').default('pending').notNull(), // pending | accepted | sent | delivered | delivery_delayed | bounced | complained | suppressed | failed
+    provider: text('provider').default('resend').notNull(),
+    providerEmailId: text('provider_email_id'),
+    idempotencyKey: text('idempotency_key').unique(),
+    meetingId: uuid('meeting_id').references(() => meetings.id, { onDelete: 'set null' }),
+    scheduleId: uuid('schedule_id').references(() => scheduledMeetings.id, { onDelete: 'set null' }),
+    triggeredByUserId: text('triggered_by_user_id'),
+    errorCode: text('error_code'),
+    errorMessage: text('error_message'),
+    attempts: integer('attempts').default(1).notNull(),
+    lastEventId: text('last_event_id'),
+    lastWebhookAt: timestamp('last_webhook_at', { withTimezone: true }),
+    metadata: jsonb('metadata'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_email_logs_provider_email_id').on(table.providerEmailId),
+    index('idx_email_logs_status').on(table.status),
+    index('idx_email_logs_email_type').on(table.emailType),
+    index('idx_email_logs_created_at').on(table.createdAt),
+    index('idx_email_logs_meeting_id').on(table.meetingId),
+  ]
+);
+
+// 12. Processed Resend Webhook Events (idempotency ledger)
+export const emailWebhookEvents = pgTable(
+  'email_webhook_events',
+  {
+    eventId: text('event_id').primaryKey(),
+    eventType: text('event_type').notNull(),
+    providerEmailId: text('provider_email_id'),
+    processedAt: timestamp('processed_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('idx_email_webhook_events_provider_id').on(table.providerEmailId)]
+);
 
 // Drizzle Relations
 export const profilesRelations = relations(profiles, ({ many, one }) => ({

@@ -126,6 +126,7 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
   const [duration, setDuration] = useState(60);
   const [timezone, setTimezone] = useState(uniqueTimezones[0]);
   const [recurringRule, setRecurringRule] = useState<'none' | 'daily' | 'weekly' | 'monthly'>('none');
+  const [reminderMinutesBefore, setReminderMinutesBefore] = useState<number>(15);
   const [isPrivate, setIsPrivate] = useState(
     Boolean(settings?.privacyPreferences?.waitingRoomByDefault)
   );
@@ -136,7 +137,10 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
       email: string;
       status: string;
       sent?: boolean;
+      accepted?: boolean;
+      duplicate?: boolean;
       inAppDelivered?: boolean;
+      errorMessage?: string | null;
       mailtoUrl?: string;
       note: string;
     }>
@@ -165,6 +169,7 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
     setTime(initialTimeStr);
     setDuration(60);
     setRecurringRule('none');
+    setReminderMinutesBefore(15);
     setIsPrivate(Boolean(settings?.privacyPreferences?.waitingRoomByDefault));
     setPasscode('');
     setInviteEmailsRaw('');
@@ -181,15 +186,23 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
     setLastDeliveryNotes([]);
     try {
       if (editingId) {
-        await api.updateSchedule(editingId, {
+        const res = await api.updateSchedule(editingId, {
           title: title.trim(),
           description: description.trim(),
           scheduledAt: iso,
           duration,
           timezone,
           recurringRule,
+          reminderMinutesBefore,
         });
-        pushToast('Scheduled meeting updated', 'success');
+        const notifiedCount = (res.notifications || []).filter((n) => n.accepted).length;
+        pushToast(
+          'Scheduled meeting updated',
+          'success',
+          notifiedCount > 0
+            ? `${notifiedCount} reschedule email(s) accepted by Resend.`
+            : undefined
+        );
       } else {
         const inviteEmails = inviteEmailsRaw
           .split(/[,;\n]+/)
@@ -202,18 +215,21 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
           duration,
           timezone,
           recurringRule,
+          reminderMinutesBefore,
           isPrivate,
           passcode: passcode.trim() || undefined,
           inviteEmails,
         });
         await ensureFirestoreRoom(res.meeting).catch(() => {});
         setLastDeliveryNotes(res.invitations || []);
-        const sentCount = res.invitations.filter((i) => i.status === 'sent').length;
+        const acceptedCount = res.invitations.filter(
+          (i) => i.accepted || i.status === 'accepted' || i.status === 'sent' || i.status === 'delivered'
+        ).length;
         const msg =
           inviteEmails.length > 0
-            ? sentCount > 0
-              ? `Meeting scheduled and ${sentCount} email invite(s) delivered via Resend.`
-              : `Meeting scheduled and ${res.invitations.length} invite(s) saved with shareable join link.`
+            ? acceptedCount > 0
+              ? `Meeting scheduled. ${acceptedCount} invite(s) accepted by Resend for delivery.`
+              : `Meeting scheduled and ${res.invitations.length} invite(s) saved. Review email status below.`
             : `Meeting scheduled (Code: ${res.meeting.meetingCode}).`;
         pushToast('Meeting scheduled', 'success', msg);
         refreshNotifications();
@@ -357,7 +373,7 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               Duration
@@ -406,6 +422,21 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
               <option value="daily">Daily</option>
               <option value="weekly">Weekly</option>
               <option value="monthly">Monthly</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Reminder email
+            </label>
+            <select
+              value={reminderMinutesBefore}
+              onChange={(e) => setReminderMinutesBefore(Number(e.target.value))}
+              className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-3 py-2 text-sm text-[#0f2350] dark:text-white focus:border-[#2563eb] focus:outline-none"
+            >
+              <option value={5}>5 min before</option>
+              <option value={15}>15 min before</option>
+              <option value={30}>30 min before</option>
+              <option value={60}>60 min before</option>
             </select>
           </div>
         </div>
@@ -469,44 +500,58 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
             <p className="text-xs font-semibold text-[#0f2350] dark:text-white">
               Invitation Delivery Status
             </p>
-            {lastDeliveryNotes.map((item) => (
-              <div
-                key={item.email}
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed"
-              >
-                <p>
-                  <span className="font-mono font-medium text-[#0f2350] dark:text-white">
-                    {item.email}
-                  </span>{' '}
-                  ·{' '}
-                  <span
-                    className={
-                      item.status === 'sent'
-                        ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
-                        : item.inAppDelivered
-                          ? 'text-[#2563eb] dark:text-[#93c5fd] font-semibold'
-                          : 'text-amber-600 dark:text-amber-300 font-semibold'
-                    }
-                  >
-                    {item.status === 'sent'
-                      ? 'Email Sent'
+            {lastDeliveryNotes.map((item) => {
+              const isAccepted =
+                item.accepted ||
+                item.status === 'accepted' ||
+                item.status === 'sent' ||
+                item.status === 'delivered';
+              const statusLabel = item.duplicate
+                ? 'Duplicate Prevented'
+                : item.status === 'delivered'
+                  ? 'Delivered'
+                  : item.status === 'sent'
+                    ? 'Sent'
+                    : isAccepted
+                      ? 'Accepted by Resend'
                       : item.inAppDelivered
                         ? 'In-App Sent'
-                        : 'Saved'}
-                  </span>{' '}
-                  — {item.note}
-                </p>
-                {item.status !== 'sent' && item.mailtoUrl && (
-                  <a
-                    href={item.mailtoUrl}
-                    className="inline-flex items-center gap-1 rounded-full bg-[#2563eb] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-600 shrink-0 w-fit"
-                  >
-                    <ExternalLink className="h-3 w-3" />
-                    Open Email App
-                  </a>
-                )}
-              </div>
-            ))}
+                        : 'Email Not Sent';
+              return (
+                <div
+                  key={item.email}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed"
+                >
+                  <p>
+                    <span className="font-mono font-medium text-[#0f2350] dark:text-white">
+                      {item.email}
+                    </span>{' '}
+                    ·{' '}
+                    <span
+                      className={
+                        isAccepted
+                          ? 'text-emerald-600 dark:text-emerald-400 font-semibold'
+                          : item.inAppDelivered
+                            ? 'text-[#2563eb] dark:text-[#93c5fd] font-semibold'
+                            : 'text-amber-600 dark:text-amber-300 font-semibold'
+                      }
+                    >
+                      {statusLabel}
+                    </span>{' '}
+                    — {item.note}
+                  </p>
+                  {!isAccepted && item.mailtoUrl && (
+                    <a
+                      href={item.mailtoUrl}
+                      className="inline-flex items-center gap-1 rounded-full bg-[#2563eb] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-blue-600 shrink-0 w-fit"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      Open Email App
+                    </a>
+                  )}
+                </div>
+              );
+            })}
           </div>
         )}
 
