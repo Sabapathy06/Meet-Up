@@ -18,6 +18,7 @@ import {
   LogIn,
   LogOut,
   Mail,
+  MessageSquare,
   Mic,
   Moon,
   Palette,
@@ -247,26 +248,26 @@ export function HistoryScreen({
   });
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="relative flex-1 max-w-md">
+    <div className="space-y-6 min-w-0">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+        <div className="relative flex-1 w-full sm:max-w-md min-w-0">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
           <input
             type="text"
             value={queryText}
             onChange={(e) => setQueryText(e.target.value)}
             placeholder="Search by title, code, host, or AI notes..."
-            className="w-full rounded-full border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] pl-10 pr-4 py-2 text-sm text-[#0f2350] dark:text-white shadow-2xs dark:shadow-none focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
+            className="w-full min-h-[42px] rounded-full border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] pl-10 pr-4 py-2 text-sm text-[#0f2350] dark:text-white shadow-2xs dark:shadow-none focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
           />
         </div>
 
-        <div className="inline-flex items-center gap-1 rounded-xl bg-[#e9eff8] dark:bg-[#131b2e] p-1 border border-[#0f2350]/8 dark:border-white/8">
+        <div className="inline-flex max-w-full overflow-x-auto items-center gap-1 rounded-xl bg-[#e9eff8] dark:bg-[#131b2e] p-1 border border-[#0f2350]/8 dark:border-white/8">
           {(['all', 'active', 'ended'] as const).map((tab) => (
             <button
               key={tab}
               type="button"
               onClick={() => setStatusFilter(tab)}
-              className={`rounded-lg px-3.5 py-1.5 text-xs font-semibold capitalize whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              className={`min-h-[34px] rounded-lg px-3.5 py-1.5 text-xs font-semibold capitalize whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 statusFilter === tab
                   ? 'bg-white dark:bg-[#2563eb] text-[#0f2350] dark:text-white shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-[#0f2350] dark:hover:text-white'
@@ -278,8 +279,8 @@ export function HistoryScreen({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <div className="lg:col-span-7 rounded-2xl surface-card overflow-hidden">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start min-w-0">
+        <div className="lg:col-span-7 rounded-2xl surface-card overflow-hidden min-w-0">
           {loading ? (
             <div className="p-6 space-y-3">
               {[1, 2, 3, 4].map((i) => (
@@ -337,7 +338,7 @@ export function HistoryScreen({
         </div>
 
         {/* Detail & AI Recap Panel */}
-        <div className="lg:col-span-5 rounded-2xl surface-card p-6 space-y-5">
+        <div className="lg:col-span-5 rounded-2xl surface-card p-4 sm:p-6 space-y-5 min-w-0">
           {!selected ? (
             <div className="py-12 text-center">
               <Sparkles className="h-7 w-7 mx-auto text-slate-400 mb-2" />
@@ -730,25 +731,25 @@ export function RecordingsScreen() {
         </p>
       </div>
 
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="relative flex-1 max-w-md">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
+        <div className="relative flex-1 w-full sm:max-w-md min-w-0">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search recordings by title or meeting code..."
-            className="w-full rounded-full border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] pl-10 pr-4 py-2 text-sm text-[#0f2350] dark:text-white shadow-2xs dark:shadow-none focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
+            className="w-full min-h-[42px] rounded-full border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] pl-10 pr-4 py-2 text-sm text-[#0f2350] dark:text-white shadow-2xs dark:shadow-none focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
           />
         </div>
 
-        <div className="inline-flex items-center gap-1 overflow-x-auto rounded-xl bg-[#e9eff8] dark:bg-[#131b2e] p-1 border border-[#0f2350]/8 dark:border-white/8">
+        <div className="inline-flex max-w-full items-center gap-1 overflow-x-auto rounded-xl bg-[#e9eff8] dark:bg-[#131b2e] p-1 border border-[#0f2350]/8 dark:border-white/8">
           {(['all', 'ready', 'processing', 'recording', 'failed'] as const).map((tab) => (
             <button
               key={tab}
               type="button"
               onClick={() => setStatusFilter(tab)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold capitalize whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+              className={`min-h-[34px] rounded-lg px-3 py-1.5 text-xs font-semibold capitalize whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 statusFilter === tab
                   ? 'bg-white dark:bg-[#2563eb] text-[#0f2350] dark:text-white shadow-xs'
                   : 'text-slate-600 dark:text-slate-400 hover:text-[#0f2350] dark:hover:text-white'
@@ -818,20 +819,20 @@ export function RecordingsScreen() {
               return (
                 <div
                   key={rec.id}
-                  className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  className="px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4"
                 >
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                       {rec.title}
                     </p>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums break-words">
                       {new Date(rec.createdAt).toLocaleString()} · {formatDuration(rec.duration)} ·{' '}
                       <span className="capitalize">{rec.status}</span> ·{' '}
                       <span className="font-mono">{rec.meetingCode}</span>
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     {safeUrl && rec.recordingUrl && (
                       <>
                         <button
@@ -955,9 +956,11 @@ const DEFAULT_AI_PREFS: AiPreferences = {
 export function SettingsScreen({
   onSignedOut,
   onQuickJoinCode,
+  onNavigate,
 }: {
   onSignedOut?: () => void;
   onQuickJoinCode?: (code: string) => void;
+  onNavigate?: (screen: AppScreen) => void;
 }) {
   const {
     profile,
@@ -1369,7 +1372,7 @@ export function SettingsScreen({
 
   // Effective preview values (react immediately to edits & pending local photo preview)
   const previewAvatarUrl = pendingPhotoPreviewUrl || avatarUrl;
-  const previewName = displayName.trim() || fullName.trim() || profile?.fullName || 'Meet-Up User';
+  const previewName = displayName.trim() || fullName.trim() || profile?.fullName || 'MeetUp User';
   const previewEmail = profile?.email || firebaseUser?.email || '';
   const previewUsername = username.trim().replace(/^@+/, '');
   const previewInitials = getInitials(previewName);
@@ -1382,9 +1385,9 @@ export function SettingsScreen({
       : `Generated initials (${previewInitials})`;
 
   return (
-    <div className="max-w-6xl grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+    <div className="max-w-6xl grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start min-w-0">
       {/* Settings Section Navigation */}
-      <aside className="lg:col-span-3 lg:sticky lg:top-6">
+      <aside className="lg:col-span-3 lg:sticky lg:top-20 min-w-0">
         <nav
           aria-label="Settings sections"
           className="flex lg:flex-col gap-1.5 overflow-x-auto lg:overflow-visible pb-1 lg:pb-0 rounded-2xl surface-card p-2"
@@ -1397,7 +1400,7 @@ export function SettingsScreen({
                 key={item.id}
                 type="button"
                 onClick={() => setActiveSection(item.id)}
-                className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors cursor-pointer shrink-0 lg:w-full ${
+                className={`min-h-[40px] flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors cursor-pointer shrink-0 lg:w-full ${
                   active
                     ? 'bg-[#2563eb] text-white shadow-xs'
                     : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.05]'
@@ -1425,7 +1428,7 @@ export function SettingsScreen({
             <button
               type="button"
               onClick={() => setActiveSection('email-delivery')}
-              className={`flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors cursor-pointer shrink-0 lg:w-full ${
+              className={`min-h-[40px] flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors cursor-pointer shrink-0 lg:w-full ${
                 activeSection === 'email-delivery'
                   ? 'bg-[#2563eb] text-white shadow-xs'
                   : 'text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.05]'
@@ -1452,11 +1455,26 @@ export function SettingsScreen({
               </div>
             </button>
           )}
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('feedback')}
+              className="min-h-[40px] flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors cursor-pointer shrink-0 lg:w-full text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-white/[0.05] lg:mt-2 lg:border-t lg:border-[#0f2350]/8 dark:lg:border-white/8 lg:pt-3"
+            >
+              <MessageSquare className="h-4 w-4 shrink-0 text-[#2563eb] dark:text-[#93c5fd]" />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold whitespace-nowrap">Feedback Center</p>
+                <p className="hidden lg:block text-[11px] truncate text-slate-500 dark:text-slate-400">
+                  {isAdmin ? 'Submit or manage feedback' : 'Report bugs & share ideas'}
+                </p>
+              </div>
+            </button>
+          )}
         </nav>
       </aside>
 
       {/* Active Settings Content Panel */}
-      <div className="lg:col-span-9 space-y-6">
+      <div className="lg:col-span-9 space-y-6 min-w-0">
         {/* ====================================================================
          * 1. DEDICATED PROFILE SECTION
          * ================================================================== */}
@@ -2033,7 +2051,7 @@ export function SettingsScreen({
                     Password & Session Controls
                   </p>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Request a password reset email or sign out of Meet-Up on this device.
+                    Request a password reset email or sign out of MeetUp on this device.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
@@ -2315,8 +2333,8 @@ export function SettingsScreen({
 
                 {/* Live Recent Notifications & Meeting Invites Inbox */}
                 <section className="rounded-2xl surface-card overflow-hidden">
-                  <div className="border-b border-slate-200/80 dark:border-white/8 px-6 py-4 flex items-center justify-between gap-3">
-                    <div>
+                  <div className="border-b border-slate-200/80 dark:border-white/8 px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0">
                       <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
                         {t('settings.recentNotificationsTitle')}
                       </h3>
@@ -2324,11 +2342,11 @@ export function SettingsScreen({
                         {t('settings.recentNotificationsSubtitle')}
                       </p>
                     </div>
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <button
                         type="button"
                         onClick={() => void refreshNotifications()}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-[#0f2350]/12 dark:border-white/12 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors cursor-pointer"
+                        className="min-h-[36px] inline-flex items-center gap-1.5 rounded-full border border-[#0f2350]/12 dark:border-white/12 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/10 transition-colors cursor-pointer"
                       >
                         <RefreshCw className="h-3.5 w-3.5" />
                         {t('header.refresh')}
@@ -2337,7 +2355,7 @@ export function SettingsScreen({
                         <button
                           type="button"
                           onClick={() => void markAllNotificationsRead()}
-                          className="text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff] hover:underline cursor-pointer"
+                          className="min-h-[36px] px-2 text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff] hover:underline cursor-pointer"
                         >
                           {t('header.markAllRead')}
                         </button>
@@ -2346,9 +2364,15 @@ export function SettingsScreen({
                   </div>
                   <div className="divide-y divide-slate-100 dark:divide-white/6 max-h-96 overflow-y-auto">
                     {notifications.length === 0 ? (
-                      <p className="px-6 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                        {t('header.noNotifications')}
-                      </p>
+                      <div className="px-6 py-8 text-center">
+                        <Bell className="h-6 w-6 mx-auto text-[#2563eb] dark:text-[#93c5fd] mb-2 opacity-80" />
+                        <p className="text-sm font-semibold text-[#0f2350] dark:text-white">
+                          You&apos;re all caught up!
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                          You don&apos;t have any new notifications.
+                        </p>
+                      </div>
                     ) : (
                       notifications.map((n) => {
                         const codeMatch =
@@ -2358,7 +2382,7 @@ export function SettingsScreen({
                         return (
                           <div
                             key={n.id}
-                            className={`px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                            className={`px-4 sm:px-6 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
                               n.isRead ? '' : 'bg-blue-50/50 dark:bg-[#2563eb]/10'
                             }`}
                           >
@@ -2558,7 +2582,7 @@ export function SettingsScreen({
                     AI Assistant & Recap Preferences
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Customize the Meet-Up Assistant persona, response speed, spoken recap voice, and consent prompts.
+                    Customize the MeetUp Assistant persona, response speed, spoken recap voice, and consent prompts.
                   </p>
                 </div>
                 <div className="p-6 space-y-6">

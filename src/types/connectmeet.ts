@@ -6,6 +6,10 @@ export type AppScreen =
   | 'contact'
   | 'privacy'
   | 'terms'
+  | 'feedback'
+  | 'feature-requests'
+  | 'roadmap'
+  | 'release-notes'
   | 'login'
   | 'register'
   | 'dashboard'
@@ -453,4 +457,134 @@ export interface AdminEmailLogItem {
 export interface AdminEmailLogsResponse {
   logs: AdminEmailLogItem[];
   summary: Record<EmailDeliveryStatus, number> & { total: number };
+}
+
+export type FeedbackCategory =
+  | 'general'
+  | 'bug_report'
+  | 'feature_request'
+  | 'ui_ux'
+  | 'performance'
+  | 'other';
+
+export type FeedbackStatus =
+  | 'submitted'
+  | 'under_review'
+  | 'planned'
+  | 'in_progress'
+  | 'resolved'
+  | 'closed';
+
+export interface FeedbackSubmissionRecord {
+  id: string;
+  referenceId: string;
+  userId?: string | null;
+  userName?: string | null;
+  userEmail?: string | null;
+  isAnonymous: boolean;
+  category: FeedbackCategory;
+  title: string;
+  description: string;
+  rating: number | null;
+  screenshotUrl: string | null;
+  deviceInfo: string | null;
+  status: FeedbackStatus;
+  isImportant?: boolean;
+  internalNotes?: string;
+  adminResponse: string | null;
+  respondedAt: string | null;
+  respondedBy?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminFeedbackMetrics {
+  total: number;
+  newSubmissions: number;
+  openBugs: number;
+  featureRequests: number;
+  averageRating: number | null;
+  ratedCount: number;
+  categoryBreakdown: Record<FeedbackCategory, number>;
+}
+
+export type FeatureRequestCategory =
+  | 'meetings'
+  | 'ai_assistant'
+  | 'collaboration'
+  | 'scheduling'
+  | 'mobile'
+  | 'integrations'
+  | 'other';
+
+export type FeatureRequestStatus =
+  | 'under_review'
+  | 'planned'
+  | 'in_development'
+  | 'released';
+
+export interface FeatureRequestRecord {
+  id: string;
+  authorName: string;
+  title: string;
+  description: string;
+  category: FeatureRequestCategory;
+  status: FeatureRequestStatus;
+  voteCount: number;
+  isFeatured: boolean;
+  hasVoted: boolean;
+  isOwner?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type RoadmapStatus =
+  | 'exploring'
+  | 'planned'
+  | 'in_progress'
+  | 'under_testing'
+  | 'released';
+
+export interface RoadmapItemRecord {
+  id: string;
+  title: string;
+  description: string;
+  status: RoadmapStatus;
+  category: string;
+  targetTimeline: string | null;
+  linkedFeatureRequestId: string | null;
+  linkedFeatureTitle?: string | null;
+  voteCount?: number | null;
+  hasVoted?: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ReleaseNoteRecord {
+  id: string;
+  version: string;
+  title: string;
+  releaseDate: string;
+  summary: string;
+  newFeatures: string[];
+  improvements: string[];
+  bugFixes: string[];
+  announcements: string[];
+  isPublished: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreatorProfileData {
+  fullName: string;
+  designation: string;
+  photoUrl: string | null;
+  shortBio: string;
+  technicalInterests: string[];
+  visionText: string;
+  creatorMessage: string;
+  portfolioUrl: string;
+  linkedinUrl: string;
+  updatedAt: string;
 }

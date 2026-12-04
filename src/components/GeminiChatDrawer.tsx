@@ -48,7 +48,7 @@ const STARTER_PROMPTS: Record<RolePreset, string[]> = {
     'Write an action-item checklist template for weekly standups',
   ],
   tech_support: [
-    'How do I share a browser tab with audio in Meet-Up?',
+    'How do I share a browser tab with audio in MeetUp?',
     'Checklist to test camera and mic before an important call',
     'Best practices for presenting video smoothly on screen share',
   ],
@@ -82,12 +82,26 @@ export function GeminiChatDrawer({ open, onClose }: GeminiChatDrawerProps) {
   ]);
 
   useEffect(() => {
-    if (open) {
-      window.setTimeout(() => {
-        inputRef.current?.focus();
-      }, 60);
+    if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    if (window.innerWidth < 768) {
+      document.body.style.overflow = 'hidden';
     }
-  }, [open]);
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    const focusTimer = window.setTimeout(() => {
+      inputRef.current?.focus();
+    }, 60);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKey);
+      window.clearTimeout(focusTimer);
+    };
+  }, [open, onClose]);
 
   useEffect(() => {
     threadEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -131,7 +145,7 @@ export function GeminiChatDrawer({ open, onClose }: GeminiChatDrawerProps) {
       };
       setMessages((prev) => [...prev, modelTurn]);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to reach Meet-Up Assistant.');
+      setError(err instanceof Error ? err.message : 'Unable to reach MeetUp Assistant.');
     } finally {
       setSending(false);
     }
@@ -145,15 +159,15 @@ export function GeminiChatDrawer({ open, onClose }: GeminiChatDrawerProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end">
+    <div className="fixed inset-0 z-[85] flex justify-end" role="dialog" aria-modal="true" aria-label="MeetUp AI Assistant">
       <div
         className="fixed inset-0 bg-[#0f2350]/25 dark:bg-black/55 backdrop-blur-xs"
         onClick={onClose}
       />
 
       <aside
-        aria-label="Meet-Up AI Assistant"
-        className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-[#0f2350]/10 dark:border-white/10 bg-white dark:bg-[#0e162a] text-[#0f2350] dark:text-[#dae2fd] shadow-2xl"
+        aria-label="MeetUp AI Assistant"
+        className="relative z-10 flex h-dvh w-full max-w-md flex-col border-l border-[#0f2350]/10 dark:border-white/10 bg-white dark:bg-[#0e162a] text-[#0f2350] dark:text-[#dae2fd] shadow-2xl pb-[env(safe-area-inset-bottom)]"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[#0f2350]/8 dark:border-white/8 px-5 py-4">
@@ -163,7 +177,7 @@ export function GeminiChatDrawer({ open, onClose }: GeminiChatDrawerProps) {
             </div>
             <div className="min-w-0">
               <h2 className="font-display text-sm font-bold text-[#0f2350] dark:text-white truncate">
-                Meet-Up Assistant
+                MeetUp Assistant
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
                 {activeRole.label}
@@ -339,7 +353,7 @@ export function GeminiChatDrawer({ open, onClose }: GeminiChatDrawerProps) {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Ask Meet-Up Assistant anything..."
+              placeholder="Ask MeetUp Assistant anything..."
               className="flex-1 resize-none bg-transparent px-2 py-1 text-sm text-[#0f2350] dark:text-white placeholder:text-slate-400 focus:outline-none max-h-32"
             />
             <button

@@ -387,8 +387,8 @@ export function AdminEmailPanel() {
       </section>
 
       {/* 3. Email Delivery Logs Monitor */}
-      <section className="rounded-2xl surface-card overflow-hidden">
-        <div className="border-b border-slate-200/80 dark:border-white/8 px-6 py-4 flex flex-wrap items-center justify-between gap-3">
+      <section className="rounded-2xl surface-card overflow-hidden min-w-0">
+        <div className="border-b border-slate-200/80 dark:border-white/8 px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
               Recent Email Delivery Logs

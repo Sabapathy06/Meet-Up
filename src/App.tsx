@@ -41,6 +41,18 @@ const PrivacyPage = lazy(() =>
 const TermsPage = lazy(() =>
   import('./screens/PublicPages').then((m) => ({ default: m.TermsPage }))
 );
+const FeedbackCenterScreen = lazy(() =>
+  import('./screens/FeedbackCenterScreen').then((m) => ({ default: m.FeedbackCenterScreen }))
+);
+const FeatureRequestsScreen = lazy(() =>
+  import('./screens/CommunityProductScreens').then((m) => ({ default: m.FeatureRequestsScreen }))
+);
+const RoadmapScreen = lazy(() =>
+  import('./screens/CommunityProductScreens').then((m) => ({ default: m.RoadmapScreen }))
+);
+const ReleaseNotesScreen = lazy(() =>
+  import('./screens/CommunityProductScreens').then((m) => ({ default: m.ReleaseNotesScreen }))
+);
 
 const ActiveMeetingScreen = lazy(() =>
   import('./screens/ActiveMeetingScreen').then((m) => ({ default: m.ActiveMeetingScreen }))
@@ -109,11 +121,11 @@ function ToastContainer() {
   if (toasts.length === 0) return null;
 
   return (
-    <div className="fixed top-4 right-4 z-[60] flex flex-col gap-2 max-w-sm w-[calc(100vw-2rem)]">
+    <div className="fixed top-3 right-3 sm:top-4 sm:right-4 z-[95] flex flex-col gap-2 max-w-[calc(100vw-24px)] sm:max-w-sm w-full pointer-events-none">
       {toasts.map((t) => (
         <div
           key={t.id}
-          className={`rounded-xl border px-4 py-3 shadow-lg backdrop-blur-xl flex items-start gap-2.5 text-xs ${
+          className={`pointer-events-auto rounded-xl border px-4 py-3 shadow-lg backdrop-blur-xl flex items-start gap-2.5 text-xs ${
             t.variant === 'error'
               ? 'border-rose-200 bg-rose-50/95 text-rose-950 shadow-rose-900/10 dark:border-rose-500/40 dark:bg-rose-950/90 dark:text-rose-100'
               : t.variant === 'success'
@@ -273,7 +285,14 @@ function ConnectMeetRouter() {
     );
   }
 
-  if (isPublicScreen(screen)) {
+  const COMMUNITY_DUAL_SCREENS = new Set<AppScreen>([
+    'feedback',
+    'feature-requests',
+    'roadmap',
+    'release-notes',
+  ]);
+
+  if (isPublicScreen(screen) && !(firebaseUser && COMMUNITY_DUAL_SCREENS.has(screen))) {
     const isAuth = Boolean(firebaseUser);
     return (
       <Suspense fallback={<ScreenLoadingFallback fullScreen />}>
@@ -283,6 +302,10 @@ function ConnectMeetRouter() {
         {screen === 'contact' && <ContactPage isAuthenticated={isAuth} onNavigate={navigate} />}
         {screen === 'privacy' && <PrivacyPage isAuthenticated={isAuth} onNavigate={navigate} />}
         {screen === 'terms' && <TermsPage isAuthenticated={isAuth} onNavigate={navigate} />}
+        {screen === 'feedback' && <FeedbackCenterScreen onNavigate={navigate} />}
+        {screen === 'feature-requests' && <FeatureRequestsScreen onNavigate={navigate} />}
+        {screen === 'roadmap' && <RoadmapScreen onNavigate={navigate} />}
+        {screen === 'release-notes' && <ReleaseNotesScreen onNavigate={navigate} />}
       </Suspense>
     );
   }
@@ -345,7 +368,7 @@ function ConnectMeetRouter() {
     );
   }
 
-  // Authenticated Workspace Shell (Dashboard, New Meeting, Join, Schedule, History, Recordings, Settings)
+  // Authenticated Workspace Shell (Dashboard, New Meeting, Join, Schedule, History, Recordings, Settings, Community)
   const screenTitles: Record<string, string> = {
     dashboard: t('title.dashboard'),
     'new-meeting': t('title.newMeeting'),
@@ -354,6 +377,10 @@ function ConnectMeetRouter() {
     history: t('title.history'),
     recordings: t('title.recordings'),
     settings: t('title.settings'),
+    feedback: 'Feedback Center',
+    'feature-requests': 'Feature Requests',
+    roadmap: 'Product Roadmap',
+    'release-notes': 'Release Notes',
   };
 
   const handleSignedOut = () => {
@@ -371,7 +398,7 @@ function ConnectMeetRouter() {
       {!showFullScreenMeeting && (
         <WorkspaceLayout
           activeScreen={screen}
-          title={screenTitles[screen] || 'Meet-Up'}
+          title={screenTitles[screen] || 'MeetUp'}
           onNavigate={navigate}
           onQuickJoinCode={handleQuickJoinCode}
           onSignedOut={handleSignedOut}
@@ -403,7 +430,18 @@ function ConnectMeetRouter() {
               <SettingsScreen
                 onSignedOut={handleSignedOut}
                 onQuickJoinCode={handleQuickJoinCode}
+                onNavigate={navigate}
               />
+            )}
+            {screen === 'feedback' && (
+              <FeedbackCenterScreen embeddedInWorkspace onNavigate={navigate} />
+            )}
+            {screen === 'feature-requests' && (
+              <FeatureRequestsScreen embeddedInWorkspace onNavigate={navigate} />
+            )}
+            {screen === 'roadmap' && <RoadmapScreen embeddedInWorkspace onNavigate={navigate} />}
+            {screen === 'release-notes' && (
+              <ReleaseNotesScreen embeddedInWorkspace onNavigate={navigate} />
             )}
           </Suspense>
         </WorkspaceLayout>

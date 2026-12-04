@@ -126,9 +126,9 @@ export function NewMeetingScreen({ onNavigate, onEnterLobby }: NewMeetingScreenP
   };
 
   return (
-    <div className="max-w-4xl space-y-8">
+    <div className="max-w-4xl space-y-6 sm:space-y-8 min-w-0">
       <div>
-        <h2 className="font-display text-2xl font-bold text-[#0f2350] dark:text-white mb-1">
+        <h2 className="font-display text-xl sm:text-2xl font-bold text-[#0f2350] dark:text-white mb-1">
           Start or Prepare a Meeting
         </h2>
         <p className="text-sm text-slate-600 dark:text-slate-400">
@@ -138,7 +138,7 @@ export function NewMeetingScreen({ onNavigate, onEnterLobby }: NewMeetingScreenP
       </div>
 
       {/* Shared Room Configuration */}
-      <div className="rounded-2xl surface-card p-6 space-y-4">
+      <div className="rounded-2xl surface-card p-4 sm:p-6 space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
@@ -262,7 +262,7 @@ export function NewMeetingScreen({ onNavigate, onEnterLobby }: NewMeetingScreenP
 
       {/* Created for Later Result Card */}
       {createdForLater && (
-        <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/5 dark:bg-[#131b2e] p-6 space-y-4">
+        <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/5 dark:bg-[#131b2e] p-4 sm:p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <p className="text-xs font-semibold text-emerald-600 dark:text-[#4edea3] mb-0.5">
@@ -463,20 +463,20 @@ export function JoinMeetingScreen({ initialCode = '', onEnterLobby }: JoinMeetin
   };
 
   return (
-    <div className="max-w-2xl space-y-6">
+    <div className="max-w-2xl space-y-5 sm:space-y-6 min-w-0">
       <div>
-        <h2 className="font-display text-2xl font-bold text-[#0f2350] dark:text-white mb-1">
+        <h2 className="font-display text-xl sm:text-2xl font-bold text-[#0f2350] dark:text-white mb-1">
           {t('nav.joinMeeting')}
         </h2>
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          Enter a Meet-Up meeting code (e.g. <span className="font-mono">abc-defg-hij</span>)
+          Enter a MeetUp meeting code (e.g. <span className="font-mono">abc-defg-hij</span>)
           or paste a full invite link to validate room details before entering.
         </p>
       </div>
 
       <form
         onSubmit={handleSubmit}
-        className="rounded-2xl surface-card p-6 space-y-4"
+        className="rounded-2xl surface-card p-4 sm:p-6 space-y-4"
       >
         <div>
           <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
@@ -488,12 +488,12 @@ export function JoinMeetingScreen({ initialCode = '', onEnterLobby }: JoinMeetin
               value={input}
               onChange={(e) => setInput(e.target.value)}
               placeholder="abc-defg-hij or https://..."
-              className="flex-1 rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-4 py-2.5 text-sm font-mono text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
+              className="flex-1 min-w-0 min-h-[44px] rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-4 py-2.5 text-sm font-mono text-[#0f2350] dark:text-white focus:bg-white dark:focus:bg-[#0b1326] focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
             />
             <button
               type="submit"
               disabled={validating}
-              className="rounded-full bg-[#2563eb] px-6 py-2.5 text-sm font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-[#1d4ed8] transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[44px] rounded-full bg-[#2563eb] px-6 py-2.5 text-sm font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-[#1d4ed8] transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
             >
               {validating ? 'Checking...' : t('meeting.validateMeeting')}
             </button>
@@ -508,23 +508,23 @@ export function JoinMeetingScreen({ initialCode = '', onEnterLobby }: JoinMeetin
       </form>
 
       {meeting && (
-        <div className="rounded-2xl surface-card p-6 space-y-4">
-          <div className="flex items-start justify-between gap-4">
-            <div>
-              <p className="text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff] mb-1">
+        <div className="rounded-2xl surface-card p-4 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff] mb-1 break-words">
                 Verified Meeting · <span className="font-mono">{meeting.meetingCode}</span>
               </p>
-              <h3 className="font-display text-xl font-semibold text-[#0f2350] dark:text-white">
+              <h3 className="font-display text-lg sm:text-xl font-semibold text-[#0f2350] dark:text-white break-words">
                 {meeting.title}
               </h3>
               {meeting.description && (
-                <p className="text-sm text-slate-600 dark:text-slate-300 mt-1">
+                <p className="text-sm text-slate-600 dark:text-slate-300 mt-1 break-words">
                   {meeting.description}
                 </p>
               )}
             </div>
             <span
-              className={`text-xs font-semibold capitalize ${
+              className={`text-xs font-semibold capitalize shrink-0 ${
                 meeting.status === 'ended'
                   ? 'text-rose-500'
                   : 'text-emerald-600 dark:text-[#4edea3]'
@@ -535,7 +535,7 @@ export function JoinMeetingScreen({ initialCode = '', onEnterLobby }: JoinMeetin
           </div>
 
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-            <span>Host: {meeting.hostName || 'Meet-Up Host'}</span>
+            <span>Host: {meeting.hostName || 'MeetUp Host'}</span>
             <span aria-hidden="true">·</span>
             <span>{meeting.isPrivate ? 'Waiting room enabled' : 'Direct entry'}</span>
             {meeting.isLocked && (
@@ -557,7 +557,7 @@ export function JoinMeetingScreen({ initialCode = '', onEnterLobby }: JoinMeetin
                 value={passcode}
                 onChange={(e) => setPasscode(e.target.value)}
                 placeholder="Enter meeting passcode"
-                className="w-full max-w-xs rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-4 py-2 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+                className="w-full sm:max-w-xs min-h-[42px] rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-4 py-2 text-sm text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
               />
             </div>
           )}
@@ -567,7 +567,7 @@ export function JoinMeetingScreen({ initialCode = '', onEnterLobby }: JoinMeetin
               type="button"
               disabled={meeting.status === 'ended'}
               onClick={() => onEnterLobby(meeting, passcode.trim() || undefined)}
-              className="inline-flex items-center gap-2 rounded-full bg-[#2563eb] px-6 py-2.5 text-sm font-semibold text-white hover:bg-blue-600 transition-colors disabled:opacity-50 cursor-pointer"
+              className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 rounded-full bg-[#2563eb] px-6 py-2.5 text-sm font-semibold text-white hover:bg-blue-600 transition-colors disabled:opacity-50 cursor-pointer"
             >
               {meeting.status === 'ended' ? 'Meeting Ended' : 'Continue to Pre-Join Lobby'}
               {meeting.status !== 'ended' && <ArrowRight className="h-4 w-4" />}

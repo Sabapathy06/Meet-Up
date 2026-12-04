@@ -39,7 +39,7 @@ export function ConfirmDialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className="fixed inset-0 z-[95] flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="confirm-dialog-title"
@@ -51,9 +51,9 @@ export function ConfirmDialog({
           if (!busy) onCancel();
         }}
       />
-      <div className="relative z-10 w-full max-w-md rounded-2xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] p-6 shadow-2xl space-y-5">
+      <div className="relative z-10 w-full max-w-md max-h-[calc(100dvh-2rem)] overflow-y-auto rounded-2xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] p-5 sm:p-6 shadow-2xl space-y-5">
         <div className="flex items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
+          <div className="flex items-start gap-3 min-w-0">
             <div
               className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
                 variant === 'danger'
@@ -63,16 +63,16 @@ export function ConfirmDialog({
             >
               <AlertTriangle className="h-5 w-5" />
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1 min-w-0">
               <h3
                 id="confirm-dialog-title"
-                className="font-display text-base font-semibold text-[#0f2350] dark:text-white"
+                className="font-display text-base font-semibold text-[#0f2350] dark:text-white break-words"
               >
                 {title}
               </h3>
               <p
                 id="confirm-dialog-description"
-                className="text-xs leading-relaxed text-slate-600 dark:text-slate-300"
+                className="text-xs leading-relaxed text-slate-600 dark:text-slate-300 break-words"
               >
                 {description}
               </p>
@@ -83,18 +83,18 @@ export function ConfirmDialog({
             disabled={busy}
             onClick={onCancel}
             aria-label="Close dialog"
-            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-white/10 hover:text-slate-600 dark:hover:text-white disabled:opacity-50 cursor-pointer"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-white/10 hover:text-slate-600 dark:hover:text-white disabled:opacity-50 cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="flex items-center justify-end gap-2.5 pt-1">
+        <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
           <button
             type="button"
             disabled={busy}
             onClick={onCancel}
-            className="rounded-full border border-slate-300 dark:border-white/15 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[40px] rounded-full border border-slate-300 dark:border-white/15 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 transition-colors disabled:opacity-50 whitespace-nowrap shrink-0 cursor-pointer"
           >
             {cancelLabel}
           </button>
@@ -102,7 +102,7 @@ export function ConfirmDialog({
             type="button"
             disabled={busy}
             onClick={() => void onConfirm()}
-            className={`inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs font-semibold text-white transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer ${
+            className={`min-h-[40px] inline-flex items-center gap-1.5 rounded-full px-5 py-2 text-xs font-semibold text-white transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer ${
               variant === 'danger'
                 ? 'bg-rose-600 hover:bg-rose-700'
                 : 'bg-[#2563eb] hover:bg-blue-600'

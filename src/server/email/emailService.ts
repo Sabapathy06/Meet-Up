@@ -28,6 +28,8 @@ import {
 import {
   buildAdminTestEmailTemplate,
   buildContactInquiryTemplate,
+  buildFeedbackReceivedTemplate,
+  buildFeedbackStatusUpdateTemplate,
   buildMeetingCanceledTemplate,
   buildMeetingConfirmationTemplate,
   buildMeetingInvitationTemplate,
@@ -54,7 +56,9 @@ export type EmailType =
   | 'meeting_rescheduled'
   | 'meeting_canceled'
   | 'admin_test'
-  | 'contact_inquiry';
+  | 'contact_inquiry'
+  | 'feedback_confirmation'
+  | 'feedback_status_update';
 
 export interface SendEmailInput {
   to: string;
@@ -827,6 +831,71 @@ export async function sendContactInquiryNotification(input: {
     emailType: 'contact_inquiry',
     idempotencyKey: `contact:${input.referenceId}`,
     metadata: { referenceId: input.referenceId, topic: input.topic },
+  });
+}
+
+export async function sendFeedbackConfirmationEmail(input: {
+  to: string;
+  userName: string;
+  referenceId: string;
+  categoryLabel: string;
+  title: string;
+  triggeredByUserId?: string | null;
+  feedbackUrl?: string;
+}): Promise<EmailSendResult | null> {
+  if (!getResendApiKey() || !isValidEmailAddress(input.to)) {
+    return null;
+  }
+  const template = buildFeedbackReceivedTemplate({
+    referenceId: input.referenceId,
+    userName: input.userName,
+    categoryLabel: input.categoryLabel,
+    title: input.title,
+    feedbackUrl: input.feedbackUrl,
+  });
+  return sendEmail({
+    to: input.to,
+    subject: template.subject,
+    html: template.html,
+    text: template.text,
+    emailType: 'feedback_confirmation',
+    idempotencyKey: `feedback-confirm:${input.referenceId}`,
+    triggeredByUserId: input.triggeredByUserId || null,
+    metadata: { referenceId: input.referenceId, category: input.categoryLabel },
+  });
+}
+
+export async function sendFeedbackStatusUpdateEmail(input: {
+  to: string;
+  userName: string;
+  referenceId: string;
+  title: string;
+  statusLabel: string;
+  adminResponse?: string | null;
+  triggeredByUserId?: string | null;
+  feedbackUrl?: string;
+}): Promise<EmailSendResult | null> {
+  if (!getResendApiKey() || !isValidEmailAddress(input.to)) {
+    return null;
+  }
+  const template = buildFeedbackStatusUpdateTemplate({
+    referenceId: input.referenceId,
+    userName: input.userName,
+    title: input.title,
+    statusLabel: input.statusLabel,
+    adminResponse: input.adminResponse,
+    feedbackUrl: input.feedbackUrl,
+  });
+  const updateBucket = Math.floor(Date.now() / 60_000);
+  return sendEmail({
+    to: input.to,
+    subject: template.subject,
+    html: template.html,
+    text: template.text,
+    emailType: 'feedback_status_update',
+    idempotencyKey: `feedback-update:${input.referenceId}:${input.statusLabel}:${updateBucket}`,
+    triggeredByUserId: input.triggeredByUserId || null,
+    metadata: { referenceId: input.referenceId, status: input.statusLabel },
   });
 }
 

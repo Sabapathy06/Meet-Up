@@ -63,7 +63,7 @@ export function AuthScreens({ mode, onNavigate, onAuthenticated }: AuthScreenPro
     setLoading(true);
     try {
       await signInWithEmail(data.email, data.password, data.rememberMe);
-      pushToast('Welcome back to Meet-Up', 'success');
+      pushToast('Welcome back to MeetUp', 'success');
       onAuthenticated();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Authentication failed.');

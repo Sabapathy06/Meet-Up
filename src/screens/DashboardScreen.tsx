@@ -178,10 +178,10 @@ export function DashboardScreen({
   const aiNotesHistory = history.filter((h) => Boolean(h.aiSummary?.executiveSummary));
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-6 sm:space-y-8 min-w-0">
       {/* Greeting, Summary Line & Live Clock */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div className="space-y-1">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4">
+        <div className="space-y-1 min-w-0">
           <p className="text-xs font-semibold text-[#0891b2] dark:text-[#b4c5ff]">
             {nowTime.toLocaleDateString(undefined, {
               weekday: 'long',
@@ -189,11 +189,11 @@ export function DashboardScreen({
               day: 'numeric',
             })}
           </p>
-          <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0f2350] dark:text-white tracking-tight">
+          <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0f2350] dark:text-white tracking-tight break-words">
             {t('dashboard.welcomeBack', { name: displayName.split(' ')[0] })}
           </h2>
           {!loading && !loadError && (
-            <p className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+            <p className="text-xs text-slate-600 dark:text-slate-400 tabular-nums leading-relaxed">
               {upcomingSchedules.length} upcoming · {history.length} past{' '}
               {history.length === 1 ? 'session' : 'sessions'} · {recordings.length}{' '}
               {recordings.length === 1 ? 'recording' : 'recordings'} · {aiNotesHistory.length} AI{' '}
@@ -201,7 +201,7 @@ export function DashboardScreen({
             </p>
           )}
         </div>
-        <div className="font-mono text-2xl font-semibold text-[#0f2350]/85 dark:text-slate-200 tabular-nums">
+        <div className="font-mono text-xl sm:text-2xl font-semibold text-[#0f2350]/85 dark:text-slate-200 tabular-nums shrink-0">
           {nowTime.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
         </div>
       </div>
@@ -344,9 +344,9 @@ export function DashboardScreen({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
         <form
           onSubmit={handleQuickJoin}
-          className="lg:col-span-6 rounded-2xl surface-card p-4 flex flex-col sm:flex-row sm:items-center gap-3"
+          className="lg:col-span-6 rounded-2xl surface-card p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-3 min-w-0"
         >
-          <div className="flex items-center gap-2.5 flex-1 min-w-0">
+          <div className="flex items-center gap-2.5 flex-1 min-w-0 min-h-[38px]">
             <KeyRound className="h-4 w-4 text-slate-400 shrink-0" />
             <input
               type="text"
@@ -359,16 +359,16 @@ export function DashboardScreen({
           </div>
           <button
             type="submit"
-            className="rounded-full bg-[#0f2350] dark:bg-white text-white dark:text-slate-900 px-4 py-2 text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[40px] sm:min-h-[36px] rounded-full bg-[#0f2350] dark:bg-white text-white dark:text-slate-900 px-4 py-2 text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
           >
             {t('dashboard.joinNow')}
           </button>
         </form>
 
-        <div className="lg:col-span-6 rounded-2xl surface-card p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="lg:col-span-6 rounded-2xl surface-card p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
+          <div className="flex items-center gap-3 min-w-0 flex-1">
             <Link2 className="h-4 w-4 text-[#2563eb] dark:text-[#b4c5ff] shrink-0" />
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                 {t('dashboard.personalMeetingLink')}
               </p>
@@ -377,11 +377,11 @@ export function DashboardScreen({
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={handleCopyPersonal}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-transparent px-3.5 py-1.5 text-xs font-semibold text-[#0f2350] dark:text-slate-200 hover:bg-[#f1f5fb] dark:hover:bg-white/5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="flex-1 sm:flex-none min-h-[38px] sm:min-h-[34px] inline-flex items-center justify-center gap-1.5 rounded-full border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-transparent px-3.5 py-1.5 text-xs font-semibold text-[#0f2350] dark:text-slate-200 hover:bg-[#f1f5fb] dark:hover:bg-white/5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {copiedPersonal ? (
                 <Check className="h-3.5 w-3.5 text-emerald-500" />
@@ -394,7 +394,7 @@ export function DashboardScreen({
               type="button"
               disabled={startingPersonal}
               onClick={handleStartPersonalRoom}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+              className="flex-1 sm:flex-none min-h-[38px] sm:min-h-[34px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Play className="h-3.5 w-3.5" />
               {t('dashboard.start')}
@@ -404,10 +404,10 @@ export function DashboardScreen({
       </div>
 
       {/* Row 1: Upcoming Meetings + Recent Meetings & History */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <section className="lg:col-span-7 rounded-2xl surface-card overflow-hidden">
-          <div className="flex items-center justify-between px-6 py-4 border-b border-[#0f2350]/8 dark:border-white/8">
-            <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
+        <section className="lg:col-span-7 rounded-2xl surface-card overflow-hidden min-w-0">
+          <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-4 border-b border-[#0f2350]/8 dark:border-white/8">
+            <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white truncate">
               {t('dashboard.upcomingMeetings')}
             </h3>
             <button
@@ -451,13 +451,13 @@ export function DashboardScreen({
               {upcomingSchedules.slice(0, 5).map((item) => (
                 <div
                   key={item.id}
-                  className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#f6f9fe] dark:hover:bg-white/[0.02] transition-colors"
+                  className="px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#f6f9fe] dark:hover:bg-white/[0.02] transition-colors"
                 >
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[#0f2350] dark:text-white truncate">
                       {item.title}
                     </p>
-                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 tabular-nums">
+                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 tabular-nums break-words">
                       {new Date(item.scheduledAt).toLocaleString(undefined, {
                         month: 'short',
                         day: 'numeric',
@@ -470,7 +470,7 @@ export function DashboardScreen({
                       </span>
                     </p>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -479,14 +479,14 @@ export function DashboardScreen({
                           .catch(() => {});
                         pushToast('Meeting link copied', 'success');
                       }}
-                      className="rounded-full border border-[#0f2350]/12 dark:border-white/12 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-[#edf2f9] dark:hover:bg-white/5 whitespace-nowrap shrink-0 cursor-pointer"
+                      className="min-h-[36px] rounded-full border border-[#0f2350]/12 dark:border-white/12 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-[#edf2f9] dark:hover:bg-white/5 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       Copy Link
                     </button>
                     <button
                       type="button"
                       onClick={() => handleJoinScheduled(item.meetingCode)}
-                      className="rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      className="min-h-[36px] rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       Join
                     </button>
@@ -497,9 +497,9 @@ export function DashboardScreen({
           )}
         </section>
 
-        <section className="lg:col-span-5 rounded-2xl surface-card overflow-hidden">
-          <div className="flex items-center justify-between px-6 py-4 border-b border-[#0f2350]/8 dark:border-white/8">
-            <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
+        <section className="lg:col-span-5 rounded-2xl surface-card overflow-hidden min-w-0">
+          <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-4 border-b border-[#0f2350]/8 dark:border-white/8">
+            <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white truncate">
               {t('dashboard.recentMeetings')}
             </h3>
             <button
@@ -551,13 +551,13 @@ export function DashboardScreen({
               ).map((row) => (
                 <div
                   key={row.key}
-                  className="px-6 py-3.5 flex items-center justify-between gap-3 hover:bg-[#f6f9fe] dark:hover:bg-white/[0.02] transition-colors"
+                  className="px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3 hover:bg-[#f6f9fe] dark:hover:bg-white/[0.02] transition-colors"
                 >
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[#0f2350] dark:text-white truncate">
                       {row.title}
                     </p>
-                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 tabular-nums">
+                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 tabular-nums break-words">
                       {row.meta}
                     </p>
                   </div>
@@ -565,7 +565,7 @@ export function DashboardScreen({
                     <button
                       type="button"
                       onClick={() => handleJoinScheduled(row.code)}
-                      className="rounded-full border border-[#0f2350]/12 dark:border-white/12 px-3 py-1 text-xs font-semibold text-[#0f2350] dark:text-slate-200 hover:border-[#2563eb] hover:text-[#2563eb] whitespace-nowrap shrink-0 cursor-pointer"
+                      className="min-h-[34px] rounded-full border border-[#0f2350]/12 dark:border-white/12 px-3 py-1 text-xs font-semibold text-[#0f2350] dark:text-slate-200 hover:border-[#2563eb] hover:text-[#2563eb] whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       Rejoin
                     </button>
@@ -573,7 +573,7 @@ export function DashboardScreen({
                     <button
                       type="button"
                       onClick={() => onNavigate('history')}
-                      className="text-xs font-semibold text-slate-600 hover:text-[#0f2350] dark:text-slate-400 dark:hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+                      className="min-h-[34px] px-2 text-xs font-semibold text-slate-600 hover:text-[#0f2350] dark:text-slate-400 dark:hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       Details
                     </button>
@@ -586,12 +586,12 @@ export function DashboardScreen({
       </div>
 
       {/* Row 2: AI Meeting Notes + Recent Recordings */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <section className="lg:col-span-7 rounded-2xl surface-card overflow-hidden">
-          <div className="flex items-center justify-between px-6 py-4 border-b border-[#0f2350]/8 dark:border-white/8">
-            <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-[#7c3aed] dark:text-[#d2bbff]" />
-              <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
+        <section className="lg:col-span-7 rounded-2xl surface-card overflow-hidden min-w-0">
+          <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-4 border-b border-[#0f2350]/8 dark:border-white/8">
+            <div className="flex items-center gap-2 min-w-0">
+              <Sparkles className="h-4 w-4 text-[#7c3aed] dark:text-[#d2bbff] shrink-0" />
+              <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white truncate">
                 AI Meeting Notes
               </h3>
             </div>
@@ -634,7 +634,7 @@ export function DashboardScreen({
                     key={item.id}
                     type="button"
                     onClick={() => onNavigate('history')}
-                    className="w-full text-left px-6 py-4 hover:bg-[#f6f9fe] dark:hover:bg-white/[0.02] transition-colors cursor-pointer"
+                    className="w-full text-left px-4 sm:px-6 py-4 hover:bg-[#f6f9fe] dark:hover:bg-white/[0.02] transition-colors cursor-pointer"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-sm font-semibold text-[#0f2350] dark:text-white truncate">
@@ -658,11 +658,11 @@ export function DashboardScreen({
           )}
         </section>
 
-        <section className="lg:col-span-5 rounded-2xl surface-card overflow-hidden">
-          <div className="flex items-center justify-between px-6 py-4 border-b border-[#0f2350]/8 dark:border-white/8">
-            <div className="flex items-center gap-2">
-              <Film className="h-4 w-4 text-[#0891b2] dark:text-[#b4c5ff]" />
-              <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
+        <section className="lg:col-span-5 rounded-2xl surface-card overflow-hidden min-w-0">
+          <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-4 border-b border-[#0f2350]/8 dark:border-white/8">
+            <div className="flex items-center gap-2 min-w-0">
+              <Film className="h-4 w-4 text-[#0891b2] dark:text-[#b4c5ff] shrink-0" />
+              <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white truncate">
                 Recent Recordings
               </h3>
             </div>
@@ -677,7 +677,7 @@ export function DashboardScreen({
           </div>
 
           {loading ? (
-            <div className="p-6 space-y-3">
+            <div className="p-4 sm:p-6 space-y-3">
               {[1, 2].map((i) => (
                 <div
                   key={i}
@@ -686,7 +686,7 @@ export function DashboardScreen({
               ))}
             </div>
           ) : recordings.length === 0 ? (
-            <div className="px-6 py-10 text-center">
+            <div className="px-4 sm:px-6 py-10 text-center">
               <Film className="h-6 w-6 mx-auto text-slate-400 mb-2" />
               <p className="text-sm font-semibold text-[#0f2350] dark:text-slate-200 mb-1">
                 No cloud recordings yet
@@ -704,7 +704,7 @@ export function DashboardScreen({
                   key={rec.id}
                   type="button"
                   onClick={() => onNavigate('recordings')}
-                  className="w-full text-left px-6 py-3.5 flex items-center justify-between gap-3 hover:bg-[#f6f9fe] dark:hover:bg-white/[0.02] transition-colors cursor-pointer"
+                  className="w-full text-left px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3 hover:bg-[#f6f9fe] dark:hover:bg-white/[0.02] transition-colors cursor-pointer"
                 >
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[#0f2350] dark:text-white truncate">

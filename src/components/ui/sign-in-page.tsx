@@ -110,7 +110,7 @@ export function LoginPage({
           {!imgFailed && (
             <img
               src={SIGNIN_BRAND_VISUAL}
-              alt="Meet-Up modern glass conference studio at twilight"
+              alt="MeetUp modern glass conference studio at twilight"
               referrerPolicy="no-referrer"
               onError={() => setImgFailed(true)}
               className="w-full h-full object-cover"
@@ -125,12 +125,12 @@ export function LoginPage({
             <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-white p-1 shadow-md">
               <img
                 src="/meetup-icon.png"
-                alt="Meet-Up logo"
+                alt="MeetUp logo"
                 className="h-full w-full object-contain"
               />
             </span>
             <span className="font-display text-xl font-extrabold tracking-tight text-white">
-              Meet-Up
+              MeetUp
             </span>
           </div>
           <p className="font-display text-2xl font-semibold leading-snug text-white/95 text-balance">
@@ -375,7 +375,7 @@ export function LoginPage({
                     className="mt-0.5 w-4 h-4 text-blue-600 border-gray-300 dark:border-white/20 rounded focus:ring-blue-500"
                   />
                   <span>
-                    I agree to the Meet-Up Terms of Service and privacy handling for meeting records.
+                    I agree to the MeetUp Terms of Service and privacy handling for meeting records.
                   </span>
                 </label>
               )}

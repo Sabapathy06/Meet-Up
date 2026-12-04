@@ -4228,8 +4228,8 @@ export function ActiveMeetingScreen({
         ref={containerRef}
         className={
           isMinimized
-            ? 'fixed inset-0 -z-50 opacity-0 pointer-events-none h-screen w-screen overflow-hidden'
-            : 'h-screen w-screen overflow-hidden bg-[#090d16] text-[#dae2fd] flex flex-col select-none'
+            ? 'fixed inset-0 -z-50 opacity-0 pointer-events-none h-dvh w-screen overflow-hidden'
+            : 'h-dvh w-screen overflow-hidden bg-[#090d16] text-[#dae2fd] flex flex-col select-none'
         }
       >
       {/* Dedicated remote screen-share audio playback (never plays local presenter's own tab audio) */}
@@ -4244,7 +4244,7 @@ export function ActiveMeetingScreen({
       ))}
 
       {/* Top Translucent Meeting Header */}
-      <header className="h-14 px-4 sm:px-6 flex items-center justify-between gap-4 border-b border-white/8 bg-[#0b1326]/85 backdrop-blur-xl shrink-0">
+      <header className="h-14 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4 border-b border-white/8 bg-[#0b1326]/85 backdrop-blur-xl shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <h1 className="font-display text-sm sm:text-base font-semibold text-white truncate">
             {roomDoc?.title || joinConfig.meeting.title}
@@ -4337,14 +4337,14 @@ export function ActiveMeetingScreen({
             type="button"
             onClick={() => void handleOpenOsPopout()}
             title={osPipActive ? 'Close Pop-Up Window' : 'Open Pop-Up Screen (PiP)'}
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 sm:px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 rounded-full px-2 sm:px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
               osPipActive
                 ? 'bg-[#2563eb]/25 border border-[#2563eb]/50 text-[#93c5fd]'
                 : 'bg-white/8 hover:bg-white/15 text-slate-200'
             }`}
           >
             <PictureInPicture2 className="h-3.5 w-3.5 text-[#93c5fd] shrink-0" />
-            <span className="whitespace-nowrap">{osPipActive ? 'In Pop-Up' : 'Pop-Up'}</span>
+            <span className="hidden min-[420px]:inline whitespace-nowrap">{osPipActive ? 'In Pop-Up' : 'Pop-Up'}</span>
           </button>
           <button
             type="button"
@@ -4772,7 +4772,7 @@ export function ActiveMeetingScreen({
 
         {/* Docked 360px Right Sidebar (Full Drawer on Mobile) */}
         {sidebarTab && (
-          <aside className="fixed inset-0 z-40 md:static md:w-[360px] md:shrink-0 bg-white dark:bg-[#131b2e] text-slate-900 dark:text-[#dae2fd] border-l border-slate-200 dark:border-white/10 flex flex-col">
+          <aside className="fixed inset-0 z-40 h-dvh md:h-auto md:static md:w-[360px] md:shrink-0 bg-white dark:bg-[#131b2e] text-slate-900 dark:text-[#dae2fd] border-l border-slate-200 dark:border-white/10 flex flex-col pb-[env(safe-area-inset-bottom)] md:pb-0">
             <div className="h-14 px-4 border-b border-slate-200 dark:border-white/8 flex items-center justify-between shrink-0">
               <div className="flex items-center gap-1">
                 {(
@@ -5690,7 +5690,7 @@ export function ActiveMeetingScreen({
 
         {/* More Options Popover */}
         {moreOpen && (
-          <div className="mb-2.5 mx-auto w-72 rounded-2xl glass-dock border border-white/15 p-4 space-y-3 text-xs text-white">
+          <div className="mb-2.5 mx-auto w-72 max-w-[calc(100vw-24px)] max-h-[65dvh] overflow-y-auto rounded-2xl glass-dock border border-white/15 p-4 space-y-3 text-xs text-white">
             <div className="flex items-center justify-between">
               <span className="font-semibold">More Controls</span>
               <button type="button" onClick={() => setMoreOpen(false)} className="cursor-pointer">

@@ -12,7 +12,11 @@ export type PublicPageScreen =
   | 'faq'
   | 'contact'
   | 'privacy'
-  | 'terms';
+  | 'terms'
+  | 'feedback'
+  | 'feature-requests'
+  | 'roadmap'
+  | 'release-notes';
 
 export interface FaqItem {
   question: string;
@@ -237,12 +241,90 @@ export const PUBLIC_ROUTES: Record<PublicPageScreen, PublicRouteMeta> = {
     sitemapPriority: '0.5',
     sitemapChangefreq: 'monthly',
   },
+  feedback: {
+    screen: 'feedback',
+    path: '/feedback',
+    canonicalUrl: `${CANONICAL_ORIGIN}/feedback`,
+    title: 'Feedback Center – Share Ideas & Report Issues | MeetUp',
+    description:
+      'Submit feedback, report bugs, suggest UI/UX improvements, or share product ideas directly with the MeetUp team.',
+    breadcrumbName: 'Feedback Center',
+    h1: 'MeetUp Feedback Center',
+    noscriptSummary:
+      'Share product feedback, report bugs with screenshots, suggest improvements, and track status updates in the MeetUp Feedback Center.',
+    noscriptBullets: [
+      'Submit categorized feedback, bug reports, UI/UX suggestions, and performance reports',
+      'Optional star ratings, screenshot attachments, device metadata, and anonymous submission mode',
+      'Track status updates and team responses on your submissions',
+    ],
+    sitemapPriority: '0.7',
+    sitemapChangefreq: 'weekly',
+  },
+  'feature-requests': {
+    screen: 'feature-requests',
+    path: '/feature-requests',
+    canonicalUrl: `${CANONICAL_ORIGIN}/feature-requests`,
+    title: 'Feature Requests & Community Voting – MeetUp',
+    description:
+      'Suggest new MeetUp features, vote on community ideas, and track what is under review, planned, in development, and released.',
+    breadcrumbName: 'Feature Requests',
+    h1: 'MeetUp Feature Requests & Community Voting',
+    noscriptSummary:
+      'Propose new capabilities for MeetUp online meetings and vote on community-requested features.',
+    noscriptBullets: [
+      'Suggest new features across meetings, AI assistant, scheduling, collaboration, and mobile',
+      'Upvote community ideas with one vote per user',
+      'Filter by popularity, recency, and live delivery status',
+    ],
+    sitemapPriority: '0.7',
+    sitemapChangefreq: 'weekly',
+  },
+  roadmap: {
+    screen: 'roadmap',
+    path: '/roadmap',
+    canonicalUrl: `${CANONICAL_ORIGIN}/roadmap`,
+    title: 'Product Roadmap – What Is Coming Next | MeetUp',
+    description:
+      'Explore the MeetUp Product Roadmap to see released capabilities, features in progress, planned milestones, and ideas under exploration.',
+    breadcrumbName: 'Product Roadmap',
+    h1: 'MeetUp Product Roadmap',
+    noscriptSummary:
+      'Transparent overview of MeetUp capabilities currently released, in testing, in progress, planned, and being explored.',
+    noscriptBullets: [
+      'Track released features, active engineering work, and upcoming milestones',
+      'Vote on linked community feature requests directly from the roadmap',
+    ],
+    sitemapPriority: '0.8',
+    sitemapChangefreq: 'weekly',
+  },
+  'release-notes': {
+    screen: 'release-notes',
+    path: '/release-notes',
+    canonicalUrl: `${CANONICAL_ORIGIN}/release-notes`,
+    title: 'Release Notes & Product Updates – MeetUp',
+    description:
+      'Read the latest MeetUp release notes, version history, new features, performance improvements, bug fixes, and announcements.',
+    breadcrumbName: 'Release Notes',
+    h1: 'MeetUp Release Notes & Announcements',
+    noscriptSummary:
+      'Versioned changelog of MeetUp new features, platform improvements, bug fixes, and announcements.',
+    noscriptBullets: [
+      'Browse versioned MeetUp releases in chronological order',
+      'Review new features, improvements, bug fixes, and product announcements',
+    ],
+    sitemapPriority: '0.7',
+    sitemapChangefreq: 'weekly',
+  },
 };
 
 export const PUBLIC_ROUTE_LIST: PublicRouteMeta[] = [
   PUBLIC_ROUTES.landing,
   PUBLIC_ROUTES.features,
   PUBLIC_ROUTES.about,
+  PUBLIC_ROUTES.roadmap,
+  PUBLIC_ROUTES['feature-requests'],
+  PUBLIC_ROUTES['release-notes'],
+  PUBLIC_ROUTES.feedback,
   PUBLIC_ROUTES.faq,
   PUBLIC_ROUTES.contact,
   PUBLIC_ROUTES.privacy,

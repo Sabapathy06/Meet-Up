@@ -8,6 +8,7 @@ import {
   serial,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 
@@ -310,6 +311,144 @@ export const emailWebhookEvents = pgTable(
   },
   (table) => [index('idx_email_webhook_events_provider_id').on(table.providerEmailId)]
 );
+
+// 13. Feedback Center Submissions (user-submitted & anonymous feedback with admin workflow)
+export const feedbackSubmissions = pgTable(
+  'feedback_submissions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    referenceId: text('reference_id').notNull().unique(),
+    userId: text('user_id').references(() => profiles.id, { onDelete: 'set null' }),
+    userEmail: text('user_email'),
+    userName: text('user_name'),
+    isAnonymous: boolean('is_anonymous').default(false).notNull(),
+    category: text('category').notNull(), // general | bug_report | feature_request | ui_ux | performance | other
+    title: text('title').notNull(),
+    description: text('description').notNull(),
+    rating: integer('rating'), // optional 1-5 stars
+    screenshotUrl: text('screenshot_url'),
+    deviceInfo: text('device_info'),
+    status: text('status').default('submitted').notNull(), // submitted | under_review | planned | in_progress | resolved | closed
+    isImportant: boolean('is_important').default(false).notNull(),
+    internalNotes: text('internal_notes').default('').notNull(),
+    adminResponse: text('admin_response'),
+    respondedAt: timestamp('responded_at', { withTimezone: true }),
+    respondedBy: text('responded_by'),
+    duplicateHash: text('duplicate_hash'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_feedback_user_id').on(table.userId),
+    index('idx_feedback_status').on(table.status),
+    index('idx_feedback_category').on(table.category),
+    index('idx_feedback_created_at').on(table.createdAt),
+    index('idx_feedback_duplicate_hash').on(table.duplicateHash),
+  ]
+);
+
+// 14. Community Feature Requests
+export const featureRequests = pgTable(
+  'feature_requests',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: text('user_id').references(() => profiles.id, { onDelete: 'set null' }),
+    authorName: text('author_name').notNull(),
+    title: text('title').notNull(),
+    description: text('description').notNull(),
+    category: text('category').default('meetings').notNull(), // meetings | ai_assistant | collaboration | scheduling | mobile | integrations | other
+    status: text('status').default('under_review').notNull(), // under_review | planned | in_development | released
+    voteCount: integer('vote_count').default(0).notNull(),
+    isFeatured: boolean('is_featured').default(false).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_feature_requests_status').on(table.status),
+    index('idx_feature_requests_votes').on(table.voteCount),
+    index('idx_feature_requests_created_at').on(table.createdAt),
+  ]
+);
+
+// 15. Feature Request Votes (enforces 1 vote per authenticated user per feature request)
+export const featureRequestVotes = pgTable(
+  'feature_request_votes',
+  {
+    id: serial('id').primaryKey(),
+    featureRequestId: uuid('feature_request_id')
+      .notNull()
+      .references(() => featureRequests.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex('uniq_feature_request_vote_user').on(table.featureRequestId, table.userId),
+    index('idx_feature_votes_user').on(table.userId),
+  ]
+);
+
+// 16. Public Product Roadmap Items
+export const roadmapItems = pgTable(
+  'roadmap_items',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    title: text('title').notNull(),
+    description: text('description').notNull(),
+    status: text('status').default('exploring').notNull(), // exploring | planned | in_progress | under_testing | released
+    category: text('category').default('Platform').notNull(),
+    targetTimeline: text('target_timeline'),
+    linkedFeatureRequestId: uuid('linked_feature_request_id').references(() => featureRequests.id, {
+      onDelete: 'set null',
+    }),
+    sortOrder: integer('sort_order').default(0).notNull(),
+    createdBy: text('created_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_roadmap_status').on(table.status),
+    index('idx_roadmap_sort_order').on(table.sortOrder),
+  ]
+);
+
+// 17. Release Notes & Product Announcements
+export const releaseNotes = pgTable(
+  'release_notes',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    version: text('version').notNull().unique(),
+    title: text('title').notNull(),
+    releaseDate: text('release_date').notNull(), // YYYY-MM-DD
+    summary: text('summary').default('').notNull(),
+    newFeatures: jsonb('new_features').$type<string[]>().default([]).notNull(),
+    improvements: jsonb('improvements').$type<string[]>().default([]).notNull(),
+    bugFixes: jsonb('bug_fixes').$type<string[]>().default([]).notNull(),
+    announcements: jsonb('announcements').$type<string[]>().default([]).notNull(),
+    isPublished: boolean('is_published').default(true).notNull(),
+    createdBy: text('created_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [index('idx_release_notes_date').on(table.releaseDate)]
+);
+
+// 18. Configurable Meet the Creator Profile (admin-editable, strictly public-safe fields only)
+export const creatorProfileConfig = pgTable('creator_profile_config', {
+  id: text('id').primaryKey().default('primary'),
+  fullName: text('full_name').notNull(),
+  designation: text('designation').notNull(),
+  photoUrl: text('photo_url'),
+  shortBio: text('short_bio').notNull(),
+  technicalInterests: jsonb('technical_interests').$type<string[]>().default([]).notNull(),
+  visionText: text('vision_text').notNull(),
+  creatorMessage: text('creator_message').notNull(),
+  portfolioUrl: text('portfolio_url').notNull(),
+  linkedinUrl: text('linkedin_url').notNull(),
+  updatedBy: text('updated_by'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});
 
 // Drizzle Relations
 export const profilesRelations = relations(profiles, ({ many, one }) => ({

@@ -1,6 +1,7 @@
 import { Resend } from 'resend';
 
-export const DEFAULT_TESTING_FROM_EMAIL = 'MeetUp <onboarding@resend.dev>';
+export const OFFICIAL_SENDER_DISPLAY_NAME = 'MeetUp';
+export const DEFAULT_TESTING_FROM_EMAIL = `${OFFICIAL_SENDER_DISPLAY_NAME} <onboarding@resend.dev>`;
 const DEFAULT_OWNER_ADMIN_EMAIL = 'sabapathysiva2006@gmail.com';
 
 const EMAIL_RE =
@@ -114,12 +115,14 @@ export function parseSenderAddress(raw?: string | null): ParsedSenderAddress {
   const normalizedEmail = emailPart.toLowerCase();
   const domain = normalizedEmail.split('@')[1] || '';
   const isTestingDomain = domain === 'resend.dev' || domain.endsWith('.resend.dev');
-  const formatted = displayName ? `${displayName} <${normalizedEmail}>` : normalizedEmail;
+  // Always enforce the official "MeetUp" sender display name while preserving the configured address
+  const officialDisplayName = OFFICIAL_SENDER_DISPLAY_NAME;
+  const formatted = `${officialDisplayName} <${normalizedEmail}>`;
 
   return {
     valid: true,
     formatted,
-    displayName,
+    displayName: officialDisplayName,
     email: normalizedEmail,
     domain,
     isTestingDomain,

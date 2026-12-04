@@ -1,27 +1,41 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   Calendar,
   CheckCircle2,
   ChevronDown,
+  Code2,
+  Compass,
+  Edit3,
+  ExternalLink,
   FileText,
+  Globe,
   HelpCircle,
+  Lightbulb,
+  Linkedin,
+  Loader2,
   Lock,
   Mail,
   MessageSquare,
+  MessageSquarePlus,
   Mic,
   MonitorUp,
   Send,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Target,
+  Upload,
   Users,
   Video,
   Wand2,
+  X,
 } from 'lucide-react';
 import { PublicLink, PublicPageLayout } from '../components/PublicPageLayout';
+import { useApp } from '../context/AppContext';
+import { api } from '../lib/api';
 import { MEETUP_FAQS, type FaqItem } from '../seo/publicRoutes';
-import type { AppScreen } from '../types/connectmeet';
+import type { AppScreen, CreatorProfileData } from '../types/connectmeet';
 
 interface PublicPageProps {
   isAuthenticated: boolean;
@@ -265,33 +279,190 @@ export function FeaturesPage({ isAuthenticated, onNavigate }: PublicPageProps) {
 /* -------------------------------------------------------------------------- */
 /*  /about                                                                    */
 /* -------------------------------------------------------------------------- */
+const FALLBACK_CREATOR: CreatorProfileData = {
+  fullName: 'Sabapathy S S',
+  designation: 'Creator & Developer of MeetUp',
+  photoUrl: null,
+  shortBio:
+    'Creator and developer behind MeetUp, focused on building fast, accessible browser-based video conferencing and real-time collaboration tools.',
+  technicalInterests: [
+    'Real-Time Video & WebRTC',
+    'AI-Assisted Collaboration',
+    'Full-Stack Web Engineering',
+    'Responsive Interface Design',
+  ],
+  visionText:
+    'Building an approachable, browser-first meeting platform where video calls, live collaboration, and structured follow-through work together without unnecessary complexity.',
+  creatorMessage:
+    'MeetUp was created with the vision of making online meetings more accessible, collaborative and intelligent. My goal is to build a platform where people can connect, communicate and work together seamlessly.',
+  portfolioUrl: 'https://sabapathy-s-s-portfolio-ia9mzggnr.vercel.app',
+  linkedinUrl: 'https://www.linkedin.com/in/sabapathy-s-s-130516315/',
+  updatedAt: '',
+};
+
 export function AboutPage({ isAuthenticated, onNavigate }: PublicPageProps) {
-  const pillars = [
+  const { isAdmin, pushToast } = useApp();
+  const [creator, setCreator] = useState<CreatorProfileData>(FALLBACK_CREATOR);
+  const [editingCreator, setEditingCreator] = useState(false);
+  const [draft, setDraft] = useState({
+    fullName: FALLBACK_CREATOR.fullName,
+    designation: FALLBACK_CREATOR.designation,
+    shortBio: FALLBACK_CREATOR.shortBio,
+    technicalInterests: FALLBACK_CREATOR.technicalInterests.join(', '),
+    visionText: FALLBACK_CREATOR.visionText,
+    creatorMessage: FALLBACK_CREATOR.creatorMessage,
+    portfolioUrl: FALLBACK_CREATOR.portfolioUrl,
+    linkedinUrl: FALLBACK_CREATOR.linkedinUrl,
+    photoUrl: FALLBACK_CREATOR.photoUrl || '',
+  });
+  const [savingCreator, setSavingCreator] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getCreatorProfile()
+      .then((res) => {
+        if (active && res.creator) {
+          setCreator(res.creator);
+        }
+      })
+      .catch(() => {
+        // Keep verified default profile if request fails
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const openCreatorEditor = () => {
+    setDraft({
+      fullName: creator.fullName,
+      designation: creator.designation,
+      shortBio: creator.shortBio,
+      technicalInterests: creator.technicalInterests.join(', '),
+      visionText: creator.visionText,
+      creatorMessage: creator.creatorMessage,
+      portfolioUrl: creator.portfolioUrl,
+      linkedinUrl: creator.linkedinUrl,
+      photoUrl: creator.photoUrl || '',
+    });
+    setEditingCreator(true);
+  };
+
+  const handleCreatorPhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingPhoto(true);
+    try {
+      const res = await api.uploadCreatorPhoto(file);
+      setCreator(res.creator);
+      setDraft((prev) => ({ ...prev, photoUrl: res.photoUrl }));
+      pushToast('Creator photo updated', 'success');
+    } catch (err: unknown) {
+      pushToast('Upload failed', 'error', err instanceof Error ? err.message : 'Unable to upload photo.');
+    } finally {
+      setUploadingPhoto(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleSaveCreator = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingCreator) return;
+    setSavingCreator(true);
+    try {
+      const res = await api.updateCreatorProfile({
+        fullName: draft.fullName.trim(),
+        designation: draft.designation.trim(),
+        shortBio: draft.shortBio.trim(),
+        technicalInterests: draft.technicalInterests
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
+        visionText: draft.visionText.trim(),
+        creatorMessage: draft.creatorMessage.trim(),
+        portfolioUrl: draft.portfolioUrl.trim(),
+        linkedinUrl: draft.linkedinUrl.trim(),
+        photoUrl: draft.photoUrl.trim() || null,
+      });
+      setCreator(res.creator);
+      setEditingCreator(false);
+      pushToast('Creator profile saved', 'success');
+    } catch (err: unknown) {
+      pushToast('Save failed', 'error', err instanceof Error ? err.message : 'Unable to save creator profile.');
+    } finally {
+      setSavingCreator(false);
+    }
+  };
+
+  const capabilities = [
     {
       icon: Video,
-      title: 'Browser-First Video Conferencing',
+      title: 'HD Video Meetings',
       description:
-        'MeetUp is built to run directly inside modern desktop and mobile browsers so participants can join online meetings from a link or code without installing native software.',
+        'Host browser-based video meetings powered by WebRTC and LiveKit SFU with adaptive gallery and active speaker spotlight views.',
+    },
+    {
+      icon: MonitorUp,
+      title: 'Screen Sharing',
+      description:
+        'Present screens, application windows, or browser tabs with tab audio and dedicated presentation focus modes.',
+    },
+    {
+      icon: Calendar,
+      title: 'Meeting Scheduling',
+      description:
+        'Schedule upcoming and recurring meetings with timezone support, direct invite links, email notifications, and reminders.',
     },
     {
       icon: Users,
-      title: 'Collaboration Inside the Call',
+      title: 'Real-Time Collaboration',
       description:
-        'Instead of scattering chat, polls, Q&A, whiteboards, shared notes, and breakout discussions across separate apps, MeetUp keeps collaboration synchronized inside the meeting workspace.',
+        'Collaborate live inside the room with chat, categorized shared notes, live polls, upvoted Q&A, whiteboard, reactions, and breakout rooms.',
+    },
+    {
+      icon: Sparkles,
+      title: 'AI-Powered Meeting Assistance',
+      description:
+        'Use the interactive AI assistant and post-meeting summary generator to capture executive summaries, decisions, and action items.',
+    },
+    {
+      icon: Wand2,
+      title: 'Virtual Backgrounds & Camera Effects',
+      description:
+        'Apply browser-side portrait background blur, built-in virtual scenes, or custom uploaded backgrounds where supported.',
+    },
+  ];
+
+  const techHighlights = [
+    {
+      icon: Code2,
+      title: 'Browser-First Real-Time Media',
+      description:
+        'Designed to work directly in modern desktop and mobile browsers without requiring native installers, paired with pre-join audio/video checks and Picture-in-Picture multitasking.',
     },
     {
       icon: Lock,
-      title: 'Server-Verified Room Security',
+      title: 'Server-Verified Security Architecture',
       description:
-        'Every protected API call validates signed authentication tokens on the server. Hosts govern live rooms with passcodes, waiting rooms, room locking, and participant media controls.',
+        'Protected APIs verify signed Firebase Authentication tokens on the server, while hosts safeguard meetings with salted-hash passcodes, waiting rooms, room locks, and media permissions.',
     },
     {
       icon: Mic,
-      title: 'Grounded AI Meeting Assistance',
+      title: 'Grounded Meeting Intelligence',
       description:
-        'MeetUp’s AI assistant helps teams stay focused during discussions and generates structured summaries, decisions, and action items based on actual session notes, captions, and chat.',
+        'AI summaries, action items, and optional spoken audio recaps are generated on demand strictly from your actual session captions, notes, and chat context.',
     },
   ];
+
+  const initials = creator.fullName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p[0]?.toUpperCase())
+    .join('');
 
   return (
     <PublicPageLayout
@@ -300,47 +471,84 @@ export function AboutPage({ isAuthenticated, onNavigate }: PublicPageProps) {
       onNavigate={onNavigate}
       showBreadcrumbs
     >
-      <section className="mx-auto max-w-5xl px-6 pt-12 pb-14 lg:pt-16">
-        <p className="text-sm font-semibold text-[#0891b2] dark:text-[#b4c5ff] mb-3">
+      {/* 1. Hero — What is MeetUp? */}
+      <section className="mx-auto max-w-6xl px-4 sm:px-6 pt-12 pb-14 lg:pt-16">
+        <p className="text-xs sm:text-sm font-semibold uppercase tracking-wider text-[#2563eb] dark:text-[#93c5fd] mb-3">
           About MeetUp
         </p>
         <h1
-          className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-[#0f2350] dark:text-white leading-[1.1] mb-6"
+          className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-[#0f2350] dark:text-white leading-[1.1] mb-6 max-w-4xl"
           style={{ textWrap: 'balance' }}
         >
-          MeetUp – AI-Powered Video Conferencing and Real-Time Collaboration Platform
+          Accessible, collaborative, and intelligent online meetings in your browser.
         </h1>
-        <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed mb-5">
-          MeetUp is a web-based online meeting platform built to make live communication clear,
-          structured, and easy to join across devices. Whether you are running a project stand-up,
-          walking through slides with screen sharing, or hosting a workshop with breakout rooms,
-          MeetUp brings the essential tools for video conferencing and follow-through into one place.
-        </p>
-        <p className="text-base text-slate-600 dark:text-slate-300 leading-relaxed">
-          From the pre-join lobby with camera effects and device checks to post-meeting AI summaries
-          and organized meeting history, MeetUp focuses on practical features that work smoothly in
-          everyday team workflows.
-        </p>
+        <div className="max-w-3xl space-y-4 text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed">
+          <p>
+            <strong className="text-[#0f2350] dark:text-white">MeetUp</strong> is an AI-powered
+            video conferencing and real-time collaboration platform built for modern browser-based
+            communication. Whether you are leading a quick team check-in, sharing slides across
+            time zones, or organizing a structured workshop, MeetUp brings live video, room
+            collaboration, scheduling, and AI-assisted follow-through into one unified workspace.
+          </p>
+        </div>
+
+        {/* Vision & Mission */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mt-10">
+          <article className="rounded-2xl surface-card p-6 sm:p-7">
+            <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 dark:bg-[#2563eb]/15 text-[#2563eb] dark:text-[#93c5fd] mb-4">
+              <Compass className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <h2 className="font-display text-xl font-bold text-[#0f2350] dark:text-white mb-2">
+              Our Vision
+            </h2>
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              To make high-quality online meetings effortless to join, deeply collaborative during
+              the conversation, and genuinely useful afterward — without bloated downloads or
+              fragmented toolchains.
+            </p>
+          </article>
+
+          <article className="rounded-2xl surface-card p-6 sm:p-7">
+            <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 mb-4">
+              <Target className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <h2 className="font-display text-xl font-bold text-[#0f2350] dark:text-white mb-2">
+              Our Mission
+            </h2>
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              Deliver reliable browser-first video conferencing, practical host security controls,
+              and grounded AI meeting assistance that helps teams turn every discussion into clear
+              decisions and actionable next steps.
+            </p>
+          </article>
+        </div>
       </section>
 
-      <section className="border-t border-[#0f2350]/8 dark:border-white/8 bg-white/50 dark:bg-transparent py-16">
-        <div className="mx-auto max-w-5xl px-6">
-          <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0f2350] dark:text-white mb-8">
-            Core Design Principles
-          </h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            {pillars.map((pillar) => {
-              const Icon = pillar.icon;
+      {/* 2. Key Platform Capabilities */}
+      <section className="border-t border-[#0f2350]/8 dark:border-white/8 bg-white/50 dark:bg-transparent py-14 sm:py-16">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6">
+          <div className="max-w-2xl mb-8">
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#0891b2] dark:text-[#93c5fd] mb-2">
+              Key Platform Capabilities
+            </p>
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0f2350] dark:text-white">
+              What MeetUp Delivers Today
+            </h2>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            {capabilities.map((cap) => {
+              const Icon = cap.icon;
               return (
-                <article key={pillar.title} className="rounded-2xl surface-card p-7">
+                <article key={cap.title} className="rounded-2xl surface-card p-6">
                   <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 dark:bg-[#2563eb]/15 text-[#2563eb] dark:text-[#60a5fa] mb-4">
                     <Icon className="h-5 w-5" aria-hidden="true" />
                   </div>
-                  <h3 className="font-display text-lg font-bold text-[#0f2350] dark:text-white mb-2">
-                    {pillar.title}
+                  <h3 className="font-display text-base font-bold text-[#0f2350] dark:text-white mb-2">
+                    {cap.title}
                   </h3>
                   <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                    {pillar.description}
+                    {cap.description}
                   </p>
                 </article>
               );
@@ -349,33 +557,392 @@ export function AboutPage({ isAuthenticated, onNavigate }: PublicPageProps) {
         </div>
       </section>
 
-      <section className="border-t border-[#0f2350]/8 dark:border-white/8 py-16">
-        <div className="mx-auto max-w-5xl px-6">
-          <div className="rounded-2xl surface-card p-8 sm:p-10 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+      {/* 3. Why MeetUp Was Created + Technology & Innovation */}
+      <section className="border-t border-[#0f2350]/8 dark:border-white/8 py-14 sm:py-16">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6 space-y-10">
+          <div className="rounded-2xl surface-card p-6 sm:p-8">
+            <h2 className="font-display text-2xl font-bold text-[#0f2350] dark:text-white mb-3">
+              Why MeetUp Was Created
+            </h2>
+            <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-4xl">
+              Too many online meetings force people to jump between a video app, a separate chat
+              channel, a note-taking document, and manual follow-up emails. MeetUp was created to
+              bring the complete meeting lifecycle — from pre-join audio/video setup and secure
+              live collaboration to post-meeting summaries and organized history — into one clean,
+              responsive web application that works smoothly on both desktop and mobile browsers.
+            </p>
+          </div>
+
+          <div>
+            <p className="text-xs font-semibold uppercase tracking-wider text-[#0891b2] dark:text-[#93c5fd] mb-2">
+              Technology &amp; Innovation
+            </p>
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0f2350] dark:text-white mb-6">
+              Engineered for Clarity, Speed &amp; Control
+            </h2>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              {techHighlights.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <article key={item.title} className="rounded-2xl surface-card p-6">
+                    <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 dark:bg-white/8 text-[#2563eb] dark:text-[#93c5fd] mb-4">
+                      <Icon className="h-5 w-5" aria-hidden="true" />
+                    </div>
+                    <h3 className="font-display text-base font-bold text-[#0f2350] dark:text-white mb-2">
+                      {item.title}
+                    </h3>
+                    <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                      {item.description}
+                    </p>
+                  </article>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 4. Meet the Creator Section (Verified Profile Only — Configurable by Admin) */}
+      <section
+        id="meet-the-creator"
+        className="border-t border-[#0f2350]/8 dark:border-white/8 bg-white/50 dark:bg-transparent py-14 sm:py-16"
+      >
+        <div className="mx-auto max-w-6xl px-4 sm:px-6">
+          <div className="flex flex-wrap items-end justify-between gap-4 mb-8">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#2563eb] dark:text-[#93c5fd] mb-2">
+                Meet the Creator
+              </p>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0f2350] dark:text-white">
+                Built with Care for Seamless Communication
+              </h2>
+            </div>
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={openCreatorEditor}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] px-3.5 py-2 text-xs font-semibold text-[#0f2350] dark:text-slate-200 hover:bg-[#edf2f9] dark:hover:bg-[#1e2942] transition-colors cursor-pointer"
+              >
+                <Edit3 className="h-3.5 w-3.5" />
+                Edit Creator Profile
+              </button>
+            )}
+          </div>
+
+          <div className="rounded-3xl surface-card p-6 sm:p-9 lg:p-10">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+              {/* Portrait & Links Column */}
+              <div className="lg:col-span-4 flex flex-col items-center lg:items-start text-center lg:text-left">
+                <div className="relative h-28 w-28 sm:h-32 sm:w-32 rounded-3xl overflow-hidden border border-[#0f2350]/12 dark:border-white/15 bg-gradient-to-br from-[#2563eb] via-[#1d4ed8] to-[#0891b2] flex items-center justify-center shadow-lg shadow-blue-900/15 mb-5">
+                  {creator.photoUrl ? (
+                    <img
+                      src={creator.photoUrl}
+                      alt={creator.fullName}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <span className="font-display text-3xl font-extrabold text-white tracking-tight">
+                      {initials || 'SS'}
+                    </span>
+                  )}
+                </div>
+
+                <h3 className="font-display text-2xl font-bold text-[#0f2350] dark:text-white">
+                  {creator.fullName}
+                </h3>
+                <p className="text-sm font-medium text-[#2563eb] dark:text-[#93c5fd] mt-1">
+                  {creator.designation}
+                </p>
+
+                <div className="flex flex-wrap justify-center lg:justify-start gap-2.5 mt-5 w-full">
+                  <a
+                    href={creator.portfolioUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 rounded-full bg-[#2563eb] px-4 py-2.5 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-[#1d4ed8] transition-colors"
+                  >
+                    <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                    Portfolio
+                    <ExternalLink className="h-3 w-3 opacity-80" aria-hidden="true" />
+                  </a>
+                  <a
+                    href={creator.linkedinUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-2 rounded-full border border-[#0f2350]/15 dark:border-white/15 bg-white dark:bg-[#0d1527] px-4 py-2.5 text-xs font-semibold text-[#0f2350] dark:text-slate-100 hover:bg-[#edf2f9] dark:hover:bg-[#1e2942] transition-colors"
+                  >
+                    <Linkedin className="h-3.5 w-3.5 text-[#0a66c2] dark:text-[#60a5fa]" aria-hidden="true" />
+                    LinkedIn
+                    <ExternalLink className="h-3 w-3 opacity-70" aria-hidden="true" />
+                  </a>
+                </div>
+              </div>
+
+              {/* Bio, Message & Technical Interests Column */}
+              <div className="lg:col-span-8 space-y-6">
+                <blockquote className="rounded-2xl border-l-4 border-[#2563eb] bg-blue-50/60 dark:bg-[#2563eb]/12 px-5 py-4 text-sm sm:text-base text-[#0f2350] dark:text-slate-100 leading-relaxed italic">
+                  “{creator.creatorMessage}”
+                </blockquote>
+
+                {creator.shortBio && (
+                  <div>
+                    <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+                      About the Creator
+                    </h4>
+                    <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed">
+                      {creator.shortBio}
+                    </p>
+                  </div>
+                )}
+
+                {creator.visionText && (
+                  <div>
+                    <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+                      Product Vision
+                    </h4>
+                    <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                      {creator.visionText}
+                    </p>
+                  </div>
+                )}
+
+                {creator.technicalInterests.length > 0 && (
+                  <div>
+                    <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
+                      Focus &amp; Technical Interests
+                    </h4>
+                    <div className="flex flex-wrap gap-2">
+                      {creator.technicalInterests.map((interest) => (
+                        <span
+                          key={interest}
+                          className="rounded-lg border border-[#0f2350]/10 dark:border-white/12 bg-slate-50 dark:bg-[#0d1527] px-3 py-1.5 text-xs font-medium text-[#0f2350] dark:text-slate-200"
+                        >
+                          {interest}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Admin-only Inline Profile Editor */}
+            {isAdmin && editingCreator && (
+              <form
+                onSubmit={handleSaveCreator}
+                className="mt-8 pt-6 border-t border-[#0f2350]/10 dark:border-white/10 space-y-4"
+              >
+                <div className="flex items-center justify-between">
+                  <h4 className="font-display text-base font-bold text-[#0f2350] dark:text-white">
+                    Configure Creator Profile (Admin Only)
+                  </h4>
+                  <button
+                    type="button"
+                    onClick={() => setEditingCreator(false)}
+                    className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <input
+                    ref={photoInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={handleCreatorPhotoUpload}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={uploadingPhoto}
+                    onClick={() => photoInputRef.current?.click()}
+                    className="inline-flex items-center gap-2 rounded-xl border border-[#0f2350]/15 dark:border-white/15 bg-white dark:bg-[#0d1527] px-3.5 py-2 text-xs font-semibold text-[#0f2350] dark:text-slate-200 cursor-pointer"
+                  >
+                    {uploadingPhoto ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Upload className="h-3.5 w-3.5" />
+                    )}
+                    Upload Creator Photo
+                  </button>
+                  <input
+                    type="url"
+                    value={draft.photoUrl}
+                    onChange={(e) => setDraft((d) => ({ ...d, photoUrl: e.target.value }))}
+                    placeholder="Or paste HTTPS photo URL (optional)"
+                    className="flex-1 min-w-[220px] rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#0d1527] px-3 py-2 text-xs text-[#0f2350] dark:text-white"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-[#0f2350] dark:text-slate-200 mb-1">
+                      Full Name
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={draft.fullName}
+                      onChange={(e) => setDraft((d) => ({ ...d, fullName: e.target.value }))}
+                      className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#0d1527] px-3 py-2 text-sm text-[#0f2350] dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#0f2350] dark:text-slate-200 mb-1">
+                      Role / Designation
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={draft.designation}
+                      onChange={(e) => setDraft((d) => ({ ...d, designation: e.target.value }))}
+                      className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#0d1527] px-3 py-2 text-sm text-[#0f2350] dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#0f2350] dark:text-slate-200 mb-1">
+                      Portfolio URL (HTTPS)
+                    </label>
+                    <input
+                      type="url"
+                      required
+                      value={draft.portfolioUrl}
+                      onChange={(e) => setDraft((d) => ({ ...d, portfolioUrl: e.target.value }))}
+                      className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#0d1527] px-3 py-2 text-xs text-[#0f2350] dark:text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#0f2350] dark:text-slate-200 mb-1">
+                      LinkedIn URL (HTTPS)
+                    </label>
+                    <input
+                      type="url"
+                      required
+                      value={draft.linkedinUrl}
+                      onChange={(e) => setDraft((d) => ({ ...d, linkedinUrl: e.target.value }))}
+                      className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#0d1527] px-3 py-2 text-xs text-[#0f2350] dark:text-white"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#0f2350] dark:text-slate-200 mb-1">
+                    Short Introduction / Bio
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={draft.shortBio}
+                    onChange={(e) => setDraft((d) => ({ ...d, shortBio: e.target.value }))}
+                    className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#0d1527] px-3 py-2 text-xs text-[#0f2350] dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#0f2350] dark:text-slate-200 mb-1">
+                    Technical Interests (comma-separated)
+                  </label>
+                  <input
+                    type="text"
+                    value={draft.technicalInterests}
+                    onChange={(e) =>
+                      setDraft((d) => ({ ...d, technicalInterests: e.target.value }))
+                    }
+                    className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#0d1527] px-3 py-2 text-xs text-[#0f2350] dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#0f2350] dark:text-slate-200 mb-1">
+                    Product Vision / Motivation
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={draft.visionText}
+                    onChange={(e) => setDraft((d) => ({ ...d, visionText: e.target.value }))}
+                    className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#0d1527] px-3 py-2 text-xs text-[#0f2350] dark:text-white"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-[#0f2350] dark:text-slate-200 mb-1">
+                    Creator Message
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={draft.creatorMessage}
+                    onChange={(e) => setDraft((d) => ({ ...d, creatorMessage: e.target.value }))}
+                    className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#0d1527] px-3 py-2 text-xs text-[#0f2350] dark:text-white"
+                  />
+                </div>
+
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingCreator(false)}
+                    className="rounded-xl border border-[#0f2350]/12 dark:border-white/12 px-4 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingCreator}
+                    className="inline-flex items-center gap-2 rounded-xl bg-[#2563eb] px-5 py-2 text-xs font-semibold text-white hover:bg-[#1d4ed8] disabled:opacity-60 cursor-pointer"
+                  >
+                    {savingCreator && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    Save Profile
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* 5. Community, Feedback & Support Links */}
+      <section className="border-t border-[#0f2350]/8 dark:border-white/8 py-14 sm:py-16">
+        <div className="mx-auto max-w-6xl px-4 sm:px-6">
+          <div className="rounded-2xl surface-card p-7 sm:p-10 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
             <div className="max-w-xl">
               <h2 className="font-display text-2xl font-bold text-[#0f2350] dark:text-white mb-2">
-                Explore the full platform
+                Explore, vote, and share your thoughts
               </h2>
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                Review every video conferencing, screen sharing, security, and AI capability on our
-                Features page, or reach out through Contact if you have feedback or questions.
+                Follow our public roadmap, suggest features, read recent release notes, or submit
+                feedback directly through the MeetUp Feedback Center.
               </p>
             </div>
-            <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
               <PublicLink
-                screen="features"
+                screen="feedback"
                 onNavigate={onNavigate}
-                className="inline-flex items-center gap-2 rounded-full bg-[#2563eb] px-5 py-3 text-sm font-semibold text-white hover:bg-[#1d4ed8] transition-colors"
+                className="inline-flex items-center gap-2 rounded-full bg-[#2563eb] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#1d4ed8] transition-colors"
               >
-                Explore Features
-                <ArrowRight className="h-4 w-4" />
+                <MessageSquarePlus className="h-4 w-4" />
+                Feedback Center
+              </PublicLink>
+              <PublicLink
+                screen="roadmap"
+                onNavigate={onNavigate}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#0f2350]/14 dark:border-white/15 bg-white dark:bg-[#131b2e] px-4 py-2.5 text-sm font-semibold text-[#0f2350] dark:text-white hover:bg-[#edf2f9] dark:hover:bg-[#1d2740] transition-colors"
+              >
+                Product Roadmap
+              </PublicLink>
+              <PublicLink
+                screen="feature-requests"
+                onNavigate={onNavigate}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#0f2350]/14 dark:border-white/15 bg-white dark:bg-[#131b2e] px-4 py-2.5 text-sm font-semibold text-[#0f2350] dark:text-white hover:bg-[#edf2f9] dark:hover:bg-[#1d2740] transition-colors"
+              >
+                <Lightbulb className="h-4 w-4" />
+                Feature Voting
               </PublicLink>
               <PublicLink
                 screen="contact"
                 onNavigate={onNavigate}
-                className="rounded-full border border-[#0f2350]/14 dark:border-white/15 bg-white dark:bg-[#131b2e] px-5 py-3 text-sm font-semibold text-[#0f2350] dark:text-white hover:bg-[#edf2f9] dark:hover:bg-[#1d2740] transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#0f2350]/14 dark:border-white/15 bg-white dark:bg-[#131b2e] px-4 py-2.5 text-sm font-semibold text-[#0f2350] dark:text-white hover:bg-[#edf2f9] dark:hover:bg-[#1d2740] transition-colors"
               >
-                Contact Us
+                Contact Support
               </PublicLink>
             </div>
           </div>
@@ -713,6 +1280,36 @@ export function ContactPage({ isAuthenticated, onNavigate }: PublicPageProps) {
           </div>
 
           <aside className="lg:col-span-5 space-y-5">
+            <div className="rounded-2xl surface-card p-6 border border-[#2563eb]/20">
+              <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 dark:bg-[#2563eb]/15 text-[#2563eb] dark:text-[#60a5fa] mb-3.5">
+                <MessageSquarePlus className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <h2 className="font-display text-lg font-bold text-[#0f2350] dark:text-white mb-2">
+                Submit Tracked Product Feedback
+              </h2>
+              <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed mb-4">
+                Reporting a bug with a screenshot or suggesting a feature? Use the dedicated MeetUp
+                Feedback Center to receive a Reference ID and follow status updates.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <PublicLink
+                  screen="feedback"
+                  onNavigate={onNavigate}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#2563eb] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors"
+                >
+                  Open Feedback Center
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </PublicLink>
+                <PublicLink
+                  screen="feature-requests"
+                  onNavigate={onNavigate}
+                  className="rounded-full border border-[#0f2350]/14 dark:border-white/15 bg-white dark:bg-[#131b2e] px-3.5 py-2 text-xs font-semibold text-[#0f2350] dark:text-white hover:bg-[#edf2f9] dark:hover:bg-[#1d2740] transition-colors"
+                >
+                  Feature Voting
+                </PublicLink>
+              </div>
+            </div>
+
             <div className="rounded-2xl surface-card p-6">
               <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 dark:bg-[#2563eb]/15 text-[#2563eb] dark:text-[#60a5fa] mb-3.5">
                 <Mail className="h-5 w-5" aria-hidden="true" />
@@ -732,6 +1329,15 @@ export function ContactPage({ isAuthenticated, onNavigate }: PublicPageProps) {
                     className="text-[#2563eb] dark:text-[#93c5fd] hover:underline"
                   >
                     Frequently Asked Questions →
+                  </PublicLink>
+                </li>
+                <li>
+                  <PublicLink
+                    screen="roadmap"
+                    onNavigate={onNavigate}
+                    className="text-[#2563eb] dark:text-[#93c5fd] hover:underline"
+                  >
+                    Product Roadmap &amp; Upcoming Releases →
                   </PublicLink>
                 </li>
                 <li>

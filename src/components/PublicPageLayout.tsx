@@ -15,9 +15,11 @@ interface PublicPageLayoutProps {
 
 const PRIMARY_NAV_ITEMS: Array<{ screen: PublicPageScreen; label: string }> = [
   { screen: 'features', label: 'Features' },
+  { screen: 'roadmap', label: 'Roadmap' },
+  { screen: 'feature-requests', label: 'Ideas' },
+  { screen: 'release-notes', label: 'Releases' },
+  { screen: 'feedback', label: 'Feedback' },
   { screen: 'about', label: 'About' },
-  { screen: 'faq', label: 'FAQ' },
-  { screen: 'contact', label: 'Contact' },
 ];
 
 export function PublicLink({
@@ -66,7 +68,7 @@ export function PublicPageLayout({
   const currentRoute = PUBLIC_ROUTES[activeScreen];
 
   return (
-    <div className="min-h-screen meetup-canvas text-[#0f2350] dark:text-[#dae2fd] flex flex-col">
+    <div className="min-h-screen meetup-canvas text-[#0f2350] dark:text-[#dae2fd] flex flex-col overflow-x-clip">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-50 focus:rounded-lg focus:bg-[#2563eb] focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-white focus:shadow-lg"
@@ -75,19 +77,19 @@ export function PublicPageLayout({
       </a>
 
       <header className="sticky top-0 z-40 border-b border-[#0f2350]/8 dark:border-white/8 bg-white/85 dark:bg-[#0b1326]/88 backdrop-blur-xl">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-6 px-6 py-3.5">
+        <div className="mx-auto flex w-full max-w-7xl items-center justify-between gap-2 sm:gap-4 lg:gap-6 px-3.5 sm:px-6 py-3 sm:py-3.5 min-w-0">
           <PublicLink
             screen="landing"
             onNavigate={onNavigate}
-            className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] rounded-lg"
+            className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] rounded-lg shrink-0 min-w-0"
             ariaCurrent={activeScreen === 'landing' ? 'page' : undefined}
           >
-            <ConnectMeetLogo />
+            <ConnectMeetLogo size="sm" />
           </PublicLink>
 
           <nav
             aria-label="Primary navigation"
-            className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600 dark:text-slate-300"
+            className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300"
           >
             {PRIMARY_NAV_ITEMS.map((item) => {
               const isActive = activeScreen === item.screen;
@@ -116,13 +118,23 @@ export function PublicPageLayout({
             </button>
           </nav>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             <button
               type="button"
               onClick={() => onNavigate(isAuthenticated ? 'dashboard' : 'login')}
-              className="rounded-full bg-[#2563eb] px-4 sm:px-5 py-2.5 text-sm font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-[#1d4ed8] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#2563eb]"
+              className="rounded-full bg-[#2563eb] px-3 sm:px-5 py-2 sm:py-2.5 text-xs sm:text-sm font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-[#1d4ed8] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#2563eb]"
             >
-              {isAuthenticated ? 'Open Workspace' : 'Start Meeting'}
+              {isAuthenticated ? (
+                <>
+                  <span className="min-[390px]:hidden">Workspace</span>
+                  <span className="hidden min-[390px]:inline">Open Workspace</span>
+                </>
+              ) : (
+                <>
+                  <span className="min-[390px]:hidden">Start</span>
+                  <span className="hidden min-[390px]:inline">Start Meeting</span>
+                </>
+              )}
             </button>
 
             <button
@@ -131,7 +143,7 @@ export function PublicPageLayout({
               aria-expanded={mobileMenuOpen}
               aria-controls="mobile-public-nav"
               aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
-              className="inline-flex md:hidden h-10 w-10 items-center justify-center rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] text-[#0f2350] dark:text-slate-200 cursor-pointer"
+              className="inline-flex lg:hidden h-9 w-9 sm:h-10 sm:w-10 items-center justify-center rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] text-[#0f2350] dark:text-slate-200 shrink-0 cursor-pointer"
             >
               {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
             </button>
@@ -142,9 +154,9 @@ export function PublicPageLayout({
           <nav
             id="mobile-public-nav"
             aria-label="Mobile navigation"
-            className="md:hidden border-t border-[#0f2350]/8 dark:border-white/8 bg-white/95 dark:bg-[#0b1326]/98 px-6 py-4"
+            className="lg:hidden border-t border-[#0f2350]/8 dark:border-white/8 bg-white/95 dark:bg-[#0b1326]/98 px-4 sm:px-6 py-4"
           >
-            <div className="flex flex-col gap-3 text-sm font-medium">
+            <div className="flex flex-col gap-2.5 text-sm font-medium">
               <PublicLink
                 screen="landing"
                 onNavigate={onNavigate}
@@ -177,6 +189,32 @@ export function PublicPageLayout({
                   </PublicLink>
                 );
               })}
+              <PublicLink
+                screen="faq"
+                onNavigate={onNavigate}
+                onAfterClick={() => setMobileMenuOpen(false)}
+                ariaCurrent={activeScreen === 'faq' ? 'page' : undefined}
+                className={`py-1.5 ${
+                  activeScreen === 'faq'
+                    ? 'text-[#2563eb] dark:text-[#93c5fd] font-semibold'
+                    : 'text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                FAQ
+              </PublicLink>
+              <PublicLink
+                screen="contact"
+                onNavigate={onNavigate}
+                onAfterClick={() => setMobileMenuOpen(false)}
+                ariaCurrent={activeScreen === 'contact' ? 'page' : undefined}
+                className={`py-1.5 ${
+                  activeScreen === 'contact'
+                    ? 'text-[#2563eb] dark:text-[#93c5fd] font-semibold'
+                    : 'text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                Contact &amp; Support
+              </PublicLink>
               <div className="pt-2 mt-1 border-t border-[#0f2350]/8 dark:border-white/8 flex items-center justify-between gap-3">
                 <button
                   type="button"
@@ -295,35 +333,35 @@ export function PublicPageLayout({
 
             <div className="md:col-span-2">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-[#0f2350] dark:text-slate-200 mb-3">
-                Get Started
+                Product
               </h2>
               <ul className="space-y-2.5 text-sm text-slate-600 dark:text-slate-400">
                 <li>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate(isAuthenticated ? 'new-meeting' : 'login')}
-                    className="hover:text-[#0f2350] dark:hover:text-white transition-colors cursor-pointer"
+                  <PublicLink
+                    screen="roadmap"
+                    onNavigate={onNavigate}
+                    className="hover:text-[#0f2350] dark:hover:text-white transition-colors"
                   >
-                    Start a Meeting
-                  </button>
+                    Product Roadmap
+                  </PublicLink>
                 </li>
                 <li>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate(isAuthenticated ? 'join-meeting' : 'login')}
-                    className="hover:text-[#0f2350] dark:hover:text-white transition-colors cursor-pointer"
+                  <PublicLink
+                    screen="feature-requests"
+                    onNavigate={onNavigate}
+                    className="hover:text-[#0f2350] dark:hover:text-white transition-colors"
                   >
-                    Join a Meeting
-                  </button>
+                    Feature Requests
+                  </PublicLink>
                 </li>
                 <li>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate(isAuthenticated ? 'schedule' : 'register')}
-                    className="hover:text-[#0f2350] dark:hover:text-white transition-colors cursor-pointer"
+                  <PublicLink
+                    screen="release-notes"
+                    onNavigate={onNavigate}
+                    className="hover:text-[#0f2350] dark:hover:text-white transition-colors"
                   >
-                    Schedule a Room
-                  </button>
+                    Release Notes
+                  </PublicLink>
                 </li>
                 <li>
                   <button
@@ -339,9 +377,18 @@ export function PublicPageLayout({
 
             <div className="md:col-span-3">
               <h2 className="text-xs font-semibold uppercase tracking-wider text-[#0f2350] dark:text-slate-200 mb-3">
-                Support &amp; Legal
+                Feedback &amp; Legal
               </h2>
               <ul className="space-y-2.5 text-sm text-slate-600 dark:text-slate-400">
+                <li>
+                  <PublicLink
+                    screen="feedback"
+                    onNavigate={onNavigate}
+                    className="hover:text-[#0f2350] dark:hover:text-white transition-colors"
+                  >
+                    Feedback Center
+                  </PublicLink>
+                </li>
                 <li>
                   <PublicLink
                     screen="contact"

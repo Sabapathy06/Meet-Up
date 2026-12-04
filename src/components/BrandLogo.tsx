@@ -72,7 +72,7 @@ export function ConnectMeetLogo({
           <span
             className={`font-display ${wordmarkClass} font-extrabold tracking-tight text-[#0f2350] dark:text-white`}
           >
-            Meet-Up
+            MeetUp
           </span>
           {showTagline && (
             <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 mt-0.5">

@@ -482,10 +482,10 @@ export function PreJoinLobbyScreen({
   const activeEffectLabel = getActiveEffectLabel(visualEffects);
 
   return (
-    <div className="min-h-screen meetup-canvas text-[#0f2350] dark:text-[#dae2fd] flex flex-col">
-      <header className="flex items-center justify-between px-6 py-4 border-b border-[#0f2350]/8 dark:border-white/8 bg-white/80 dark:bg-[#0b1326]/85 backdrop-blur-xl">
+    <div className="min-h-dvh meetup-canvas text-[#0f2350] dark:text-[#dae2fd] flex flex-col overflow-x-clip">
+      <header className="sticky top-0 z-30 flex items-center justify-between gap-2 px-3.5 sm:px-6 py-3.5 sm:py-4 border-b border-[#0f2350]/8 dark:border-white/8 bg-white/85 dark:bg-[#0b1326]/90 backdrop-blur-xl">
         <ConnectMeetLogo />
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3 shrink-0">
           <button
             type="button"
             onClick={toggleTheme}
@@ -504,18 +504,19 @@ export function PreJoinLobbyScreen({
               stopPreview();
               onBack();
             }}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-[#0f2350] dark:hover:text-white cursor-pointer"
+            className="min-h-[36px] inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-[#0f2350] dark:hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
           >
-            <ArrowLeft className="h-4 w-4" />
-            Back to workspace
+            <ArrowLeft className="h-4 w-4 shrink-0" />
+            <span className="hidden min-[380px]:inline">Back to workspace</span>
+            <span className="min-[380px]:hidden">Back</span>
           </button>
         </div>
       </header>
 
-      <main className="flex-1 mx-auto w-full max-w-6xl px-6 py-8 lg:py-10 flex items-center">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 w-full items-start">
+      <main className="flex-1 mx-auto w-full max-w-6xl px-3.5 sm:px-6 py-5 sm:py-8 lg:py-10 flex items-center">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 w-full items-start min-w-0">
           {/* Left: Live AI-Processed Video Preview & Controls */}
-          <div className="lg:col-span-7 space-y-4">
+          <div className="lg:col-span-7 space-y-4 min-w-0">
             <div className="relative aspect-video w-full overflow-hidden rounded-2xl border border-[#0f2350]/12 dark:border-white/10 bg-[#0f172a] shadow-lg shadow-[#0f2350]/12 dark:shadow-none">
               {hasLivePreviewVideo ? (
                 <video
@@ -555,9 +556,9 @@ export function PreJoinLobbyScreen({
               )}
 
               {/* Bottom Scrim & Live Mic Meter + Media Toggle Buttons */}
-              <div className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/80 via-black/35 to-transparent p-5 flex items-end justify-between gap-4">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <span className="rounded-full bg-slate-900/75 backdrop-blur-md px-3 py-1 text-xs font-medium text-white border border-white/10 truncate max-w-[180px]">
+              <div className="absolute inset-x-0 bottom-0 z-20 bg-gradient-to-t from-black/80 via-black/35 to-transparent p-3 sm:p-5 flex items-end justify-between gap-2 sm:gap-4">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="rounded-full bg-slate-900/75 backdrop-blur-md px-2.5 sm:px-3 py-1 text-xs font-medium text-white border border-white/10 truncate max-w-[130px] sm:max-w-[180px]">
                     {displayName || 'Participant'}
                   </span>
                   {micEnabled && (

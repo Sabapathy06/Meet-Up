@@ -4,11 +4,22 @@ import type {
   AdminEmailConfigStatus,
   AdminEmailLogsResponse,
   AdminEmailSendResult,
+  AdminFeedbackMetrics,
+  CreatorProfileData,
+  FeatureRequestCategory,
+  FeatureRequestRecord,
+  FeatureRequestStatus,
+  FeedbackCategory,
+  FeedbackStatus,
+  FeedbackSubmissionRecord,
   IntegrationsStatus,
   MeetingHistoryRecord,
   MeetingRecord,
   NotificationRecord,
   RecordingRecord,
+  ReleaseNoteRecord,
+  RoadmapItemRecord,
+  RoadmapStatus,
   ScheduledMeetingRecord,
   StructuredMeetingSummary,
   UserProfile,
@@ -54,10 +65,34 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
   };
 }
 
-async function requestJson<T>(url: string, options: RequestInit = {}, authenticated = true): Promise<T> {
-  const headers: Record<string, string> = authenticated
-    ? await getAuthHeaders()
-    : { 'Content-Type': 'application/json' };
+async function getOptionalAuthHeaders(): Promise<Record<string, string>> {
+  const user = auth.currentUser;
+  if (!user) {
+    return { 'Content-Type': 'application/json' };
+  }
+  try {
+    const token = await user.getIdToken();
+    cachedIdToken = token;
+    return {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    };
+  } catch {
+    return { 'Content-Type': 'application/json' };
+  }
+}
+
+async function requestJson<T>(
+  url: string,
+  options: RequestInit = {},
+  authMode: boolean | 'optional' = true
+): Promise<T> {
+  const headers: Record<string, string> =
+    authMode === true
+      ? await getAuthHeaders()
+      : authMode === 'optional'
+        ? await getOptionalAuthHeaders()
+        : { 'Content-Type': 'application/json' };
 
   const res = await fetch(url, {
     ...options,
@@ -701,4 +736,286 @@ export const api = {
       '/api/admin/email/dispatch-reminders',
       { method: 'POST' }
     ),
+
+  // -------------------------------------------------------------------------
+  // Feedback Center & Admin Feedback Management
+  // -------------------------------------------------------------------------
+  uploadFeedbackScreenshot: async (file: File): Promise<{ screenshotUrl: string }> => {
+    const headers: Record<string, string> = {
+      'Content-Type': file.type || 'image/png',
+    };
+    if (auth.currentUser) {
+      const token = await auth.currentUser.getIdToken().catch(() => null);
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+    const res = await fetch('/api/feedback/screenshot', {
+      method: 'POST',
+      headers,
+      body: file,
+    });
+    const data = (await res.json().catch(() => ({}))) as { screenshotUrl?: string; error?: string };
+    if (!res.ok || !data.screenshotUrl) {
+      throw new Error(data.error || `Screenshot upload failed (${res.status})`);
+    }
+    return { screenshotUrl: data.screenshotUrl };
+  },
+
+  submitProductFeedback: (body: {
+    category: FeedbackCategory;
+    title: string;
+    description: string;
+    rating?: number | null;
+    screenshotUrl?: string | null;
+    deviceInfo?: string | null;
+    isAnonymous?: boolean;
+  }) =>
+    requestJson<{
+      ok: boolean;
+      feedback: FeedbackSubmissionRecord;
+      emailConfirmationSent: boolean;
+    }>(
+      '/api/feedback',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+      'optional'
+    ),
+
+  getMyFeedback: () =>
+    requestJson<{ submissions: FeedbackSubmissionRecord[] }>('/api/feedback/mine'),
+
+  getAdminFeedback: (params?: {
+    category?: string;
+    status?: string;
+    search?: string;
+    sort?: string;
+  }) => {
+    const q = new URLSearchParams();
+    if (params?.category && params.category !== 'all') q.set('category', params.category);
+    if (params?.status && params.status !== 'all') q.set('status', params.status);
+    if (params?.search?.trim()) q.set('search', params.search.trim());
+    if (params?.sort) q.set('sort', params.sort);
+    const qs = q.toString();
+    return requestJson<{
+      metrics: AdminFeedbackMetrics;
+      submissions: FeedbackSubmissionRecord[];
+    }>(`/api/admin/feedback${qs ? `?${qs}` : ''}`);
+  },
+
+  updateAdminFeedback: (
+    id: string,
+    body: {
+      status?: FeedbackStatus;
+      isImportant?: boolean;
+      internalNotes?: string;
+      adminResponse?: string | null;
+      notifyUser?: boolean;
+    }
+  ) =>
+    requestJson<{
+      ok: boolean;
+      emailNotificationSent: boolean;
+      submission: FeedbackSubmissionRecord;
+    }>(`/api/admin/feedback/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
+  deleteAdminFeedback: (id: string) =>
+    requestJson<{ ok: boolean; id: string }>(`/api/admin/feedback/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  // -------------------------------------------------------------------------
+  // Community Feature Requests & Voting
+  // -------------------------------------------------------------------------
+  listFeatureRequests: (params?: {
+    status?: string;
+    category?: string;
+    sort?: 'popular' | 'recent';
+    search?: string;
+  }) => {
+    const q = new URLSearchParams();
+    if (params?.status && params.status !== 'all') q.set('status', params.status);
+    if (params?.category && params.category !== 'all') q.set('category', params.category);
+    if (params?.sort) q.set('sort', params.sort);
+    if (params?.search?.trim()) q.set('search', params.search.trim());
+    const qs = q.toString();
+    return requestJson<{ requests: FeatureRequestRecord[] }>(
+      `/api/feature-requests${qs ? `?${qs}` : ''}`,
+      {},
+      'optional'
+    );
+  },
+
+  createFeatureRequest: (body: {
+    title: string;
+    description: string;
+    category: FeatureRequestCategory;
+  }) =>
+    requestJson<{ request: FeatureRequestRecord }>('/api/feature-requests', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  toggleFeatureVote: (id: string) =>
+    requestJson<{ id: string; voteCount: number; hasVoted: boolean }>(
+      `/api/feature-requests/${encodeURIComponent(id)}/vote`,
+      { method: 'POST' }
+    ),
+
+  updateAdminFeatureRequest: (
+    id: string,
+    body: {
+      status?: FeatureRequestStatus;
+      category?: FeatureRequestCategory;
+      title?: string;
+      description?: string;
+      isFeatured?: boolean;
+    }
+  ) =>
+    requestJson<{ request: FeatureRequestRecord }>(
+      `/api/admin/feature-requests/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }
+    ),
+
+  deleteAdminFeatureRequest: (id: string) =>
+    requestJson<{ ok: boolean; id: string }>(
+      `/api/admin/feature-requests/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+
+  // -------------------------------------------------------------------------
+  // Product Roadmap
+  // -------------------------------------------------------------------------
+  listRoadmap: () => requestJson<{ items: RoadmapItemRecord[] }>('/api/roadmap', {}, 'optional'),
+
+  createRoadmapItem: (body: {
+    title: string;
+    description: string;
+    status: RoadmapStatus;
+    category: string;
+    targetTimeline?: string | null;
+    linkedFeatureRequestId?: string | null;
+    sortOrder?: number;
+  }) =>
+    requestJson<{ item: RoadmapItemRecord }>('/api/admin/roadmap', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  updateRoadmapItem: (
+    id: string,
+    body: Partial<{
+      title: string;
+      description: string;
+      status: RoadmapStatus;
+      category: string;
+      targetTimeline: string | null;
+      linkedFeatureRequestId: string | null;
+      sortOrder: number;
+    }>
+  ) =>
+    requestJson<{ item: RoadmapItemRecord }>(`/api/admin/roadmap/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
+  deleteRoadmapItem: (id: string) =>
+    requestJson<{ ok: boolean; id: string }>(`/api/admin/roadmap/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  // -------------------------------------------------------------------------
+  // Release Notes & Announcements
+  // -------------------------------------------------------------------------
+  listReleaseNotes: () =>
+    requestJson<{ releases: ReleaseNoteRecord[] }>('/api/release-notes', {}, false),
+
+  listAdminReleaseNotes: () =>
+    requestJson<{ releases: ReleaseNoteRecord[] }>('/api/admin/release-notes'),
+
+  createReleaseNote: (body: {
+    version: string;
+    title: string;
+    releaseDate: string;
+    summary: string;
+    newFeatures: string[];
+    improvements: string[];
+    bugFixes: string[];
+    announcements: string[];
+    isPublished?: boolean;
+  }) =>
+    requestJson<{ release: ReleaseNoteRecord }>('/api/admin/release-notes', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+
+  updateReleaseNote: (
+    id: string,
+    body: Partial<{
+      version: string;
+      title: string;
+      releaseDate: string;
+      summary: string;
+      newFeatures: string[];
+      improvements: string[];
+      bugFixes: string[];
+      announcements: string[];
+      isPublished: boolean;
+    }>
+  ) =>
+    requestJson<{ release: ReleaseNoteRecord }>(
+      `/api/admin/release-notes/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      }
+    ),
+
+  deleteReleaseNote: (id: string) =>
+    requestJson<{ ok: boolean; id: string }>(`/api/admin/release-notes/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  // -------------------------------------------------------------------------
+  // Configurable Meet the Creator Profile
+  // -------------------------------------------------------------------------
+  getCreatorProfile: () =>
+    requestJson<{ creator: CreatorProfileData }>('/api/creator-profile', {}, false),
+
+  updateCreatorProfile: (body: Partial<CreatorProfileData>) =>
+    requestJson<{ creator: CreatorProfileData }>('/api/admin/creator-profile', {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }),
+
+  uploadCreatorPhoto: async (
+    file: File
+  ): Promise<{ photoUrl: string; creator: CreatorProfileData }> => {
+    const user = auth.currentUser;
+    if (!user) throw new Error('Administrator sign-in required.');
+    const token = await user.getIdToken();
+    const res = await fetch('/api/admin/creator-profile/photo', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': file.type || 'image/jpeg',
+      },
+      body: file,
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      photoUrl?: string;
+      creator?: CreatorProfileData;
+      error?: string;
+    };
+    if (!res.ok || !data.photoUrl || !data.creator) {
+      throw new Error(data.error || `Failed to upload creator photo (${res.status})`);
+    }
+    return { photoUrl: data.photoUrl, creator: data.creator };
+  },
 };

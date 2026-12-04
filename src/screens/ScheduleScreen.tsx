@@ -298,11 +298,11 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
   const visibleSchedules = listFilter === 'upcoming' ? upcomingSchedules : pastSchedules;
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start min-w-0">
       {/* Schedule Form */}
       <form
         onSubmit={handleSubmit}
-        className="lg:col-span-6 rounded-2xl surface-card p-6 space-y-4"
+        className="lg:col-span-6 rounded-2xl surface-card p-4 sm:p-6 space-y-4 min-w-0"
       >
         <div className="flex items-center justify-between">
           <h2 className="font-display text-lg font-semibold text-[#0f2350] dark:text-white">
@@ -346,8 +346,8 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          <div>
+        <div className="grid grid-cols-1 min-[380px]:grid-cols-2 gap-3">
+          <div className="min-w-0">
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               Date
             </label>
@@ -356,10 +356,10 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
               required
               value={date}
               onChange={(e) => setDate(e.target.value)}
-              className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-3.5 py-2 text-sm text-[#0f2350] dark:text-white focus:border-[#2563eb] focus:outline-none"
+              className="w-full min-w-0 min-h-[42px] rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-3 py-2 text-sm text-[#0f2350] dark:text-white focus:border-[#2563eb] focus:outline-none"
             />
           </div>
-          <div>
+          <div className="min-w-0">
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               Start time
             </label>
@@ -368,7 +368,7 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
               required
               value={time}
               onChange={(e) => setTime(e.target.value)}
-              className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-3.5 py-2 text-sm text-[#0f2350] dark:text-white focus:border-[#2563eb] focus:outline-none"
+              className="w-full min-w-0 min-h-[42px] rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-[#f8fafd] dark:bg-[#0b1326]/70 px-3 py-2 text-sm text-[#0f2350] dark:text-white focus:border-[#2563eb] focus:outline-none"
             />
           </div>
         </div>
@@ -569,8 +569,8 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
       </form>
 
       {/* Scheduled List with Upcoming / Past Filter */}
-      <div className="lg:col-span-6 rounded-2xl surface-card overflow-hidden">
-        <div className="px-6 py-4 border-b border-[#0f2350]/8 dark:border-white/8 flex flex-wrap items-center justify-between gap-3">
+      <div className="lg:col-span-6 rounded-2xl surface-card overflow-hidden min-w-0">
+        <div className="px-4 sm:px-6 py-4 border-b border-[#0f2350]/8 dark:border-white/8 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
               Scheduled Meetings
@@ -579,7 +579,7 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
           <div
             role="tablist"
             aria-label="Filter scheduled meetings"
-            className="inline-flex items-center rounded-lg bg-[#edf2f9] dark:bg-[#0b1326] p-1 text-xs"
+            className="inline-flex max-w-full items-center overflow-x-auto rounded-lg bg-[#edf2f9] dark:bg-[#0b1326] p-1 text-xs"
           >
             <button
               type="button"
@@ -633,7 +633,7 @@ export function ScheduleScreen({ onEnterLobby }: ScheduleScreenProps) {
         ) : (
           <div className="divide-y divide-slate-100 dark:divide-white/6">
             {visibleSchedules.map((item) => (
-              <div key={item.id} className="p-5 space-y-3">
+              <div key={item.id} className="p-4 sm:p-5 space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <h4 className="font-display text-sm font-semibold text-[#0f2350] dark:text-white truncate">

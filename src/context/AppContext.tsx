@@ -44,6 +44,8 @@ interface AppContextValue {
   isAdmin: boolean;
   integrations: IntegrationsStatus | null;
   notifications: NotificationRecord[];
+  notificationsLoading: boolean;
+  notificationsError: string | null;
   theme: 'dark' | 'light';
   setTheme: (next: 'dark' | 'light') => void;
   toggleTheme: () => void;
@@ -76,6 +78,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [isAdmin, setIsAdmin] = useState(false);
   const [integrations, setIntegrations] = useState<IntegrationsStatus | null>(null);
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
+  const [notificationsLoading, setNotificationsLoading] = useState(false);
+  const [notificationsError, setNotificationsError] = useState<string | null>(null);
   const [theme, setThemeState] = useState<'dark' | 'light'>(() => {
     try {
       const saved = localStorage.getItem('meetup_theme');
@@ -217,6 +221,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   const refreshNotifications = useCallback(async () => {
     if (!auth.currentUser) return;
+    setNotificationsLoading(true);
+    setNotificationsError(null);
     try {
       const data = await api.listNotifications();
       const nextList = Array.isArray(data.notifications) ? data.notifications : [];
@@ -235,8 +241,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       nextList.forEach((n) => seenNotificationIdsRef.current.add(n.id));
       notificationsInitializedRef.current = true;
       setNotifications(nextList);
-    } catch {
-      // Handled gracefully
+    } catch (err) {
+      setNotificationsError(
+        err instanceof Error ? err.message : 'Unable to load notifications right now.'
+      );
+    } finally {
+      setNotificationsLoading(false);
     }
   }, [pushToast]);
 
@@ -282,6 +292,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         setSettings(null);
         setIsAdmin(false);
         setNotifications([]);
+        setNotificationsError(null);
+        setNotificationsLoading(false);
       }
       setAuthLoading(false);
     });
@@ -402,7 +414,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setSettings(null);
     setIsAdmin(false);
     setNotifications([]);
-    pushToast('Signed out of Meet-Up', 'info');
+    setNotificationsError(null);
+    setNotificationsLoading(false);
+    pushToast('Signed out of MeetUp', 'info');
   }, [pushToast]);
 
   return (
@@ -415,6 +429,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         isAdmin,
         integrations,
         notifications,
+        notificationsLoading,
+        notificationsError,
         theme,
         setTheme,
         toggleTheme,

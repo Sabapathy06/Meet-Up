@@ -88,6 +88,7 @@ import {
 } from './src/server/integrations.ts';
 import { getPublicScreenFromPath } from './src/seo/publicRoutes.ts';
 import { injectSeoIntoHtml } from './src/server/seoHtml.ts';
+import { registerProductHubRoutes } from './src/server/productHub.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
@@ -2745,7 +2746,7 @@ async function bootstrap() {
     } catch (error: unknown) {
       console.error('AI chat error:', error);
       res.status(500).json({
-        error: error instanceof Error ? error.message : 'Failed to get response from Meet-Up Assistant.',
+        error: error instanceof Error ? error.message : 'Failed to get response from MeetUp Assistant.',
       });
     }
   });
@@ -2906,6 +2907,9 @@ async function bootstrap() {
       });
     }
   });
+
+  // Feedback Center, Admin Feedback Management, Feature Requests & Voting, Roadmap, Release Notes, Creator Profile
+  registerProductHubRoutes(app);
 
   // Explicitly serve /robots.txt and /sitemap.xml with proper MIME types before SPA routing
   const resolveStaticRootFile = (filename: string): string | null => {

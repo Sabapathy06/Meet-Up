@@ -319,7 +319,7 @@ export function buildMeetingConfirmationTemplate(input: {
     detailsRows.push({ label: 'Agenda', value: cleanDescription });
   }
 
-  const subject = `Meeting Scheduled: ${cleanTitle}`;
+  const subject = `MeetUp Meeting Scheduled: ${cleanTitle}`;
   const html = renderMeetUpEmailLayout({
     preheader: `Your MeetUp session "${cleanTitle}" is scheduled for ${timeInfo.formatted}.`,
     badgeText: 'Confirmed',
@@ -333,7 +333,7 @@ export function buildMeetingConfirmationTemplate(input: {
   });
 
   const textLines = [
-    `Meeting Scheduled: ${cleanTitle}`,
+    `MeetUp Meeting Scheduled: ${cleanTitle}`,
     '',
     `Hi ${cleanHost}, your MeetUp session is confirmed.`,
     `Date & Time: ${timeInfo.formatted} (${input.durationMinutes} min)`,
@@ -364,9 +364,9 @@ export function buildMeetingReminderTemplate(input: {
   const safeJoinUrl = sanitizeHttpUrl(input.joinUrl);
   const timeInfo = formatDateTimeInTimezone(input.scheduledAt, input.timezone);
 
-  const subject = `Reminder: ${cleanTitle} starts in ~${input.minutesBefore} min`;
+  const subject = `MeetUp Reminder: ${cleanTitle} starts in ~${input.minutesBefore} min`;
   const html = renderMeetUpEmailLayout({
-    preheader: `"${cleanTitle}" starts soon (${timeInfo.formatted}).`,
+    preheader: `Your MeetUp session "${cleanTitle}" starts soon (${timeInfo.formatted}).`,
     badgeText: 'Meeting Reminder',
     badgeTone: 'amber',
     heading: `${cleanTitle} starts soon`,
@@ -385,7 +385,7 @@ export function buildMeetingReminderTemplate(input: {
   });
 
   const textLines = [
-    `Reminder: ${cleanTitle} starts soon`,
+    `MeetUp Reminder: ${cleanTitle} starts soon`,
     '',
     `Host: ${cleanHost}`,
     `Start Time: ${timeInfo.formatted} (${input.durationMinutes} min)`,
@@ -433,9 +433,9 @@ export function buildMeetingRescheduledTemplate(input: {
     detailsRows.push({ label: 'Agenda', value: input.description.trim().slice(0, 1000) });
   }
 
-  const subject = `Updated Schedule: ${cleanTitle}`;
+  const subject = `MeetUp Schedule Updated: ${cleanTitle}`;
   const html = renderMeetUpEmailLayout({
-    preheader: `${cleanHost} updated the schedule for "${cleanTitle}" to ${newTime.formatted}.`,
+    preheader: `${cleanHost} updated the MeetUp schedule for "${cleanTitle}" to ${newTime.formatted}.`,
     badgeText: 'Rescheduled',
     badgeTone: 'amber',
     heading: `Meeting updated: ${cleanTitle}`,
@@ -448,7 +448,7 @@ export function buildMeetingRescheduledTemplate(input: {
   });
 
   const textLines = [
-    `Updated Schedule: ${cleanTitle}`,
+    `MeetUp Schedule Updated: ${cleanTitle}`,
     '',
     `${cleanHost} updated the schedule for "${cleanTitle}".`,
     `Updated Time: ${newTime.formatted} (${input.durationMinutes} min)`,
@@ -475,9 +475,9 @@ export function buildMeetingCanceledTemplate(input: {
   const cleanCode = sanitizeHeaderText(input.meetingCode, 40);
   const timeInfo = formatDateTimeInTimezone(input.scheduledAt, input.timezone);
 
-  const subject = `Canceled: ${cleanTitle}`;
+  const subject = `MeetUp Meeting Canceled: ${cleanTitle}`;
   const html = renderMeetUpEmailLayout({
-    preheader: `${cleanHost} canceled "${cleanTitle}" originally scheduled for ${timeInfo.formatted}.`,
+    preheader: `${cleanHost} canceled the MeetUp session "${cleanTitle}" originally scheduled for ${timeInfo.formatted}.`,
     badgeText: 'Meeting Canceled',
     badgeTone: 'rose',
     heading: `Meeting canceled: ${cleanTitle}`,
@@ -494,7 +494,7 @@ export function buildMeetingCanceledTemplate(input: {
   });
 
   const textLines = [
-    `Canceled: ${cleanTitle}`,
+    `MeetUp Meeting Canceled: ${cleanTitle}`,
     '',
     `${cleanHost} canceled "${cleanTitle}".`,
     `Original Time: ${timeInfo.formatted} (${timeInfo.timezoneLabel})`,
@@ -549,6 +549,8 @@ export function buildAdminTestEmailTemplate(input: {
     input.testingDomain
       ? 'Note: Testing sender onboarding@resend.dev only sends to permitted Resend account recipients. A verified custom domain is required for production delivery.'
       : '',
+    '',
+    `MeetUp — ${MEETUP_SITE_URL}/`,
   ].filter(Boolean);
 
   return { subject, html, text: textLines.join('\n') };
@@ -591,7 +593,110 @@ export function buildContactInquiryTemplate(input: {
     `Reply Email: ${cleanEmail}`,
     '',
     cleanMessage,
+    '',
+    `MeetUp — ${MEETUP_SITE_URL}/`,
   ];
+
+  return { subject, html, text: textLines.join('\n') };
+}
+
+export function buildFeedbackReceivedTemplate(input: {
+  referenceId: string;
+  userName: string;
+  categoryLabel: string;
+  title: string;
+  feedbackUrl?: string;
+}): RenderedEmailTemplate {
+  const cleanRef = sanitizeHeaderText(input.referenceId, 40);
+  const cleanName = sanitizeHeaderText(input.userName, 80) || 'there';
+  const cleanCategory = sanitizeHeaderText(input.categoryLabel, 60) || 'General Feedback';
+  const cleanTitle = sanitizeHeaderText(input.title, 140) || 'Your MeetUp Feedback';
+  const safeUrl =
+    (input.feedbackUrl ? sanitizeHttpUrl(input.feedbackUrl) : null) ||
+    `${MEETUP_SITE_URL}/feedback`;
+
+  const subject = `MeetUp Feedback Received (${cleanRef}): ${cleanTitle}`;
+  const html = renderMeetUpEmailLayout({
+    preheader: `Thanks for sharing feedback with MeetUp. Reference ID: ${cleanRef}.`,
+    badgeText: 'Feedback Received',
+    badgeTone: 'emerald',
+    heading: 'Thank you for your feedback',
+    introHtml: `<p style="margin: 0;">Hi ${escapeHtml(cleanName)}, we received your submission in the <strong>MeetUp Feedback Center</strong>. Our team reviews every report and suggestion carefully.</p>`,
+    detailsRows: [
+      { label: 'Reference ID', value: cleanRef, monospace: true },
+      { label: 'Category', value: cleanCategory },
+      { label: 'Subject', value: cleanTitle },
+      { label: 'Current Status', value: 'Submitted' },
+    ],
+    ctaLabel: 'Open Feedback Center',
+    ctaUrl: safeUrl,
+    footerReason: 'You received this confirmation because you submitted feedback on MeetUp.',
+  });
+
+  const textLines = [
+    `MeetUp Feedback Received (${cleanRef})`,
+    '',
+    `Hi ${cleanName},`,
+    'Thank you for sharing feedback with MeetUp.',
+    `Reference ID: ${cleanRef}`,
+    `Category: ${cleanCategory}`,
+    `Subject: ${cleanTitle}`,
+    'Status: Submitted',
+    safeUrl ? `View Feedback Center: ${safeUrl}` : '',
+    '',
+    `MeetUp — ${MEETUP_SITE_URL}/`,
+  ].filter(Boolean);
+
+  return { subject, html, text: textLines.join('\n') };
+}
+
+export function buildFeedbackStatusUpdateTemplate(input: {
+  referenceId: string;
+  userName: string;
+  title: string;
+  statusLabel: string;
+  adminResponse?: string | null;
+  feedbackUrl?: string;
+}): RenderedEmailTemplate {
+  const cleanRef = sanitizeHeaderText(input.referenceId, 40);
+  const cleanName = sanitizeHeaderText(input.userName, 80) || 'there';
+  const cleanTitle = sanitizeHeaderText(input.title, 140) || 'Your MeetUp Feedback';
+  const cleanStatus = sanitizeHeaderText(input.statusLabel, 40) || 'Under Review';
+  const cleanReply = input.adminResponse?.trim().slice(0, 1500) || '';
+  const safeUrl =
+    (input.feedbackUrl ? sanitizeHttpUrl(input.feedbackUrl) : null) ||
+    `${MEETUP_SITE_URL}/feedback`;
+
+  const subject = `MeetUp Feedback Update (${cleanRef}): ${cleanStatus}`;
+  const html = renderMeetUpEmailLayout({
+    preheader: `Your MeetUp feedback (${cleanRef}) status is now ${cleanStatus}.`,
+    badgeText: cleanStatus,
+    badgeTone: cleanStatus === 'Resolved' ? 'emerald' : 'blue',
+    heading: `Update on your feedback (${cleanRef})`,
+    introHtml: `<p style="margin: 0;">Hi ${escapeHtml(cleanName)}, there is an update on your submission to the <strong>MeetUp Feedback Center</strong>.</p>`,
+    detailsRows: [
+      { label: 'Reference ID', value: cleanRef, monospace: true },
+      { label: 'Subject', value: cleanTitle },
+      { label: 'Updated Status', value: cleanStatus },
+    ],
+    bodyNoteHtml: cleanReply
+      ? `<div style="padding: 14px 16px; border-radius: 10px; background: #f8fafc; border: 1px solid #e2e8f0; white-space: pre-wrap; color: #0f172a;"><strong>MeetUp Team Response:</strong><br/>${escapeHtml(cleanReply)}</div>`
+      : undefined,
+    ctaLabel: 'View in MeetUp',
+    ctaUrl: safeUrl,
+    footerReason: 'You received this update because you submitted feedback on MeetUp.',
+  });
+
+  const textLines = [
+    `MeetUp Feedback Update (${cleanRef})`,
+    '',
+    `Hi ${cleanName},`,
+    `Your MeetUp feedback "${cleanTitle}" is now marked as: ${cleanStatus}.`,
+    cleanReply ? `\nMeetUp Team Response:\n${cleanReply}` : '',
+    safeUrl ? `\nView in MeetUp: ${safeUrl}` : '',
+    '',
+    `MeetUp — ${MEETUP_SITE_URL}/`,
+  ].filter(Boolean);
 
   return { subject, html, text: textLines.join('\n') };
 }
