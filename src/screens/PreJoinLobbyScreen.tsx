@@ -30,7 +30,7 @@ import {
   detachVideoElement,
   enumerateMediaDevices,
   getLiveVideoTracks,
-  isDisplayMediaSupported,
+  getScreenShareCapabilities,
   type MediaDevicesSnapshot,
 } from '../lib/mediaEngine';
 import {
@@ -406,11 +406,13 @@ export function PreJoinLobbyScreen({
       return;
     }
 
-    if (startWithScreenShare && !isDisplayMediaSupported()) {
+    const screenCaps = getScreenShareCapabilities();
+    if (startWithScreenShare && !screenCaps.canCaptureScreen) {
       pushToast(
-        'Mobile presentation available inside the call',
+        'Browser screen sharing unavailable',
         'info',
-        'Join the room first, then tap Present to share slides, photos, or your rear camera.'
+        screenCaps.unsupportedReason ||
+          'Join the call to view shared screens or use a browser that supports getDisplayMedia.'
       );
       startWithScreenShare = false;
     }
@@ -456,8 +458,11 @@ export function PreJoinLobbyScreen({
 
     let capturedScreen: MediaStream | null = null;
     if (startWithScreenShare) {
-      // Acquire screen video + audio directly inside the click event to preserve browser user gesture
-      const { stream, hasAudio, error, cancelled } = await acquireScreenShareStream('slides');
+      // Acquire screen video + optional audio directly inside the click event to preserve browser user gesture
+      const { stream, hasAudio, error, cancelled, audioUnsupportedNote } =
+        await acquireScreenShareStream('slides', {
+          includeAudio: screenCaps.supportsAudioCapture,
+        });
       if (cancelled) {
         return;
       }
@@ -465,12 +470,8 @@ export function PreJoinLobbyScreen({
         pushToast('Unable to present screen', 'error', error || 'Screen capture could not start.');
         return;
       }
-      if (!hasAudio) {
-        pushToast(
-          'Screen audio unavailable',
-          'info',
-          'Select a browser tab and enable "Share tab audio" to share video sound.'
-        );
+      if (!hasAudio && audioUnsupportedNote) {
+        pushToast('Presenting screen (video only)', 'info', audioUnsupportedNote);
       }
       capturedScreen = stream;
     }

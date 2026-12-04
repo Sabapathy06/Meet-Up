@@ -26,11 +26,49 @@ export interface MediaDevicesSnapshot {
   speakers: MediaDeviceInfo[];
 }
 
+export type ScreenSharePlatform =
+  | 'android'
+  | 'ios'
+  | 'ipados'
+  | 'windows'
+  | 'macos'
+  | 'linux'
+  | 'unknown';
+
+export type ScreenShareFormFactor = 'phone' | 'tablet' | 'desktop';
+
+export type ScreenShareBrowser =
+  | 'chrome'
+  | 'edge'
+  | 'firefox'
+  | 'safari'
+  | 'samsung'
+  | 'opera'
+  | 'webview'
+  | 'other';
+
+export interface ScreenShareCapabilities {
+  platform: ScreenSharePlatform;
+  formFactor: ScreenShareFormFactor;
+  browser: ScreenShareBrowser;
+  isMobile: boolean;
+  isSecureContext: boolean;
+  isEmbeddedFrame: boolean;
+  hasGetDisplayMedia: boolean;
+  canCaptureScreen: boolean;
+  supportsAudioCapture: boolean;
+  audioGuidance: string;
+  platformLabel: string;
+  unsupportedReason: string | null;
+  guidance: string[];
+}
+
 export interface ScreenShareCaptureResult {
   stream: MediaStream | null;
   hasAudio: boolean;
   error: string | null;
   cancelled: boolean;
+  audioUnsupportedNote?: string | null;
 }
 
 export interface PublishedScreenShareHandle {
@@ -223,7 +261,33 @@ export async function applyCameraQualityConstraints(
   }
 }
 
-function getScreenVideoConstraints(mode: PresenterMode, degraded = false): MediaTrackConstraints {
+function isPortraitViewport(): boolean {
+  if (typeof window === 'undefined') return false;
+  const sw = window.screen?.width || window.innerWidth || 0;
+  const sh = window.screen?.height || window.innerHeight || 0;
+  return sh > sw;
+}
+
+function getScreenVideoConstraints(
+  mode: PresenterMode,
+  degraded = false,
+  mobile = isMobileBrowser()
+): MediaTrackConstraints {
+  if (mobile) {
+    // Respect natural portrait or landscape mobile screen geometry so portrait phones are never clipped or overconstrained
+    const portrait = isPortraitViewport();
+    const longEdge = degraded ? (mode === 'video' ? 960 : 1080) : mode === 'video' ? 1280 : 1440;
+    const shortEdge = degraded ? (mode === 'video' ? 540 : 608) : mode === 'video' ? 720 : 810;
+    const maxFps = degraded ? (mode === 'video' ? 15 : 8) : mode === 'video' ? 24 : 15;
+    const idealFps = degraded ? (mode === 'video' ? 12 : 6) : mode === 'video' ? 20 : 12;
+
+    return {
+      width: portrait ? { ideal: shortEdge, max: 1440 } : { ideal: longEdge, max: 1920 },
+      height: portrait ? { ideal: longEdge, max: 2560 } : { ideal: shortEdge, max: 1440 },
+      frameRate: { ideal: idealFps, max: maxFps },
+    };
+  }
+
   if (degraded) {
     return mode === 'video'
       ? {
@@ -262,18 +326,211 @@ export function applyTrackContentHint(videoTrack: MediaStreamTrack | undefined, 
   }
 }
 
-export function isDisplayMediaSupported(): boolean {
-  return (
-    typeof navigator !== 'undefined' &&
-    Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function')
-  );
-}
-
 export function isMobileBrowser(): boolean {
   if (typeof navigator === 'undefined') return false;
-  return /Android|iPhone|iPad|iPod|Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i.test(
-    navigator.userAgent || ''
+  const ua = navigator.userAgent || '';
+  if (/Android|iPhone|iPad|iPod|Mobile|webOS|BlackBerry|IEMobile|Opera Mini/i.test(ua)) {
+    return true;
+  }
+  // iPadOS 13+ requests desktop Safari UA ("Macintosh") with multi-touch support
+  if (/Macintosh/i.test(ua) && (navigator.maxTouchPoints || 0) > 1) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * Accurately detects real OS, form factor, browser engine, HTTPS security context,
+ * and native getDisplayMedia + screen audio capability.
+ */
+export function getScreenShareCapabilities(): ScreenShareCapabilities {
+  if (typeof navigator === 'undefined' || typeof window === 'undefined') {
+    return {
+      platform: 'unknown',
+      formFactor: 'desktop',
+      browser: 'other',
+      isMobile: false,
+      isSecureContext: false,
+      isEmbeddedFrame: false,
+      hasGetDisplayMedia: false,
+      canCaptureScreen: false,
+      supportsAudioCapture: false,
+      audioGuidance: 'Screen audio requires a supported desktop or Android browser.',
+      platformLabel: 'Browser',
+      unsupportedReason: 'Screen sharing is only available inside an active browser session.',
+      guidance: ['Open MeetUp in a modern browser over HTTPS to present your screen.'],
+    };
+  }
+
+  const ua = navigator.userAgent || '';
+  const maxTouchPoints = navigator.maxTouchPoints || 0;
+  const isIpadDesktopUa = /Macintosh/i.test(ua) && maxTouchPoints > 1;
+  const isIpad = /iPad/i.test(ua) || isIpadDesktopUa;
+  const isIphoneOrIpod = /iPhone|iPod/i.test(ua);
+  const isAndroid = /Android/i.test(ua);
+  const isWindows = /Windows/i.test(ua);
+  const isMac = /Macintosh|Mac OS X/i.test(ua) && !isIpad;
+  const isLinux = /Linux/i.test(ua) && !isAndroid;
+
+  const platform: ScreenSharePlatform = isAndroid
+    ? 'android'
+    : isIpad
+      ? 'ipados'
+      : isIphoneOrIpod
+        ? 'ios'
+        : isWindows
+          ? 'windows'
+          : isMac
+            ? 'macos'
+            : isLinux
+              ? 'linux'
+              : 'unknown';
+
+  const isTabletAndroid = isAndroid && !/Mobile/i.test(ua);
+  const formFactor: ScreenShareFormFactor =
+    isIpad || isTabletAndroid
+      ? 'tablet'
+      : isAndroid || isIphoneOrIpod || /Mobile/i.test(ua)
+        ? 'phone'
+        : 'desktop';
+
+  const isMobile = formFactor !== 'desktop';
+
+  // Detect browser / in-app WebView accurately
+  const isInAppWebView =
+    /\bwv\b|; wv\)|FBAN|FBAV|Instagram|Line\/|MicroMessenger|Twitter|Snapchat/i.test(ua) ||
+    ((isIphoneOrIpod || isIpad) && !/Safari/i.test(ua) && /AppleWebKit/i.test(ua));
+  const browser: ScreenShareBrowser = isInAppWebView
+    ? 'webview'
+    : /SamsungBrowser/i.test(ua)
+      ? 'samsung'
+      : /EdgA|EdgiOS|Edg\//i.test(ua)
+        ? 'edge'
+        : /OPR|Opera/i.test(ua)
+          ? 'opera'
+          : /Firefox|FxiOS/i.test(ua)
+            ? 'firefox'
+            : /Chrome|CriOS/i.test(ua)
+              ? 'chrome'
+              : /Safari/i.test(ua)
+                ? 'safari'
+                : 'other';
+
+  const isSecureContext = Boolean(
+    window.isSecureContext ||
+      window.location.protocol === 'https:' ||
+      window.location.hostname === 'localhost' ||
+      window.location.hostname === '127.0.0.1'
   );
+
+  let isEmbeddedFrame = false;
+  try {
+    isEmbeddedFrame = window.self !== window.top;
+  } catch {
+    isEmbeddedFrame = true;
+  }
+
+  const hasGetDisplayMedia = Boolean(
+    navigator.mediaDevices && typeof navigator.mediaDevices.getDisplayMedia === 'function'
+  );
+
+  const canCaptureScreen = isSecureContext && hasGetDisplayMedia;
+
+  // Audio capture during screen sharing varies significantly across OS & browsers
+  const supportsAudioCapture =
+    canCaptureScreen &&
+    ((!isMobile && (browser === 'chrome' || browser === 'edge' || browser === 'opera')) ||
+      (platform === 'android' && (browser === 'chrome' || browser === 'edge')));
+
+  const platformLabel =
+    platform === 'android'
+      ? formFactor === 'tablet'
+        ? 'Android Tablet'
+        : 'Android Phone'
+      : platform === 'ios'
+        ? 'iPhone (iOS)'
+        : platform === 'ipados'
+          ? 'iPad (iPadOS)'
+          : platform === 'windows'
+            ? 'Windows Desktop'
+            : platform === 'macos'
+              ? 'macOS Desktop'
+              : platform === 'linux'
+                ? 'Linux Desktop'
+                : 'Browser';
+
+  const audioGuidance =
+    platform === 'android'
+      ? 'Android mobile browsers may only share screen video without system audio depending on your Android version. Your microphone stays active independently.'
+      : browser === 'safari' || browser === 'firefox'
+        ? 'This browser shares screen video only. System/tab audio capture is not supported here, while your microphone continues working normally.'
+        : 'Select a browser tab or screen and enable "Share audio" in the browser picker to include presentation sound.';
+
+  let unsupportedReason: string | null = null;
+  const guidance: string[] = [];
+
+  if (!isSecureContext) {
+    unsupportedReason =
+      'Screen sharing requires a secure HTTPS connection. This meeting is currently loaded over an insecure connection.';
+    guidance.push('Open MeetUp using its HTTPS URL and rejoin the meeting.');
+  } else if (!hasGetDisplayMedia) {
+    if (platform === 'ios' || platform === 'ipados') {
+      unsupportedReason = `${platformLabel} web browsers (including Safari, Chrome, and Edge on iOS/iPadOS) do not expose the browser screen-capture API (getDisplayMedia) needed to share your phone or iPad screen.`;
+      guidance.push(
+        'Full-device iPhone/iPad screen broadcasting requires a native iOS MeetUp app built with Apple ReplayKit Broadcast Upload Extension.'
+      );
+      guidance.push(
+        'To share a live screen right now, join this MeetUp room from a Windows/Mac desktop browser or a supported Android Chrome browser.'
+      );
+      guidance.push(
+        'All other meeting features (camera, microphone, chat, polls, whiteboard, and viewing shared screens) work normally on your device.'
+      );
+    } else if (platform === 'android') {
+      if (browser === 'webview') {
+        unsupportedReason =
+          'This in-app browser does not support Android screen capture (getDisplayMedia).';
+        guidance.push('Tap the menu icon and choose "Open in Chrome" to join MeetUp directly.');
+        guidance.push(
+          'Screen sharing on Android web requires a modern Chromium browser (Chrome 114+ or Microsoft Edge) or a native Android app using MediaProjection.'
+        );
+      } else {
+        unsupportedReason =
+          'Your current Android browser does not expose the browser screen-capture API (getDisplayMedia).';
+        guidance.push(
+          'Update Google Chrome or Microsoft Edge for Android to the latest version and rejoin MeetUp over HTTPS.'
+        );
+        guidance.push(
+          'Note: Some Android browser builds restrict full-device screen sharing in web tabs; full-device capture across all Android devices requires a native MeetUp Android app using MediaProjection.'
+        );
+      }
+    } else {
+      unsupportedReason =
+        'Your current browser does not support screen capture (navigator.mediaDevices.getDisplayMedia).';
+      guidance.push(
+        'Use the latest version of Chrome, Edge, Firefox, or desktop Safari over HTTPS to present your screen.'
+      );
+    }
+  }
+
+  return {
+    platform,
+    formFactor,
+    browser,
+    isMobile,
+    isSecureContext,
+    isEmbeddedFrame,
+    hasGetDisplayMedia,
+    canCaptureScreen,
+    supportsAudioCapture,
+    audioGuidance,
+    platformLabel,
+    unsupportedReason,
+    guidance,
+  };
+}
+
+export function isDisplayMediaSupported(): boolean {
+  return getScreenShareCapabilities().canCaptureScreen;
 }
 
 /**
@@ -443,62 +700,99 @@ export class ImageDeckPresenter {
 }
 
 /**
- * Capture screen video AND tab/system audio via getDisplayMedia without re-requesting microphone permission.
- * Chrome/Edge expose tab audio when the user selects a browser tab and keeps "Share tab audio" enabled.
+ * Capture screen video (and optional tab/system audio where supported) via getDisplayMedia
+ * without disturbing the participant's active microphone or camera tracks.
+ * Tailors capture constraints for mobile phones/tablets vs desktop browsers and falls back
+ * cleanly to video-only when device audio capture is unsupported by the OS/browser.
  */
 export async function acquireScreenShareStream(
   mode: PresenterMode = 'slides',
   options?: { includeAudio?: boolean }
 ): Promise<ScreenShareCaptureResult> {
-  if (!isDisplayMediaSupported()) {
+  const caps = getScreenShareCapabilities();
+  if (!caps.canCaptureScreen) {
     return {
       stream: null,
       hasAudio: false,
-      error: isMobileBrowser()
-        ? 'Mobile browsers do not support raw screen capture. Use Share Slides/Photos or Share Rear Camera instead.'
-        : 'Screen sharing is not supported in this browser or requires HTTPS.',
+      error:
+        caps.unsupportedReason ||
+        'Screen sharing is not supported in this browser or requires HTTPS.',
       cancelled: false,
     };
   }
 
-  const includeAudio = options?.includeAudio !== false;
-  const videoConstraints = getScreenVideoConstraints(mode, false);
-  const extendedOptions: DisplayMediaStreamOptions & Record<string, unknown> = {
-    video: videoConstraints,
-    // Disable speech-only processing on tab/system audio so shared videos stay crisp and stereo
-    audio: includeAudio
-      ? {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-        }
-      : false,
-    systemAudio: includeAudio ? 'include' : 'exclude',
-    selfBrowserSurface: 'exclude',
-    surfaceSwitching: 'include',
-  };
+  const requestedAudio = options?.includeAudio !== false;
+  const includeAudio = requestedAudio && caps.supportsAudioCapture;
+  const videoConstraints = getScreenVideoConstraints(mode, false, caps.isMobile);
+
+  // Mobile browsers reject desktop-only Chromium hints; pass clean mobile constraints first
+  const primaryOptions: DisplayMediaStreamOptions & Record<string, unknown> = caps.isMobile
+    ? {
+        video: videoConstraints,
+        audio: includeAudio,
+      }
+    : {
+        video: videoConstraints,
+        // Disable speech-only processing on tab/system audio so shared videos stay crisp and stereo
+        audio: includeAudio
+          ? {
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false,
+            }
+          : false,
+        systemAudio: includeAudio ? 'include' : 'exclude',
+        selfBrowserSurface: 'exclude',
+        surfaceSwitching: 'include',
+      };
 
   let stream: MediaStream;
+  let fellBackToVideoOnly = false;
   try {
-    stream = await navigator.mediaDevices.getDisplayMedia(extendedOptions);
+    stream = await navigator.mediaDevices.getDisplayMedia(primaryOptions);
   } catch (firstErr: unknown) {
     const firstName = (firstErr as { name?: string })?.name || '';
-    // If browser rejects Chromium-specific hints or audio constraints, retry with standard constraints
-    if (firstName === 'TypeError' || firstName === 'OverconstrainedError') {
+    // Retry with simpler constraints when browser rejects Chromium hints, resolution bounds, or audio capture
+    if (
+      firstName === 'TypeError' ||
+      firstName === 'OverconstrainedError' ||
+      firstName === 'NotSupportedError' ||
+      firstName === 'NotFoundError'
+    ) {
       try {
         stream = await navigator.mediaDevices.getDisplayMedia({
           video: true,
           audio: includeAudio,
         });
-      } catch (retryErr: unknown) {
-        return classifyDisplayMediaError(retryErr);
+      } catch (secondErr: unknown) {
+        const secondName = (secondErr as { name?: string })?.name || '';
+        // If audio capture itself caused the failure, retry with video-only so screen sharing still works
+        if (
+          includeAudio &&
+          (secondName === 'TypeError' ||
+            secondName === 'NotSupportedError' ||
+            secondName === 'NotFoundError' ||
+            secondName === 'OverconstrainedError')
+        ) {
+          try {
+            stream = await navigator.mediaDevices.getDisplayMedia({
+              video: true,
+              audio: false,
+            });
+            fellBackToVideoOnly = true;
+          } catch (thirdErr: unknown) {
+            return classifyDisplayMediaError(thirdErr, caps);
+          }
+        } else {
+          return classifyDisplayMediaError(secondErr, caps);
+        }
       }
     } else {
-      return classifyDisplayMediaError(firstErr);
+      return classifyDisplayMediaError(firstErr, caps);
     }
   }
 
-  if (!includeAudio) {
+  if (!requestedAudio || fellBackToVideoOnly) {
     stream.getAudioTracks().forEach((t) => {
       try {
         t.stop();
@@ -510,9 +804,33 @@ export async function acquireScreenShareStream(
   }
 
   const videoTrack = stream.getVideoTracks()[0];
+  if (!videoTrack || videoTrack.readyState !== 'live') {
+    stream.getTracks().forEach((t) => t.stop());
+    return {
+      stream: null,
+      hasAudio: false,
+      error: 'No active screen video track was returned by your browser.',
+      cancelled: false,
+    };
+  }
+
   applyTrackContentHint(videoTrack, mode);
-  const hasAudio = includeAudio && stream.getAudioTracks().some((t) => t.readyState === 'live');
-  return { stream, hasAudio, error: null, cancelled: false };
+  const hasAudio =
+    requestedAudio && !fellBackToVideoOnly && stream.getAudioTracks().some((t) => t.readyState === 'live');
+  const audioUnsupportedNote =
+    requestedAudio && !hasAudio
+      ? caps.isMobile || !caps.supportsAudioCapture || fellBackToVideoOnly
+        ? caps.audioGuidance
+        : 'No presentation audio track was shared. Re-share a browser tab with "Share audio" enabled if you want viewers to hear media sound.'
+      : null;
+
+  return {
+    stream,
+    hasAudio,
+    error: null,
+    cancelled: false,
+    audioUnsupportedNote,
+  };
 }
 
 /**
@@ -552,7 +870,10 @@ export async function setScreenShareAudioMuted(
   return changed;
 }
 
-function classifyDisplayMediaError(err: unknown): ScreenShareCaptureResult {
+function classifyDisplayMediaError(
+  err: unknown,
+  caps: ScreenShareCapabilities = getScreenShareCapabilities()
+): ScreenShareCaptureResult {
   const domErr = err as { name?: string; message?: string };
   const name = domErr?.name || '';
   const msg = (domErr?.message || '').toLowerCase();
@@ -567,7 +888,7 @@ function classifyDisplayMediaError(err: unknown): ScreenShareCaptureResult {
       stream: null,
       hasAudio: false,
       error:
-        'Screen capture is blocked by the embedded preview frame. Open Meet-Up in a standalone browser tab to present your screen.',
+        'Screen capture is blocked by the embedded preview frame. Open MeetUp in a standalone browser tab to present your screen.',
       cancelled: false,
     };
   }
@@ -575,7 +896,10 @@ function classifyDisplayMediaError(err: unknown): ScreenShareCaptureResult {
   if (
     name === 'AbortError' ||
     (name === 'NotAllowedError' &&
-      (msg.includes('cancel') || msg.includes('denied by user') || msg.includes('permission denied')))
+      (msg.includes('cancel') ||
+        msg.includes('denied by user') ||
+        msg.includes('permission denied') ||
+        msg.includes('dismiss')))
   ) {
     return { stream: null, hasAudio: false, error: null, cancelled: true };
   }
@@ -584,8 +908,20 @@ function classifyDisplayMediaError(err: unknown): ScreenShareCaptureResult {
     return {
       stream: null,
       hasAudio: false,
+      error: caps.isMobile
+        ? 'Screen-sharing permission was denied or blocked on your device. Approve the system screen-capture prompt or open MeetUp in a standalone browser tab.'
+        : 'Screen sharing permission was blocked. Allow screen capture in your browser settings or open MeetUp in a standalone tab.',
+      cancelled: false,
+    };
+  }
+
+  if (name === 'NotSupportedError' || name === 'TypeError') {
+    return {
+      stream: null,
+      hasAudio: false,
       error:
-        'Screen sharing permission was blocked. Allow screen capture in your browser settings or open Meet-Up in a standalone tab.',
+        caps.unsupportedReason ||
+        'This browser does not support screen capture on your current device.',
       cancelled: false,
     };
   }
@@ -594,8 +930,9 @@ function classifyDisplayMediaError(err: unknown): ScreenShareCaptureResult {
     return {
       stream: null,
       hasAudio: false,
-      error:
-        'Your operating system prevented capturing this screen. Check system Screen Recording permissions and try again.',
+      error: caps.isMobile
+        ? 'Your mobile operating system could not capture the screen. Ensure no other screen recorder is active and try again.'
+        : 'Your operating system prevented capturing this screen. Check system Screen Recording permissions and try again.',
       cancelled: false,
     };
   }
@@ -608,7 +945,40 @@ function classifyDisplayMediaError(err: unknown): ScreenShareCaptureResult {
   };
 }
 
-function buildScreenSharePublishOptions(mode: PresenterMode, degraded = false): TrackPublishOptions {
+function buildScreenSharePublishOptions(
+  mode: PresenterMode,
+  degraded = false,
+  mobile = isMobileBrowser()
+): TrackPublishOptions {
+  if (mobile) {
+    // Mobile-optimized bitrate, framerate, and simulcast layers for smooth cellular/Wi-Fi sharing
+    if (degraded) {
+      return {
+        source: Track.Source.ScreenShare,
+        stream: 'screen_share',
+        simulcast: true,
+        screenShareEncoding:
+          mode === 'video'
+            ? { maxBitrate: 650_000, maxFramerate: 12, priority: 'low' }
+            : { maxBitrate: 480_000, maxFramerate: 6, priority: 'low' },
+        screenShareSimulcastLayers: [ScreenSharePresets.h360fps15],
+        degradationPreference: mode === 'video' ? 'maintain-framerate' : 'maintain-resolution',
+      };
+    }
+
+    return {
+      source: Track.Source.ScreenShare,
+      stream: 'screen_share',
+      simulcast: true,
+      screenShareEncoding:
+        mode === 'video'
+          ? { maxBitrate: 1_250_000, maxFramerate: 20, priority: 'medium' }
+          : { maxBitrate: 900_000, maxFramerate: 12, priority: 'medium' },
+      screenShareSimulcastLayers: [ScreenSharePresets.h360fps15, ScreenSharePresets.h720fps15],
+      degradationPreference: mode === 'video' ? 'maintain-framerate' : 'maintain-resolution',
+    };
+  }
+
   if (degraded) {
     return {
       source: Track.Source.ScreenShare,
@@ -641,7 +1011,8 @@ function buildScreenSharePublishOptions(mode: PresenterMode, degraded = false): 
 
 /**
  * Publishes screen-share video AND screen-share audio as two independent LiveKit tracks
- * (Track.Source.ScreenShare and Track.Source.ScreenShareAudio) so microphone audio remains untouched.
+ * (Track.Source.ScreenShare and Track.Source.ScreenShareAudio) so microphone and camera remain untouched.
+ * Automatically unpublishes any existing screen-share track first to guarantee zero duplicate tracks.
  */
 export async function publishLiveKitScreenShare(
   room: Room,
@@ -649,6 +1020,10 @@ export async function publishLiveKitScreenShare(
   mode: PresenterMode = 'slides',
   degraded = false
 ): Promise<PublishedScreenShareHandle> {
+  // Prevent duplicate screen-share tracks from the same participant
+  await unpublishLiveKitScreenShare(room, null);
+
+  const mobile = isMobileBrowser();
   const videoTrack = stream.getVideoTracks()[0] || null;
   const audioTrack = stream.getAudioTracks().find((t) => t.readyState === 'live') || null;
 
@@ -656,7 +1031,7 @@ export async function publishLiveKitScreenShare(
     applyTrackContentHint(videoTrack, mode);
     await room.localParticipant.publishTrack(
       videoTrack,
-      buildScreenSharePublishOptions(mode, degraded)
+      buildScreenSharePublishOptions(mode, degraded, mobile)
     );
   }
 
@@ -690,11 +1065,12 @@ export async function applyScreenShareMode(
   mode: PresenterMode,
   degraded = false
 ): Promise<void> {
+  const mobile = isMobileBrowser();
   const videoTrack = stream?.getVideoTracks()[0];
   if (videoTrack && videoTrack.readyState === 'live') {
     applyTrackContentHint(videoTrack, mode);
     try {
-      await videoTrack.applyConstraints(getScreenVideoConstraints(mode, degraded));
+      await videoTrack.applyConstraints(getScreenVideoConstraints(mode, degraded, mobile));
     } catch {
       // Some capture surfaces ignore runtime constraint updates
     }
@@ -708,20 +1084,36 @@ export async function applyScreenShareMode(
   if (screenSender) {
     try {
       const params = screenSender.getParameters();
-      const targetMaxBitrate = degraded
-        ? mode === 'video'
-          ? 900_000
-          : 650_000
-        : mode === 'video'
-          ? 2_500_000
-          : 1_500_000;
-      const targetMaxFps = degraded
-        ? mode === 'video'
-          ? 15
-          : 8
-        : mode === 'video'
-          ? 30
-          : 15;
+      const targetMaxBitrate = mobile
+        ? degraded
+          ? mode === 'video'
+            ? 650_000
+            : 480_000
+          : mode === 'video'
+            ? 1_250_000
+            : 900_000
+        : degraded
+          ? mode === 'video'
+            ? 900_000
+            : 650_000
+          : mode === 'video'
+            ? 2_500_000
+            : 1_500_000;
+      const targetMaxFps = mobile
+        ? degraded
+          ? mode === 'video'
+            ? 12
+            : 6
+          : mode === 'video'
+            ? 20
+            : 12
+        : degraded
+          ? mode === 'video'
+            ? 15
+            : 8
+          : mode === 'video'
+            ? 30
+            : 15;
 
       params.degradationPreference =
         mode === 'video' ? 'maintain-framerate' : 'maintain-resolution';
@@ -845,11 +1237,16 @@ export function mapLiveKitQuality(q: ConnectionQuality): ConnectionQualityLevel 
 /**
  * Return only currently active, enabled, unmuted video tracks from a MediaStream.
  */
-export function getLiveVideoTracks(stream: MediaStream | null): MediaStreamTrack[] {
+export function getLiveVideoTracks(
+  stream: MediaStream | null,
+  allowTemporarilyMuted = false
+): MediaStreamTrack[] {
   if (!stream) return [];
   return stream
     .getVideoTracks()
-    .filter((t) => t.readyState === 'live' && t.enabled && !t.muted);
+    .filter(
+      (t) => t.readyState === 'live' && t.enabled && (allowTemporarilyMuted || !t.muted)
+    );
 }
 
 /**
@@ -1016,6 +1413,7 @@ export async function connectLiveKitRoom(opts: {
   qualityMode?: EffectsQualityMode;
   onLocalStreamChange: (stream: MediaStream | null) => void;
   onLocalCameraInterrupted?: () => void;
+  onLocalScreenShareEnded?: () => void;
   onRemoteStreamsChange: (streams: RemoteStreamEntry[]) => void;
   onRemoteParticipantsChange?: (participants: LiveKitRemoteParticipant[]) => void;
   onRemoteScreenAudioChange: (entries: RemoteScreenAudioEntry[]) => void;
@@ -1026,6 +1424,7 @@ export async function connectLiveKitRoom(opts: {
   onParticipantDisconnected?: (identity: string, name?: string) => void;
   onReconnecting?: () => void;
   onReconnected?: () => void;
+  onDisconnected?: (reason?: string) => void;
 }): Promise<Room> {
   const initialQualityPreset = getQualityModeOption(opts.qualityMode);
   const room = new Room({
@@ -1327,7 +1726,12 @@ export async function connectLiveKitRoom(opts: {
     }
   });
   room.on(RoomEvent.LocalTrackPublished, emitLocalStream);
-  room.on(RoomEvent.LocalTrackUnpublished, emitLocalStream);
+  room.on(RoomEvent.LocalTrackUnpublished, (pub) => {
+    emitLocalStream();
+    if (pub.source === Track.Source.ScreenShare) {
+      opts.onLocalScreenShareEnded?.();
+    }
+  });
   room.on(RoomEvent.ParticipantConnected, (participant) => {
     opts.onParticipantConnected?.(participant.identity, participant.name);
     rebuildStreams();
@@ -1360,6 +1764,9 @@ export async function connectLiveKitRoom(opts: {
     opts.onReconnected?.();
     emitLocalStream();
     rebuildStreams();
+  });
+  room.on(RoomEvent.Disconnected, (reason) => {
+    opts.onDisconnected?.(reason !== undefined ? String(reason) : undefined);
   });
 
   await room.connect(opts.url, opts.token);

@@ -33,11 +33,11 @@ import {
   Play,
   Send,
   Shield,
+  Smartphone,
   Smile,
   Sparkles,
   Square,
   Subtitles,
-  SwitchCamera,
   Unlock,
   UserCheck,
   UserMinus,
@@ -61,7 +61,6 @@ import { api } from '../lib/api';
 import { CallPipManager, isAnyOsPipSupported, isMobileBrowser } from '../lib/callPopout';
 import {
   acquireLocalMedia,
-  acquireRearCameraShareStream,
   acquireScreenShareStream,
   applyCameraQualityConstraints,
   applyScreenShareMode,
@@ -71,8 +70,8 @@ import {
   detachVideoElement,
   enumerateMediaDevices,
   getLiveVideoTracks,
+  getScreenShareCapabilities,
   ImageDeckPresenter,
-  isDisplayMediaSupported,
   publishLiveKitScreenShare,
   retryLiveKitVisualEffects,
   setScreenShareAudioMuted,
@@ -263,8 +262,10 @@ const StreamVideoTile = React.memo(function StreamVideoTile({
   isActiveSpeaker,
   isPinned,
   isScreenShare,
+  isFullscreen,
   reaction,
   onTogglePin,
+  onToggleFullscreen,
 }: {
   tileId: string;
   userId?: string;
@@ -285,12 +286,15 @@ const StreamVideoTile = React.memo(function StreamVideoTile({
   isActiveSpeaker: boolean;
   isPinned: boolean;
   isScreenShare?: boolean;
+  isFullscreen?: boolean;
   reaction?: string;
   onTogglePin?: (tileId: string) => void;
+  onToggleFullscreen?: () => void;
 }) {
   const videoElRef = useRef<HTMLVideoElement | null>(null);
   const audioElRef = useRef<HTMLAudioElement | null>(null);
   const [trackRevision, setTrackRevision] = useState(0);
+  const [videoDims, setVideoDims] = useState<{ w: number; h: number } | null>(null);
 
   // Ref callback guarantees synchronous frame buffer flush & srcObject detachment on <video> unmount
   const setVideoRef = useCallback((node: HTMLVideoElement | null) => {
@@ -301,36 +305,50 @@ const StreamVideoTile = React.memo(function StreamVideoTile({
   }, []);
 
   // Subscribe directly to MediaStream & video MediaStreamTrack lifecycle events (mute/unmute/ended/addtrack/removetrack)
-  // so even in-place track muting or removal immediately detaches <video> and forces the avatar fallback.
+  // Camera tiles strictly detach on mute to avoid frozen frames; screen-share tiles tolerate brief OS rotation mute blips.
   useEffect(() => {
-    if (!stream) return;
+    if (!stream) {
+      setVideoDims(null);
+      return;
+    }
 
     const watchedTracks = new Set<MediaStreamTrack>();
 
-    const handleTrackRemovedOrMuted = () => {
-      if (getLiveVideoTracks(stream).length === 0) {
+    const handleTrackMuted = () => {
+      if (!isScreenShare && getLiveVideoTracks(stream, false).length === 0) {
         detachVideoElement(videoElRef.current);
+      }
+      setTrackRevision((v) => v + 1);
+    };
+
+    const handleTrackEndedOrRemoved = () => {
+      if (getLiveVideoTracks(stream, Boolean(isScreenShare)).length === 0) {
+        detachVideoElement(videoElRef.current);
+        setVideoDims(null);
       }
       setTrackRevision((v) => v + 1);
     };
 
     const handleTrackUnmuted = () => {
       setTrackRevision((v) => v + 1);
+      if (videoElRef.current) {
+        videoElRef.current.play().catch(() => {});
+      }
     };
 
     const attachTrackListeners = (track: MediaStreamTrack) => {
       if (track.kind !== 'video' || watchedTracks.has(track)) return;
       watchedTracks.add(track);
-      track.addEventListener('mute', handleTrackRemovedOrMuted);
-      track.addEventListener('ended', handleTrackRemovedOrMuted);
+      track.addEventListener('mute', handleTrackMuted);
+      track.addEventListener('ended', handleTrackEndedOrRemoved);
       track.addEventListener('unmute', handleTrackUnmuted);
     };
 
     const detachTrackListeners = (track: MediaStreamTrack) => {
       if (!watchedTracks.has(track)) return;
       watchedTracks.delete(track);
-      track.removeEventListener('mute', handleTrackRemovedOrMuted);
-      track.removeEventListener('ended', handleTrackRemovedOrMuted);
+      track.removeEventListener('mute', handleTrackMuted);
+      track.removeEventListener('ended', handleTrackEndedOrRemoved);
       track.removeEventListener('unmute', handleTrackUnmuted);
     };
 
@@ -346,7 +364,7 @@ const StreamVideoTile = React.memo(function StreamVideoTile({
     const onRemoveTrack = (event: MediaStreamTrackEvent) => {
       if (event.track.kind === 'video') {
         detachTrackListeners(event.track);
-        handleTrackRemovedOrMuted();
+        handleTrackEndedOrRemoved();
       }
     };
 
@@ -358,18 +376,23 @@ const StreamVideoTile = React.memo(function StreamVideoTile({
       stream.removeEventListener('removetrack', onRemoveTrack);
       watchedTracks.forEach(detachTrackListeners);
     };
-  }, [stream]);
+  }, [stream, isScreenShare]);
 
   // Re-evaluated whenever stream, cameraEnabled, or trackRevision changes
   const liveVideoTracks = useMemo(
-    () => getLiveVideoTracks(stream),
-    [stream, trackRevision]
+    () => getLiveVideoTracks(stream, Boolean(isScreenShare)),
+    [stream, trackRevision, isScreenShare]
   );
+  // For screen share, omit transient muted flag from the React key so phone rotation never remounts <video>
   const activeVideoTrackKey = liveVideoTracks
-    .map((t) => `${t.id}:${t.readyState}:${t.enabled ? 1 : 0}:${t.muted ? 1 : 0}`)
+    .map((t) =>
+      isScreenShare
+        ? `${t.id}:${t.readyState}:${t.enabled ? 1 : 0}`
+        : `${t.id}:${t.readyState}:${t.enabled ? 1 : 0}:${t.muted ? 1 : 0}`
+    )
     .join(',');
 
-  // STRICT: Only render live video when camera is ON (or screen share) AND at least one live, enabled, unmuted video track exists
+  // STRICT: Only render live video when camera is ON (or screen share) AND at least one live video track exists
   const hasVideo = Boolean((isScreenShare || cameraEnabled) && liveVideoTracks.length > 0);
   const hasRemoteAudio = Boolean(
     !muted && !isScreenShare && stream && stream.getAudioTracks().some((t) => t.readyState === 'live')
@@ -447,8 +470,21 @@ const StreamVideoTile = React.memo(function StreamVideoTile({
           autoPlay
           playsInline
           muted
-          className={`relative z-10 h-full w-full ${
-            isScreenShare ? 'object-contain bg-black' : 'object-cover'
+          onLoadedMetadata={(e) => {
+            const v = e.currentTarget;
+            if (v.videoWidth > 0 && v.videoHeight > 0) {
+              setVideoDims({ w: v.videoWidth, h: v.videoHeight });
+            }
+          }}
+          onResize={(e) => {
+            const v = e.currentTarget;
+            if (v.videoWidth > 0 && v.videoHeight > 0) {
+              setVideoDims({ w: v.videoWidth, h: v.videoHeight });
+            }
+            v.play().catch(() => {});
+          }}
+          className={`relative z-10 h-full w-full transition-all duration-200 ${
+            isScreenShare ? 'object-contain bg-[#060913]' : 'object-cover'
           } ${mirror && !isScreenShare ? 'scale-x-[-1]' : ''}`}
         />
       ) : (
@@ -494,8 +530,38 @@ const StreamVideoTile = React.memo(function StreamVideoTile({
         )}
       </div>
 
-      {/* Top right indicators (hand raise + pin toggle) */}
+      {/* Top right indicators (orientation badge, fullscreen toggle, hand raise, pin toggle) */}
       <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5">
+        {isScreenShare && videoDims && (
+          <span
+            className="hidden sm:inline-flex items-center gap-1 rounded-full bg-slate-950/75 backdrop-blur-md border border-white/15 px-2.5 py-1 text-[10px] font-medium text-slate-200"
+            title={`Shared screen resolution: ${videoDims.w}×${videoDims.h}`}
+          >
+            {videoDims.h > videoDims.w ? (
+              <>
+                <Smartphone className="h-3 w-3 text-[#93c5fd]" />
+                <span>Portrait</span>
+              </>
+            ) : (
+              <span>Landscape</span>
+            )}
+          </span>
+        )}
+        {isScreenShare && onToggleFullscreen && (
+          <button
+            type="button"
+            onClick={onToggleFullscreen}
+            aria-label={isFullscreen ? 'Exit full screen' : 'View presentation full screen'}
+            title={isFullscreen ? 'Exit full screen' : 'Full screen'}
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-950/75 hover:bg-slate-900 text-white backdrop-blur-md border border-white/15 shadow-lg transition-colors cursor-pointer"
+          >
+            {isFullscreen ? (
+              <Minimize2 className="h-4 w-4" />
+            ) : (
+              <Maximize2 className="h-4 w-4" />
+            )}
+          </button>
+        )}
         {handRaised && (
           <span
             title="Hand raised"
@@ -619,6 +685,13 @@ export function ActiveMeetingScreen({
     allowScreenShare: 0,
   });
 
+  const screenCapabilities = useMemo(() => getScreenShareCapabilities(), []);
+  const presentationStageRef = useRef<HTMLDivElement | null>(null);
+  const screenSharePendingRef = useRef(false);
+  const [screenShareStarting, setScreenShareStarting] = useState(false);
+  const [screenShareError, setScreenShareError] = useState<string | null>(null);
+  const [presentationFullscreen, setPresentationFullscreen] = useState(false);
+
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [screenStream, setScreenStream] = useState<MediaStream | null>(
     joinConfig.initialScreenStream || null
@@ -626,7 +699,9 @@ export function ActiveMeetingScreen({
   const [screenAudioAvailable, setScreenAudioAvailable] = useState<boolean>(() =>
     Boolean(joinConfig.initialScreenStream?.getAudioTracks().some((t) => t.readyState === 'live'))
   );
-  const [includeScreenAudio, setIncludeScreenAudio] = useState(true);
+  const [includeScreenAudio, setIncludeScreenAudio] = useState<boolean>(
+    () => screenCapabilities.supportsAudioCapture
+  );
   const [screenAudioMutedByPresenter, setScreenAudioMutedByPresenter] = useState(false);
   const [presentMenuOpen, setPresentMenuOpen] = useState(false);
   const [presenterMode, setPresenterMode] = useState<PresenterMode>(defaultPresenterMode);
@@ -639,7 +714,7 @@ export function ActiveMeetingScreen({
     typeof navigator !== 'undefined' ? !navigator.onLine : false
   );
 
-  // Mobile presentation alternatives (Slide/Image Deck & Rear Camera)
+  // Slide / image deck presenter (explicitly separate from live screen capture)
   const imageDeckRef = useRef<ImageDeckPresenter | null>(null);
   const mobileSlideInputRef = useRef<HTMLInputElement | null>(null);
   const [mobileShareModalOpen, setMobileShareModalOpen] = useState(false);
@@ -1367,7 +1442,7 @@ export function ActiveMeetingScreen({
     []
   );
 
-  const stopScreenShare = useCallback(() => {
+  const stopScreenShare = useCallback(async () => {
     const activeStream = screenStreamRef.current;
     const publishedHandle = publishedScreenHandleRef.current;
     screenStreamRef.current = null;
@@ -1380,16 +1455,25 @@ export function ActiveMeetingScreen({
     setScreenStream(null);
     setScreenAudioAvailable(false);
     setScreenAudioMutedByPresenter(false);
+    setScreenShareError(null);
+    setPresentationFullscreen(false);
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      document.exitFullscreen().catch(() => {});
+    }
 
     if (liveKitRoomRef.current) {
-      unpublishLiveKitScreenShare(liveKitRoomRef.current, publishedHandle).catch(() => {});
+      await unpublishLiveKitScreenShare(liveKitRoomRef.current, publishedHandle).catch(() => {});
     }
     meshRef.current?.setScreenShareStream(null);
 
     if (activeStream) {
       activeStream.getTracks().forEach((t) => {
         t.onended = null;
-        t.stop();
+        try {
+          t.stop();
+        } catch {
+          // Ignore track stop errors
+        }
       });
     }
     updateOwnPresence(roomId, userId, {
@@ -1406,6 +1490,86 @@ export function ActiveMeetingScreen({
       })
       .catch(() => {});
   }, [joinConfig.displayName, joinConfig.meeting.id, roomId, userId]);
+
+  const stopScreenShareRef = useRef(stopScreenShare);
+  useEffect(() => {
+    stopScreenShareRef.current = stopScreenShare;
+  }, [stopScreenShare]);
+
+  const handleTogglePresentationFullscreen = useCallback(async () => {
+    const stageEl = presentationStageRef.current;
+    if (!presentationFullscreen) {
+      setPresentationFullscreen(true);
+      if (stageEl && typeof stageEl.requestFullscreen === 'function') {
+        try {
+          await stageEl.requestFullscreen();
+        } catch {
+          // Keep CSS full-viewport overlay active on browsers without Fullscreen API (e.g., iOS Safari)
+        }
+      }
+      return;
+    }
+
+    setPresentationFullscreen(false);
+    if (typeof document !== 'undefined' && document.fullscreenElement) {
+      await document.exitFullscreen().catch(() => {});
+    }
+  }, [presentationFullscreen]);
+
+  // Sync React fullscreen state if user exits native fullscreen via Escape or gesture
+  useEffect(() => {
+    const onFullscreenChange = () => {
+      if (!document.fullscreenElement) {
+        setPresentationFullscreen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFullscreenChange);
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange);
+  }, []);
+
+  // Mobile lifecycle recovery: detect OS-terminated screen capture after app switch & adapt constraints on phone rotation
+  useEffect(() => {
+    if (!screenStream) return;
+
+    const handleVisibilityReturn = () => {
+      if (document.visibilityState !== 'visible') return;
+      const active = screenStreamRef.current;
+      if (!active) return;
+      const liveVideo = active.getVideoTracks().some((t) => t.readyState === 'live');
+      if (!liveVideo) {
+        void stopScreenShareRef.current();
+        pushToastRef.current(
+          'Screen sharing stopped',
+          'info',
+          'Your device ended screen capture while MeetUp was in the background.'
+        );
+      }
+    };
+
+    const handleOrientationChange = () => {
+      const active = screenStreamRef.current;
+      if (!active) return;
+      const degraded = connectionQuality === 'poor';
+      window.setTimeout(() => {
+        if (!screenStreamRef.current) return;
+        applyScreenShareMode(
+          screenStreamRef.current,
+          liveKitRoomRef.current,
+          presenterModeRef.current,
+          degraded
+        ).catch(() => {});
+      }, 220);
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityReturn);
+    window.addEventListener('orientationchange', handleOrientationChange);
+    window.screen?.orientation?.addEventListener?.('change', handleOrientationChange);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityReturn);
+      window.removeEventListener('orientationchange', handleOrientationChange);
+      window.screen?.orientation?.removeEventListener?.('change', handleOrientationChange);
+    };
+  }, [screenStream, connectionQuality]);
 
   const handlePresenterModeChange = useCallback(
     async (nextMode: PresenterMode) => {
@@ -2001,6 +2165,11 @@ export function ActiveMeetingScreen({
                 .catch(() => {});
               pushToast('Camera disconnected', 'info', 'Switched to your profile avatar.');
             },
+            onLocalScreenShareEnded: () => {
+              if (cancelled || !screenStreamRef.current) return;
+              void stopScreenShareRef.current();
+              pushToast('Presentation stopped', 'info', 'Screen sharing ended.');
+            },
             onRemoteStreamsChange: setRemoteStreams,
             onRemoteParticipantsChange: setLiveKitParticipants,
             onRemoteScreenAudioChange: (entries) => {
@@ -2041,6 +2210,12 @@ export function ActiveMeetingScreen({
                     setLocalStream(updated);
                   }
                 });
+              }
+            },
+            onDisconnected: () => {
+              if (cancelled) return;
+              if (screenStreamRef.current) {
+                void stopScreenShareRef.current();
               }
             },
           });
@@ -2712,11 +2887,14 @@ export function ActiveMeetingScreen({
     async (
       stream: MediaStream,
       hasAudio: boolean,
-      options?: { suppressNoAudioTip?: boolean }
+      options?: { suppressNoAudioTip?: boolean; audioUnsupportedNote?: string | null }
     ) => {
       screenStreamRef.current = stream;
       setScreenStream(stream);
-      attachScreenTrackListeners(stream, stopScreenShare);
+      setScreenShareError(null);
+      attachScreenTrackListeners(stream, () => {
+        void stopScreenShareRef.current();
+      });
       updateOwnPresence(roomId, userId, { isScreenSharing: true }).catch(() => {});
       api
         .sendHeartbeat(joinConfig.meeting.id, {
@@ -2729,9 +2907,9 @@ export function ActiveMeetingScreen({
 
       if (!hasAudio && !options?.suppressNoAudioTip) {
         pushToast(
-          'Screen audio unavailable',
+          'Presenting screen (video only)',
           'info',
-          'Select a browser tab and enable "Share tab audio" to share video sound.'
+          options?.audioUnsupportedNote || screenCapabilities.audioGuidance
         );
       }
 
@@ -2750,11 +2928,13 @@ export function ActiveMeetingScreen({
           }
         } catch (err) {
           console.error('LiveKit screen publish error:', err);
-          pushToast(
-            'Screen preview active locally',
-            'error',
-            'Could not publish presentation track to LiveKit room.'
-          );
+          await stopScreenShareRef.current();
+          const msg =
+            err instanceof Error
+              ? err.message
+              : 'Could not publish your screen track to the meeting room.';
+          setScreenShareError(msg);
+          pushToast('Could not share screen', 'error', msg);
         }
       } else if (meshRef.current) {
         meshRef.current.setScreenShareStream(stream);
@@ -2767,32 +2947,19 @@ export function ActiveMeetingScreen({
       joinConfig.meeting.id,
       pushToast,
       roomId,
-      stopScreenShare,
+      screenCapabilities.audioGuidance,
       userId,
     ]
   );
-
-  const startMobileRearCameraShare = async () => {
-    setMobileShareBusy(true);
-    try {
-      const { stream, error } = await acquireRearCameraShareStream();
-      if (error || !stream) {
-        pushToast('Rear camera unavailable', 'error', error || 'Could not access rear camera.');
-        return;
-      }
-      setMobileShareModalOpen(false);
-      await publishAcquiredScreenStream(stream, false, { suppressNoAudioTip: true });
-      pushToast('Presenting rear camera', 'success');
-    } finally {
-      setMobileShareBusy(false);
-    }
-  };
 
   const handleMobileSlideFilesSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = e.target.files;
     if (!files || files.length === 0) return;
     setMobileShareBusy(true);
     try {
+      if (screenStreamRef.current) {
+        await stopScreenShare();
+      }
       if (imageDeckRef.current) {
         imageDeckRef.current.destroy();
       }
@@ -2820,8 +2987,9 @@ export function ActiveMeetingScreen({
   };
 
   const startScreenShareWithOptions = async (withAudio: boolean) => {
-    setPresentMenuOpen(false);
+    if (screenSharePendingRef.current) return;
     if (!canLocalUserPresent) {
+      setPresentMenuOpen(false);
       pushToast(
         'Screen presenting restricted by host',
         'info',
@@ -2830,40 +2998,55 @@ export function ActiveMeetingScreen({
       return;
     }
 
-    // Mobile browsers (iOS Safari, Android Chrome) lack getDisplayMedia — open mobile presentation sheet instead of erroring
-    if (!isDisplayMediaSupported()) {
-      setMobileShareModalOpen(true);
+    // Do not simulate screen sharing on unsupported browsers — show honest platform guidance instead
+    if (!screenCapabilities.canCaptureScreen) {
+      setScreenShareError(screenCapabilities.unsupportedReason);
+      setPresentMenuOpen(true);
       return;
     }
 
-    const { stream, hasAudio, error, cancelled } = await acquireScreenShareStream(
-      presenterModeRef.current,
-      { includeAudio: withAudio }
-    );
-    if (cancelled) {
-      return;
-    }
-    if (error || !stream) {
-      // Offer slide/camera presentation modal when display capture is blocked or unavailable
-      setMobileShareModalOpen(true);
-      pushToast(
-        'Direct screen capture unavailable',
-        'info',
-        'You can still present slides/photos or your rear camera from the presenter options.'
-      );
-      return;
-    }
+    screenSharePendingRef.current = true;
+    setScreenShareStarting(true);
+    setScreenShareError(null);
+    try {
+      // Acquire display capture directly inside the user click/tap gesture
+      const { stream, hasAudio, error, cancelled, audioUnsupportedNote } =
+        await acquireScreenShareStream(presenterModeRef.current, {
+          includeAudio: withAudio && screenCapabilities.supportsAudioCapture,
+        });
+      if (cancelled) {
+        return;
+      }
+      if (error || !stream) {
+        const msg = error || 'Unable to start screen capture on this device.';
+        setScreenShareError(msg);
+        setPresentMenuOpen(true);
+        pushToast('Screen sharing unavailable', 'error', msg);
+        return;
+      }
 
-    // If replacing an existing presentation (e.g. re-sharing with screen audio), cleanly release the previous one first
-    if (screenStreamRef.current) {
-      stopScreenShare();
-    }
-    setScreenAudioMutedByPresenter(false);
-    await publishAcquiredScreenStream(stream, hasAudio, {
-      suppressNoAudioTip: !withAudio,
-    });
-    if (withAudio && hasAudio) {
-      pushToast('Presenting screen with audio', 'success');
+      setPresentMenuOpen(false);
+
+      // Cleanly await unpublishing any prior screen share before publishing the replacement
+      if (screenStreamRef.current) {
+        await stopScreenShare();
+      }
+      setScreenAudioMutedByPresenter(false);
+      await publishAcquiredScreenStream(stream, hasAudio, {
+        suppressNoAudioTip: !withAudio,
+        audioUnsupportedNote,
+      });
+      if (withAudio && hasAudio) {
+        pushToast('Presenting screen with audio', 'success');
+      } else if (!withAudio || !audioUnsupportedNote) {
+        pushToast(
+          screenCapabilities.isMobile ? 'Presenting your phone screen' : 'Presenting your screen',
+          'success'
+        );
+      }
+    } finally {
+      screenSharePendingRef.current = false;
+      setScreenShareStarting(false);
     }
   };
 
@@ -2895,12 +3078,12 @@ export function ActiveMeetingScreen({
 
     if (screenStreamRef.current) {
       setPresentMenuOpen(false);
-      stopScreenShare();
+      await stopScreenShare();
       pushToast('Presentation stopped', 'info');
       return;
     }
 
-    // Open compact Present Options popover so user can confirm "Allow audio for screen presenting" & mode
+    setScreenShareError(null);
     setPresentMenuOpen((v) => !v);
     setEffectsOpen(false);
     setMoreOpen(false);
@@ -3581,7 +3764,7 @@ export function ActiveMeetingScreen({
     remoteStreams,
   ]);
 
-  // Active screen share spotlight (local or remote)
+  // Active screen share spotlight (local, LiveKit remote screen track, or WebRTC fallback remote presenter)
   const activeScreenTile = useMemo(() => {
     if (screenStream) {
       return {
@@ -3602,6 +3785,22 @@ export function ActiveMeetingScreen({
         displayName: peer?.displayName || knownPeersRef.current.get(remoteScreen.userId) || 'Presenter',
         stream: remoteScreen.stream,
       };
+    }
+    // WebRTC fallback mode replaces the presenter's peer video track while presence marks isScreenSharing=true
+    if (!liveKitRoomRef.current) {
+      const fallbackPresenter = allMembers.find((p) => p.userId !== userId && p.isScreenSharing);
+      if (fallbackPresenter) {
+        const fallbackStream = remoteStreams.find((r) => r.userId === fallbackPresenter.userId);
+        if (fallbackStream) {
+          return {
+            id: `screen-${fallbackPresenter.userId}`,
+            userId: fallbackPresenter.userId,
+            isLocal: false,
+            displayName: fallbackPresenter.displayName,
+            stream: fallbackStream.stream,
+          };
+        }
+      }
     }
     return null;
   }, [screenStream, userId, joinConfig.displayName, remoteStreams, allMembers]);
@@ -4368,16 +4567,25 @@ export function ActiveMeetingScreen({
       {/* Center Stage + Collapsible 360px Sidebar */}
       <div className="flex-1 flex min-h-0 relative">
         {/* Video Stage */}
-        <main className="flex-1 min-w-0 p-4 pb-24 flex flex-col justify-center overflow-hidden relative">
+        <main className="flex-1 min-w-0 p-2 sm:p-4 pb-[calc(5.25rem+env(safe-area-inset-bottom))] flex flex-col justify-center overflow-hidden relative">
           {activeScreenTile ? (
-            <div className="h-full flex flex-col lg:flex-row gap-3 min-h-0">
-              <div className="flex-1 min-h-0 flex flex-col gap-2">
+            <div
+              ref={presentationStageRef}
+              className={
+                presentationFullscreen
+                  ? 'fixed inset-0 z-[75] bg-[#060913] p-2 sm:p-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] flex flex-col gap-2 min-h-0'
+                  : 'h-full flex flex-col lg:flex-row gap-2 sm:gap-3 min-h-0'
+              }
+            >
+              <div className="flex-1 min-h-0 flex flex-col gap-1.5 sm:gap-2">
                 {/* Presenter / Viewer Screen-Share Control Bar */}
                 {screenStream ? (
-                  <div className="rounded-xl bg-[#0b1326]/90 backdrop-blur-xl border border-[#2563eb]/35 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2.5 text-xs text-white shrink-0">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="h-2 w-2 rounded-full bg-[#10b981] animate-pulse shrink-0" />
-                      <span className="font-semibold shrink-0">You are presenting</span>
+                  <div className="rounded-xl bg-[#0b1326]/92 backdrop-blur-xl border border-[#2563eb]/40 px-2.5 sm:px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-white shrink-0 shadow-lg">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="h-2.5 w-2.5 rounded-full bg-[#10b981] animate-pulse shrink-0" />
+                      <span className="font-semibold shrink-0">
+                        {screenCapabilities.isMobile ? 'Sharing screen' : 'You are presenting'}
+                      </span>
                       <span className="text-white/25 hidden sm:inline" aria-hidden="true">
                         ·
                       </span>
@@ -4399,39 +4607,40 @@ export function ActiveMeetingScreen({
                           {screenAudioMutedByPresenter ? (
                             <>
                               <VolumeX className="h-3.5 w-3.5 shrink-0" />
-                              <span>Screen audio muted</span>
+                              <span className="hidden xs:inline">Audio muted</span>
                             </>
                           ) : (
                             <>
                               <Volume2 className="h-3.5 w-3.5 shrink-0" />
-                              <span>Screen audio on</span>
+                              <span className="hidden xs:inline">Audio on</span>
                             </>
                           )}
                         </button>
                       ) : (
-                        <div className="inline-flex items-center gap-2 min-w-0">
-                          <span className="inline-flex items-center gap-1.5 text-amber-300 truncate">
+                        <div className="inline-flex items-center gap-1.5 min-w-0">
+                          <span className="inline-flex items-center gap-1 text-amber-300/95 truncate">
                             <VolumeX className="h-3.5 w-3.5 shrink-0" />
-                            <span className="truncate">Screen audio off</span>
+                            <span className="truncate hidden sm:inline">Video only (no screen audio)</span>
+                            <span className="truncate sm:hidden">No audio</span>
                           </span>
-                          {isDisplayMediaSupported() && (
+                          {screenCapabilities.supportsAudioCapture && !slideState && (
                             <button
                               type="button"
                               onClick={() => {
                                 setIncludeScreenAudio(true);
                                 void startScreenShareWithOptions(true);
                               }}
-                              className="inline-flex items-center gap-1 rounded-lg bg-[#2563eb]/25 hover:bg-[#2563eb]/40 border border-[#60a5fa]/35 px-2 py-0.5 text-[11px] font-semibold text-blue-100 shrink-0 cursor-pointer"
+                              className="hidden sm:inline-flex items-center gap-1 rounded-lg bg-[#2563eb]/25 hover:bg-[#2563eb]/40 border border-[#60a5fa]/35 px-2 py-0.5 text-[11px] font-semibold text-blue-100 shrink-0 cursor-pointer"
                             >
                               <Volume2 className="h-3 w-3" />
-                              <span>Allow screen audio</span>
+                              <span>Share audio</span>
                             </button>
                           )}
                         </div>
                       )}
                     </div>
 
-                    <div className="flex items-center gap-2.5 shrink-0">
+                    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
                       {slideState && slideState.total > 0 && (
                         <div className="inline-flex items-center gap-1 rounded-lg bg-white/10 border border-white/15 px-1.5 py-0.5 text-[11px]">
                           <button
@@ -4475,24 +4684,24 @@ export function ActiveMeetingScreen({
                         <button
                           type="button"
                           onClick={() => handlePresenterModeChange('slides')}
-                          className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                          className={`px-2 sm:px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
                             presenterMode === 'slides'
                               ? 'bg-[#2563eb] text-white'
                               : 'text-slate-300 hover:text-white'
                           }`}
                         >
-                          Slides
+                          Detail
                         </button>
                         <button
                           type="button"
                           onClick={() => handlePresenterModeChange('video')}
-                          className={`px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
+                          className={`px-2 sm:px-2.5 py-1 rounded-md font-medium transition-colors cursor-pointer ${
                             presenterMode === 'video'
                               ? 'bg-[#2563eb] text-white'
                               : 'text-slate-300 hover:text-white'
                           }`}
                         >
-                          Video
+                          Motion
                         </button>
                       </div>
 
@@ -4505,65 +4714,97 @@ export function ActiveMeetingScreen({
 
                       <button
                         type="button"
-                        onClick={stopScreenShare}
-                        className="rounded-lg bg-[#ef4444] hover:bg-rose-600 px-3 py-1.5 text-[11px] font-semibold text-white transition-colors cursor-pointer"
+                        onClick={() => void handleTogglePresentationFullscreen()}
+                        aria-label={presentationFullscreen ? 'Exit full screen' : 'Full screen'}
+                        title={presentationFullscreen ? 'Exit full screen' : 'Full screen'}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 hover:bg-white/18 text-white transition-colors cursor-pointer"
                       >
-                        Stop presenting
+                        {presentationFullscreen ? (
+                          <Minimize2 className="h-3.5 w-3.5" />
+                        ) : (
+                          <Maximize2 className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => void stopScreenShare()}
+                        className="min-h-[34px] rounded-lg bg-[#ef4444] hover:bg-rose-600 px-3 py-1.5 text-[11px] font-semibold text-white transition-colors cursor-pointer shadow-sm"
+                      >
+                        Stop Presenting
                       </button>
                     </div>
                   </div>
                 ) : (
-                  <div className="rounded-xl bg-[#0b1326]/85 backdrop-blur-xl border border-white/10 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-200 shrink-0">
+                  <div className="rounded-xl bg-[#0b1326]/90 backdrop-blur-xl border border-white/12 px-2.5 sm:px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-200 shrink-0 shadow-lg">
                     <div className="flex items-center gap-2 min-w-0">
+                      <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
                       <MonitorUp className="h-3.5 w-3.5 text-[#b4c5ff] shrink-0" />
-                      <span className="font-medium truncate">
+                      <span className="font-semibold text-white truncate">
                         {activeScreenTile.displayName} is presenting
                       </span>
-                      <span className="text-white/25" aria-hidden="true">
+                      <span className="text-white/25 hidden sm:inline" aria-hidden="true">
                         ·
                       </span>
                       {activeRemoteScreenHasAudio ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-300">
+                        <span className="hidden sm:inline-flex items-center gap-1 text-emerald-300">
                           <Volume2 className="h-3.5 w-3.5 shrink-0" />
                           <span>{screenAudioMutedLocally ? 'Shared audio muted' : 'Shared audio active'}</span>
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 text-slate-400">
+                        <span className="hidden sm:inline-flex items-center gap-1 text-slate-400">
                           <VolumeX className="h-3.5 w-3.5 shrink-0" />
-                          <span>No shared audio</span>
+                          <span>Video only</span>
                         </span>
                       )}
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-auto">
                       {autoplayBlocked && (
                         <button
                           type="button"
                           onClick={handleUnlockPresentationAudio}
-                          className="rounded-lg bg-[#2563eb] hover:bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                          className="min-h-[32px] rounded-lg bg-[#2563eb] hover:bg-blue-600 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
                         >
-                          Enable presentation audio
+                          Enable audio
                         </button>
                       )}
                       {activeRemoteScreenHasAudio && (
                         <button
                           type="button"
                           onClick={() => setScreenAudioMutedLocally((m) => !m)}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/15 px-2.5 py-1 text-[11px] font-medium text-white cursor-pointer"
+                          className="min-h-[32px] inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/15 px-2.5 py-1 text-[11px] font-medium text-white cursor-pointer"
                         >
                           {screenAudioMutedLocally ? (
                             <>
                               <VolumeX className="h-3.5 w-3.5 text-rose-400" />
-                              <span>Unmute audio</span>
+                              <span className="hidden sm:inline">Unmute</span>
                             </>
                           ) : (
                             <>
                               <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
-                              <span>Mute audio</span>
+                              <span className="hidden sm:inline">Mute</span>
                             </>
                           )}
                         </button>
                       )}
+                      <button
+                        type="button"
+                        onClick={() => void handleTogglePresentationFullscreen()}
+                        className="min-h-[32px] inline-flex items-center gap-1.5 rounded-lg bg-white/10 hover:bg-white/18 px-2.5 py-1 text-[11px] font-medium text-white transition-colors cursor-pointer"
+                      >
+                        {presentationFullscreen ? (
+                          <>
+                            <Minimize2 className="h-3.5 w-3.5" />
+                            <span>Exit Full Screen</span>
+                          </>
+                        ) : (
+                          <>
+                            <Maximize2 className="h-3.5 w-3.5" />
+                            <span className="hidden sm:inline">Full Screen</span>
+                          </>
+                        )}
+                      </button>
                     </div>
                   </div>
                 )}
@@ -4579,37 +4820,41 @@ export function ActiveMeetingScreen({
                     isActiveSpeaker={false}
                     isPinned={false}
                     isScreenShare
+                    isFullscreen={presentationFullscreen}
+                    onToggleFullscreen={() => void handleTogglePresentationFullscreen()}
                   />
                 </div>
               </div>
-              <div className="flex lg:flex-col gap-2.5 lg:w-60 overflow-auto shrink-0">
-                {visibleParticipants.map((tile) => (
-                  <div key={tile.id} className="w-44 lg:w-full aspect-video shrink-0">
-                    <StreamVideoTile
-                      tileId={tile.id}
-                      userId={tile.userId}
-                      stream={tile.stream}
-                      muted={tile.id === userId}
-                      speakerDeviceId={joinConfig.speakerDeviceId}
-                      mirror={tile.mirror}
-                      displayName={tile.displayName}
-                      avatarUrl={tile.avatarUrl}
-                      defaultAvatar={tile.defaultAvatar}
-                      role={tile.role}
-                      isMuted={tile.isMuted}
-                      cameraEnabled={tile.cameraEnabled}
-                      isPresenting={tile.isPresenting}
-                      isReconnecting={tile.isReconnecting}
-                      isCompact
-                      handRaised={tile.handRaised}
-                      isActiveSpeaker={tile.isActiveSpeaker}
-                      isPinned={pinnedId === tile.id}
-                      reaction={tile.reaction}
-                      onTogglePin={handleTogglePin}
-                    />
-                  </div>
-                ))}
-              </div>
+              {!presentationFullscreen && (
+                <div className="flex lg:flex-col gap-2 lg:gap-2.5 lg:w-60 overflow-x-auto lg:overflow-y-auto shrink-0 pb-0.5 lg:pb-0">
+                  {visibleParticipants.map((tile) => (
+                    <div key={tile.id} className="w-32 sm:w-44 lg:w-full aspect-video shrink-0">
+                      <StreamVideoTile
+                        tileId={tile.id}
+                        userId={tile.userId}
+                        stream={tile.stream}
+                        muted={tile.id === userId}
+                        speakerDeviceId={joinConfig.speakerDeviceId}
+                        mirror={tile.mirror}
+                        displayName={tile.displayName}
+                        avatarUrl={tile.avatarUrl}
+                        defaultAvatar={tile.defaultAvatar}
+                        role={tile.role}
+                        isMuted={tile.isMuted}
+                        cameraEnabled={tile.cameraEnabled}
+                        isPresenting={tile.isPresenting}
+                        isReconnecting={tile.isReconnecting}
+                        isCompact
+                        handRaised={tile.handRaised}
+                        isActiveSpeaker={tile.isActiveSpeaker}
+                        isPinned={pinnedId === tile.id}
+                        reaction={tile.reaction}
+                        onTogglePin={handleTogglePin}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           ) : spotlightTile ? (
             <div className="h-full flex flex-col lg:flex-row gap-3 min-h-0">
@@ -5547,8 +5792,8 @@ export function ActiveMeetingScreen({
         )}
       </div>
 
-      {/* Floating Center-Anchored Frosted Glass Control Bar Dock */}
-      <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 max-w-[96vw] flex flex-col items-center">
+      {/* Floating Center-Anchored Frosted Glass Control Bar Dock (respects mobile bottom safe area) */}
+      <div className="fixed bottom-[max(0.75rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-30 max-w-[96vw] flex flex-col items-center">
         {/* Non-blocking AI model warm-up notice when effects panel is collapsed */}
         {cameraEnabled && effectsStatus.state === 'loading' && !effectsOpen && (
           <div className="mb-2.5 inline-flex items-center gap-2 rounded-full bg-[#0f172a]/90 backdrop-blur-xl border border-[#2563eb]/40 px-3.5 py-1.5 text-xs font-medium text-blue-100 shadow-lg">
@@ -5572,103 +5817,186 @@ export function ActiveMeetingScreen({
           </div>
         )}
 
-        {/* Present Screen Options Popover (Audio + Optimization Mode) */}
+        {/* Present Screen Options Sheet / Popover (Device- & Capability-Aware) */}
         {presentMenuOpen && !screenStream && canLocalUserPresent && (
-          <div className="mb-2.5 mx-auto w-[min(92vw,320px)] rounded-2xl glass-dock border border-white/15 p-4 space-y-3.5 text-xs text-white shadow-2xl">
+          <div className="mb-2.5 mx-auto w-[min(94vw,356px)] max-h-[68dvh] overflow-y-auto rounded-2xl glass-dock border border-white/15 p-4 space-y-3.5 text-xs text-white shadow-2xl">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <MonitorUp className="h-4 w-4 text-[#93c5fd]" />
-                <span className="font-semibold text-sm">Present Screen</span>
+              <div className="flex items-center gap-2 min-w-0">
+                {screenCapabilities.isMobile ? (
+                  <Smartphone className="h-4 w-4 text-[#93c5fd] shrink-0" />
+                ) : (
+                  <MonitorUp className="h-4 w-4 text-[#93c5fd] shrink-0" />
+                )}
+                <div className="min-w-0">
+                  <span className="font-semibold text-sm block truncate">
+                    {screenCapabilities.isMobile ? 'Present Phone Screen' : 'Present Screen'}
+                  </span>
+                  <span className="text-[10px] text-slate-300 block truncate">
+                    {screenCapabilities.platformLabel}
+                  </span>
+                </div>
               </div>
               <button
                 type="button"
-                onClick={() => setPresentMenuOpen(false)}
+                onClick={() => {
+                  setPresentMenuOpen(false);
+                  setScreenShareError(null);
+                }}
                 aria-label="Close present options"
-                className="p-1 rounded-lg text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-300 hover:bg-white/10 hover:text-white cursor-pointer shrink-0"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <label className="flex items-center justify-between gap-3 rounded-xl border border-white/12 bg-white/6 px-3 py-2.5 cursor-pointer hover:bg-white/10 transition-colors">
-              <div className="flex items-center gap-2.5 min-w-0">
-                {includeScreenAudio ? (
-                  <Volume2 className="h-4 w-4 text-emerald-400 shrink-0" />
+            {screenCapabilities.canCaptureScreen ? (
+              <>
+                {screenCapabilities.supportsAudioCapture ? (
+                  <label className="flex items-center justify-between gap-3 rounded-xl border border-white/12 bg-white/6 px-3 py-2.5 cursor-pointer hover:bg-white/10 transition-colors">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {includeScreenAudio ? (
+                        <Volume2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                      ) : (
+                        <VolumeX className="h-4 w-4 text-slate-400 shrink-0" />
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-white">Include shared audio</p>
+                        <p className="text-[10px] text-slate-300 mt-0.5 leading-snug">
+                          {screenCapabilities.isMobile
+                            ? 'Shared when supported by your Android OS version (microphone stays active).'
+                            : 'Share browser tab or system sound alongside your microphone.'}
+                        </p>
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={includeScreenAudio}
+                      onChange={(e) => setIncludeScreenAudio(e.target.checked)}
+                      className="h-4 w-4 rounded border-slate-500 text-[#2563eb] focus:ring-[#2563eb] shrink-0"
+                    />
+                  </label>
                 ) : (
-                  <VolumeX className="h-4 w-4 text-slate-400 shrink-0" />
+                  <div className="rounded-xl border border-amber-400/25 bg-amber-500/10 px-3 py-2.5 text-[11px] text-amber-100 leading-relaxed">
+                    <p className="font-semibold text-amber-200">Video-only screen sharing</p>
+                    <p className="mt-0.5 text-amber-100/85">{screenCapabilities.audioGuidance}</p>
+                  </div>
                 )}
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-white">Allow screen audio</p>
-                  <p className="text-[10px] text-slate-300 mt-0.5">
-                    Share browser tab or system sound with viewers
+
+                <div className="space-y-1.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                    Content optimization
+                  </p>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void handlePresenterModeChange('slides')}
+                      className={`min-h-[46px] rounded-xl px-2.5 py-2 text-left border transition-colors cursor-pointer ${
+                        presenterMode === 'slides'
+                          ? 'border-[#2563eb] bg-[#2563eb]/20 text-white'
+                          : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      <p className="text-xs font-semibold">Text &amp; Slides</p>
+                      <p className="text-[10px] text-slate-300 mt-0.5">Sharp detail</p>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handlePresenterModeChange('video')}
+                      className={`min-h-[46px] rounded-xl px-2.5 py-2 text-left border transition-colors cursor-pointer ${
+                        presenterMode === 'video'
+                          ? 'border-[#2563eb] bg-[#2563eb]/20 text-white'
+                          : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      <p className="text-xs font-semibold">Video &amp; Motion</p>
+                      <p className="text-[10px] text-slate-300 mt-0.5">
+                        {screenCapabilities.isMobile ? 'Smooth 20fps' : 'Smooth 30fps'}
+                      </p>
+                    </button>
+                  </div>
+                </div>
+
+                {screenShareError && (
+                  <div className="rounded-xl border border-rose-400/35 bg-rose-500/15 px-3 py-2 text-[11px] text-rose-100 leading-relaxed">
+                    {screenShareError}
+                  </div>
+                )}
+
+                <div className="space-y-2 pt-0.5">
+                  <button
+                    type="button"
+                    disabled={screenShareStarting}
+                    onClick={() => void startScreenShareWithOptions(includeScreenAudio)}
+                    className="w-full min-h-[44px] flex items-center justify-center gap-2 rounded-xl bg-[#2563eb] hover:bg-blue-600 disabled:opacity-60 px-3.5 py-2.5 text-xs font-semibold text-white transition-colors cursor-pointer shadow-md"
+                  >
+                    {screenShareStarting ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Waiting for permission...</span>
+                      </>
+                    ) : (
+                      <>
+                        <MonitorUp className="h-4 w-4" />
+                        <span>
+                          {screenCapabilities.isMobile
+                            ? 'Share Phone Screen'
+                            : includeScreenAudio && screenCapabilities.supportsAudioCapture
+                              ? 'Start Presenting with Audio'
+                              : 'Start Presenting Screen'}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPresentMenuOpen(false);
+                      setMobileShareModalOpen(true);
+                    }}
+                    className="w-full min-h-[38px] flex items-center justify-center gap-1.5 rounded-xl bg-white/8 hover:bg-white/14 px-3 py-2 text-[11px] font-medium text-slate-200 transition-colors cursor-pointer"
+                  >
+                    <ImageIcon className="h-3.5 w-3.5 text-[#93c5fd]" />
+                    <span>Present Image Slides (Slide Deck)</span>
+                  </button>
+                </div>
+              </>
+            ) : (
+              <div className="space-y-3">
+                <div className="rounded-xl border border-amber-400/30 bg-amber-500/12 px-3 py-2.5 space-y-1.5">
+                  <p className="text-xs font-semibold text-amber-200">
+                    Browser screen sharing is not supported here
+                  </p>
+                  <p className="text-[11px] text-amber-100/90 leading-relaxed">
+                    {screenCapabilities.unsupportedReason}
                   </p>
                 </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={includeScreenAudio}
-                onChange={(e) => setIncludeScreenAudio(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-500 text-[#2563eb] focus:ring-[#2563eb]"
-              />
-            </label>
 
-            <div className="space-y-1.5">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                Optimize for
-              </p>
-              <div className="grid grid-cols-2 gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => void handlePresenterModeChange('slides')}
-                  className={`rounded-xl px-2.5 py-2 text-left border transition-colors cursor-pointer ${
-                    presenterMode === 'slides'
-                      ? 'border-[#2563eb] bg-[#2563eb]/20 text-white'
-                      : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                  }`}
-                >
-                  <p className="text-xs font-semibold">Slides &amp; Text</p>
-                  <p className="text-[10px] text-slate-300 mt-0.5">Sharp readability</p>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handlePresenterModeChange('video')}
-                  className={`rounded-xl px-2.5 py-2 text-left border transition-colors cursor-pointer ${
-                    presenterMode === 'video'
-                      ? 'border-[#2563eb] bg-[#2563eb]/20 text-white'
-                      : 'border-white/10 bg-white/5 text-slate-300 hover:bg-white/10'
-                  }`}
-                >
-                  <p className="text-xs font-semibold">Video &amp; Motion</p>
-                  <p className="text-[10px] text-slate-300 mt-0.5">Smooth 30fps</p>
-                </button>
-              </div>
-            </div>
+                {screenCapabilities.guidance.length > 0 && (
+                  <ul className="space-y-1.5 text-[11px] text-slate-200 leading-relaxed list-disc pl-4">
+                    {screenCapabilities.guidance.map((tip, idx) => (
+                      <li key={idx}>{tip}</li>
+                    ))}
+                  </ul>
+                )}
 
-            <div className="space-y-2 pt-0.5">
-              <button
-                type="button"
-                onClick={() => void startScreenShareWithOptions(includeScreenAudio)}
-                className="w-full flex items-center justify-center gap-2 rounded-xl bg-[#2563eb] hover:bg-blue-600 px-3.5 py-2.5 text-xs font-semibold text-white transition-colors cursor-pointer"
-              >
-                <MonitorUp className="h-4 w-4" />
-                <span>
-                  {includeScreenAudio
-                    ? 'Start Presenting with Audio'
-                    : 'Start Presenting (No Audio)'}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPresentMenuOpen(false);
-                  setMobileShareModalOpen(true);
-                }}
-                className="w-full flex items-center justify-center gap-1.5 rounded-xl bg-white/8 hover:bg-white/14 px-3 py-2 text-[11px] font-medium text-slate-200 transition-colors cursor-pointer"
-              >
-                <ImageIcon className="h-3.5 w-3.5 text-[#93c5fd]" />
-                <span>Present Slides / Rear Camera</span>
-              </button>
-            </div>
+                <div className="pt-1 border-t border-white/10 space-y-2">
+                  <p className="text-[10px] text-slate-400">
+                    Alternative presentation tool (does not capture your phone screen):
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPresentMenuOpen(false);
+                      setMobileShareModalOpen(true);
+                    }}
+                    className="w-full min-h-[42px] flex items-center justify-center gap-2 rounded-xl bg-white/10 hover:bg-white/16 border border-white/12 px-3 py-2 text-xs font-semibold text-white transition-colors cursor-pointer"
+                  >
+                    <ImageIcon className="h-4 w-4 text-[#93c5fd]" />
+                    <span>Present Image Slides</span>
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -5785,7 +6113,7 @@ export function ActiveMeetingScreen({
               className="w-full flex items-center gap-2 rounded-xl bg-white/8 hover:bg-white/15 px-3 py-2 font-medium cursor-pointer"
             >
               <ImageIcon className="h-4 w-4 text-[#93c5fd]" />
-              Present Slides / Rear Camera
+              Present Image Slides
             </button>
 
             {devices.cameras.length > 0 && (
@@ -5964,31 +6292,45 @@ export function ActiveMeetingScreen({
 
           <button
             type="button"
-            onClick={toggleScreenShare}
+            onClick={() => void toggleScreenShare()}
+            disabled={screenShareStarting}
             title={
               !canLocalUserPresent
                 ? 'Screen presenting denied by host'
                 : screenStream
-                  ? 'Stop presenting'
-                  : 'Present screen & audio options'
+                  ? 'Stop presenting screen'
+                  : screenCapabilities.canCaptureScreen
+                    ? 'Present screen'
+                    : 'Present screen (browser capability info)'
             }
             aria-label={
               !canLocalUserPresent
                 ? 'Screen presenting denied by host'
                 : screenStream
-                  ? 'Stop presenting'
+                  ? 'Stop presenting screen'
                   : 'Present screen'
             }
-            className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
+            className={`relative flex h-11 sm:h-12 shrink-0 items-center justify-center gap-1.5 rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
+              screenStream ? 'px-3.5 sm:px-4' : 'w-11 sm:w-12'
+            } ${
               !canLocalUserPresent
                 ? 'bg-[#ef4444]/80 text-white ring-2 ring-amber-400/80'
-                : screenStream || presentMenuOpen
-                  ? 'bg-[#2563eb] text-white'
-                  : 'bg-white/10 text-white hover:bg-white/20'
+                : screenStream
+                  ? 'bg-[#ef4444] hover:bg-rose-600 text-white shadow-md'
+                  : presentMenuOpen
+                    ? 'bg-[#2563eb] text-white'
+                    : 'bg-white/10 text-white hover:bg-white/20'
             }`}
           >
-            {!canLocalUserPresent ? (
+            {screenShareStarting ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : !canLocalUserPresent ? (
               <MonitorOff className="h-4 w-4" />
+            ) : screenStream ? (
+              <>
+                <MonitorOff className="h-4 w-4 shrink-0" />
+                <span className="text-xs font-semibold whitespace-nowrap">Stop</span>
+              </>
             ) : (
               <MonitorUp className="h-4 w-4" />
             )}
@@ -6181,71 +6523,50 @@ export function ActiveMeetingScreen({
         className="hidden"
       />
 
-      {/* Mobile & Alternative Presentation Modal */}
+      {/* Image Slide Deck Presentation Modal (Explicitly Separate from Screen Capture) */}
       {mobileShareModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4">
           <div className="w-full max-w-md rounded-2xl border border-white/15 bg-[#131b2e] p-6 text-white shadow-2xl space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h3 className="font-display text-base font-semibold text-white">
-                  Present to Meeting
+                  Present Image Slides
                 </h3>
                 <p className="text-xs text-slate-400 mt-1 leading-relaxed">
-                  {isDisplayMediaSupported()
-                    ? 'Choose an alternative way to present slides, images, or a live document camera.'
-                    : 'Mobile browsers restrict raw OS screen capture. Present slides/photos from your gallery or stream your rear camera directly to everyone in the call.'}
+                  Share a deck of PNG, JPG, or WebP slide images directly to everyone in the meeting room.
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setMobileShareModalOpen(false)}
-                aria-label="Close presentation options"
+                aria-label="Close slide deck options"
                 className="p-1.5 rounded-lg text-slate-400 hover:bg-white/10 hover:text-white cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
-            <div className="space-y-2.5">
-              <button
-                type="button"
-                disabled={mobileShareBusy}
-                onClick={() => mobileSlideInputRef.current?.click()}
-                className="w-full flex items-center gap-3.5 rounded-xl border border-[#2563eb]/40 bg-[#2563eb]/15 hover:bg-[#2563eb]/25 px-4 py-3.5 text-left transition-colors disabled:opacity-50 cursor-pointer"
-              >
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#2563eb] text-white">
-                  <ImageIcon className="h-5 w-5" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-white">Present Slides or Photos</p>
-                  <p className="text-xs text-slate-300 mt-0.5">
-                    Pick 1–25 images or slide screenshots from your device and step through them live.
-                  </p>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                disabled={mobileShareBusy}
-                onClick={startMobileRearCameraShare}
-                className="w-full flex items-center gap-3.5 rounded-xl border border-white/12 bg-white/6 hover:bg-white/12 px-4 py-3.5 text-left transition-colors disabled:opacity-50 cursor-pointer"
-              >
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
-                  <SwitchCamera className="h-5 w-5" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold text-white">Share Rear / Document Camera</p>
-                  <p className="text-xs text-slate-300 mt-0.5">
-                    Stream a whiteboard, notebook, or another screen using your rear camera.
-                  </p>
-                </div>
-              </button>
-            </div>
+            <button
+              type="button"
+              disabled={mobileShareBusy}
+              onClick={() => mobileSlideInputRef.current?.click()}
+              className="w-full flex items-center gap-3.5 rounded-xl border border-[#2563eb]/40 bg-[#2563eb]/15 hover:bg-[#2563eb]/25 px-4 py-3.5 text-left transition-colors disabled:opacity-50 cursor-pointer"
+            >
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#2563eb] text-white">
+                <ImageIcon className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-white">Choose Slides or Photos</p>
+                <p className="text-xs text-slate-300 mt-0.5">
+                  Pick 1–25 images from your device and step through them live with Previous / Next controls.
+                </p>
+              </div>
+            </button>
 
             {mobileShareBusy && (
               <div className="flex items-center justify-center gap-2 text-xs text-slate-300 pt-1">
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-[#60a5fa]" />
-                <span>Starting presentation...</span>
+                <span>Loading slides...</span>
               </div>
             )}
           </div>
