@@ -103,6 +103,7 @@ export function WorkspaceLayout({
     markAllNotificationsRead,
     markNotificationRead,
     deleteNotification,
+    clearAllNotifications,
     logout,
   } = useApp();
 
@@ -604,6 +605,7 @@ export function WorkspaceLayout({
         onMarkAllRead={markAllNotificationsRead}
         onMarkRead={markNotificationRead}
         onDeleteNotification={deleteNotification}
+        onClearAll={clearAllNotifications}
         onOpenHistory={handleOpenNotifHistory}
         onNavigate={handleNav}
         onQuickJoinCode={onQuickJoinCode}

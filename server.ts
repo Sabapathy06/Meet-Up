@@ -32,6 +32,7 @@ import {
   listUserNotifications,
   listUserRecentMeetings,
   listUserRecordings,
+  clearAllNotifications,
   deleteNotification,
   markAllNotificationsRead,
   markNotificationRead,
@@ -2664,6 +2665,15 @@ async function bootstrap() {
       res.json({ ok: true });
     } catch (error: unknown) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to mark notification as read' });
+    }
+  });
+
+  app.delete('/api/notifications', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      await clearAllNotifications(req.user!.uid);
+      res.json({ ok: true });
+    } catch (error: unknown) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to clear notifications' });
     }
   });
 

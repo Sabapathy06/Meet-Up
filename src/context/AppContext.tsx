@@ -68,6 +68,7 @@ interface AppContextValue {
   markAllNotificationsRead: () => Promise<void>;
   markNotificationRead: (id: number) => Promise<void>;
   deleteNotification: (id: number) => Promise<void>;
+  clearAllNotifications: () => Promise<void>;
   toasts: ToastItem[];
   pushToast: (title: string, variant?: ToastItem['variant'], description?: string) => void;
   dismissToast: (id: string) => void;
@@ -314,6 +315,22 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     [notifications, pushToast]
   );
 
+  const clearAllNotifications = useCallback(async () => {
+    if (!auth.currentUser || notifications.length === 0) return;
+    const previous = notifications;
+    setNotifications([]);
+    try {
+      await api.clearAllNotifications();
+    } catch (err) {
+      setNotifications(previous);
+      pushToast(
+        'Could not clear notifications',
+        'error',
+        err instanceof Error ? err.message : undefined
+      );
+    }
+  }, [notifications, pushToast]);
+
   useEffect(() => {
     api
       .getConfigStatus()
@@ -508,6 +525,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         markAllNotificationsRead,
         markNotificationRead,
         deleteNotification,
+        clearAllNotifications,
         toasts,
         pushToast,
         dismissToast,

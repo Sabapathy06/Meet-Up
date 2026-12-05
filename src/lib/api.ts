@@ -676,6 +676,11 @@ export const api = {
       method: 'DELETE',
     }),
 
+  clearAllNotifications: () =>
+    requestJson<{ ok: boolean }>('/api/notifications', {
+      method: 'DELETE',
+    }),
+
   generateAiSummary: (body: {
     meetingId?: string;
     meetingTitle: string;

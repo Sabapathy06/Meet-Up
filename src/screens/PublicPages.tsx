@@ -377,6 +377,21 @@ export function AboutPage({
   const handleSaveCreator = async (e: React.FormEvent) => {
     e.preventDefault();
     if (savingCreator) return;
+
+    const trimmedPhoto = draft.photoUrl.trim();
+    if (
+      trimmedPhoto &&
+      !trimmedPhoto.startsWith('/api/uploads/creator/') &&
+      !trimmedPhoto.startsWith('https://')
+    ) {
+      pushToast(
+        'Invalid photo URL',
+        'error',
+        'Use an uploaded photo or a valid HTTPS image URL.'
+      );
+      return;
+    }
+
     setSavingCreator(true);
     try {
       const res = await api.updateCreatorProfile({
@@ -391,7 +406,7 @@ export function AboutPage({
         creatorMessage: draft.creatorMessage.trim(),
         portfolioUrl: draft.portfolioUrl.trim(),
         linkedinUrl: draft.linkedinUrl.trim(),
-        photoUrl: draft.photoUrl.trim() || null,
+        photoUrl: trimmedPhoto || null,
       });
       setCreator(res.creator);
       setEditingCreator(false);
@@ -678,12 +693,23 @@ export function AboutPage({
                     Upload Creator Photo
                   </button>
                   <input
-                    type="url"
+                    type="text"
+                    inputMode="url"
+                    aria-label="Creator photo URL or uploaded photo path"
                     value={draft.photoUrl}
                     onChange={(e) => setDraft((d) => ({ ...d, photoUrl: e.target.value }))}
-                    placeholder="Or paste HTTPS photo URL (optional)"
+                    placeholder="Uploaded photo path or HTTPS photo URL (optional)"
                     className="flex-1 min-w-[220px] rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#0d1527] px-3 py-2 text-xs text-[#0f2350] dark:text-white"
                   />
+                  {draft.photoUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setDraft((d) => ({ ...d, photoUrl: '' }))}
+                      className="rounded-xl px-3 py-2 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  )}
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

@@ -214,6 +214,7 @@ export const notifications = pgTable(
     message: text('message').notNull(),
     notificationType: text('notification_type').default('system').notNull(), // invite | reminder | recording | system
     isRead: boolean('is_read').default(false).notNull(),
+    isDismissed: boolean('is_dismissed').default(false).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   },
   (table) => [index('idx_notifications_user_id').on(table.userId)]

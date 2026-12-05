@@ -1331,16 +1331,12 @@ export async function syncPendingInvitationsToNotifications(
     const existingNotifs = await db
       .select({
         message: notifications.message,
-        notificationType: notifications.notificationType,
       })
       .from(notifications)
-      .where(eq(notifications.userId, userId))
-      .orderBy(desc(notifications.createdAt))
-      .limit(60);
+      .where(and(eq(notifications.userId, userId), eq(notifications.notificationType, 'invite')));
 
     const existingInviteCodes = new Set<string>();
     for (const n of existingNotifs) {
-      if (n.notificationType !== 'invite') continue;
       const m = n.message.match(/ID:\s*([a-z0-9-]{6,24})/i);
       if (m?.[1]) {
         existingInviteCodes.add(m[1].toLowerCase());
@@ -1372,7 +1368,7 @@ export async function listUserNotifications(userId: string) {
     return await db
       .select()
       .from(notifications)
-      .where(eq(notifications.userId, userId))
+      .where(and(eq(notifications.userId, userId), eq(notifications.isDismissed, false)))
       .orderBy(desc(notifications.createdAt))
       .limit(30);
   } catch (error) {
@@ -1386,7 +1382,7 @@ export async function markAllNotificationsRead(userId: string) {
     await db
       .update(notifications)
       .set({ isRead: true })
-      .where(eq(notifications.userId, userId));
+      .where(and(eq(notifications.userId, userId), eq(notifications.isDismissed, false)));
   } catch (error) {
     console.error('Database query failed (markAllNotificationsRead):', error);
     throw new Error('Failed to update notifications.', { cause: error });
@@ -1409,13 +1405,26 @@ export async function markNotificationRead(userId: string, notificationId: numbe
 
 export async function deleteNotification(userId: string, notificationId: number) {
   try {
-    const deleted = await db
-      .delete(notifications)
+    const updated = await db
+      .update(notifications)
+      .set({ isDismissed: true, isRead: true })
       .where(and(eq(notifications.id, notificationId), eq(notifications.userId, userId)))
       .returning({ id: notifications.id });
-    return deleted.length > 0;
+    return updated.length > 0;
   } catch (error) {
     console.error('Database query failed (deleteNotification):', error);
     throw new Error('Failed to delete notification.', { cause: error });
+  }
+}
+
+export async function clearAllNotifications(userId: string) {
+  try {
+    await db
+      .update(notifications)
+      .set({ isDismissed: true, isRead: true })
+      .where(and(eq(notifications.userId, userId), eq(notifications.isDismissed, false)));
+  } catch (error) {
+    console.error('Database query failed (clearAllNotifications):', error);
+    throw new Error('Failed to clear notifications.', { cause: error });
   }
 }

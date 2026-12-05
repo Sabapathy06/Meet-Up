@@ -984,6 +984,7 @@ export function SettingsScreen({
     markAllNotificationsRead,
     markNotificationRead,
     deleteNotification,
+    clearAllNotifications,
     refreshProfile,
     applyProfileUpdate,
     requestPasswordReset,
@@ -2400,6 +2401,16 @@ export function SettingsScreen({
                           className="min-h-[36px] px-2 text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff] hover:underline cursor-pointer"
                         >
                           {t('header.markAllRead')}
+                        </button>
+                      )}
+                      {notifications.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void clearAllNotifications()}
+                          className="min-h-[36px] inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Clear all
                         </button>
                       )}
                     </div>

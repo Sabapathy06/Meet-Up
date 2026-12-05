@@ -30,6 +30,7 @@ interface NotificationCenterProps {
   onMarkAllRead: () => Promise<void>;
   onMarkRead?: (id: number) => Promise<void>;
   onDeleteNotification?: (id: number) => Promise<void>;
+  onClearAll?: () => Promise<void>;
   onOpenHistory?: () => void;
   onNavigate: (screen: AppScreen) => void;
   onQuickJoinCode?: (code: string) => void;
@@ -117,6 +118,7 @@ export function NotificationCenter({
   onMarkAllRead,
   onMarkRead,
   onDeleteNotification,
+  onClearAll,
   onOpenHistory,
   onNavigate,
   onQuickJoinCode,
@@ -124,6 +126,7 @@ export function NotificationCenter({
 }: NotificationCenterProps) {
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [markingAll, setMarkingAll] = useState(false);
+  const [clearingAll, setClearingAll] = useState(false);
   const [position, setPosition] = useState<PanelPosition>({
     mode: 'floating',
     top: 68,
@@ -238,6 +241,16 @@ export function NotificationCenter({
     }
   };
 
+  const handleClearAll = async () => {
+    if (!onClearAll || clearingAll || notifications.length === 0) return;
+    setClearingAll(true);
+    try {
+      await onClearAll();
+    } finally {
+      setClearingAll(false);
+    }
+  };
+
   if (!open || typeof document === 'undefined') return null;
 
   const isMobile = position.mode === 'mobile';
@@ -289,10 +302,24 @@ export function NotificationCenter({
                 onClick={() => void handleMarkAll()}
                 title={t('header.markAllRead')}
                 aria-label={t('header.markAllRead')}
-                className="inline-flex items-center gap-1 min-h-[36px] rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#2563eb] dark:text-[#93c5fd] hover:bg-blue-50 dark:hover:bg-[#2563eb]/15 transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]"
+                className="inline-flex items-center gap-1 min-h-[36px] rounded-lg px-2 py-1.5 text-xs font-semibold text-[#2563eb] dark:text-[#93c5fd] hover:bg-blue-50 dark:hover:bg-[#2563eb]/15 transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]"
               >
                 <CheckCheck className="h-3.5 w-3.5 shrink-0" />
                 <span className="hidden min-[380px]:inline">Mark all read</span>
+              </button>
+            )}
+
+            {notifications.length > 0 && onClearAll && (
+              <button
+                type="button"
+                disabled={clearingAll}
+                onClick={() => void handleClearAll()}
+                title="Clear all notifications"
+                aria-label="Clear all notifications"
+                className="inline-flex items-center gap-1 min-h-[36px] rounded-lg px-2 py-1.5 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]"
+              >
+                <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden min-[420px]:inline">Clear all</span>
               </button>
             )}
 
