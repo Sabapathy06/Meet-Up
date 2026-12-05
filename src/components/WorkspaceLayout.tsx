@@ -26,6 +26,7 @@ import { FounderBadge } from './FounderBadge';
 import { GeminiChatDrawer } from './GeminiChatDrawer';
 import { NotificationCenter } from './NotificationCenter';
 import { ParticipantAvatar } from './ParticipantAvatar';
+import { ProfileVerificationBadges } from './VerifiedBadge';
 import { useApp } from '../context/AppContext';
 import type { TranslationKey } from '../lib/i18n';
 import type { AppScreen } from '../types/connectmeet';
@@ -386,6 +387,12 @@ export function WorkspaceLayout({
                 <p className="text-sm font-semibold text-[#0f2350] dark:text-white truncate">
                   {displayName}
                 </p>
+                <ProfileVerificationBadges
+                  emailVerified={profile?.emailVerified}
+                  phoneVerified={profile?.phoneVerified}
+                  iconOnly
+                  size="xs"
+                />
                 {isFounder && <FounderBadge variant="profile" size="xs" />}
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
@@ -456,6 +463,12 @@ export function WorkspaceLayout({
                       <p className="text-xs font-semibold text-[#0f2350] dark:text-white truncate">
                         {displayName}
                       </p>
+                      <ProfileVerificationBadges
+                        emailVerified={profile?.emailVerified}
+                        phoneVerified={profile?.phoneVerified}
+                        iconOnly
+                        size="xs"
+                      />
                       {isFounder && <FounderBadge variant="profile" size="xs" />}
                     </div>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
@@ -591,6 +604,13 @@ export function WorkspaceLayout({
               <span className="hidden sm:inline max-w-[110px] truncate">
                 {displayName.split(' ')[0]}
               </span>
+              <ProfileVerificationBadges
+                emailVerified={profile?.emailVerified}
+                phoneVerified={profile?.phoneVerified}
+                iconOnly
+                size="xs"
+                className="hidden sm:inline-flex"
+              />
               <ChevronDown className="hidden min-[360px]:block h-3.5 w-3.5 text-slate-400 shrink-0" />
             </button>
           </div>
@@ -644,10 +664,15 @@ export function WorkspaceLayout({
               className="fixed z-[90] rounded-2xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] shadow-xl shadow-slate-900/15 dark:shadow-black/55 overflow-hidden animate-overlay-enter"
             >
               <div className="px-4 py-3 border-b border-[#0f2350]/8 dark:border-white/8">
-                <div className="flex items-center gap-1.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                   <p className="text-xs font-semibold text-[#0f2350] dark:text-white truncate">
                     {displayName}
                   </p>
+                  <ProfileVerificationBadges
+                    emailVerified={profile?.emailVerified}
+                    phoneVerified={profile?.phoneVerified}
+                    size="xs"
+                  />
                   {isFounder && <FounderBadge variant="profile" size="xs" />}
                 </div>
                 {profile?.username && (

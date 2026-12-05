@@ -323,6 +323,8 @@ export function AboutPage({
   });
   const [savingCreator, setSavingCreator] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [removePhotoRequested, setRemovePhotoRequested] = useState(false);
+  const [photoImgFailed, setPhotoImgFailed] = useState(false);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -332,6 +334,7 @@ export function AboutPage({
       .then((res) => {
         if (active && res.creator) {
           setCreator(res.creator);
+          setPhotoImgFailed(false);
         }
       })
       .catch(() => {
@@ -354,6 +357,7 @@ export function AboutPage({
       linkedinUrl: creator.linkedinUrl,
       photoUrl: creator.photoUrl || '',
     });
+    setRemovePhotoRequested(false);
     setEditingCreator(true);
   };
 
@@ -365,7 +369,9 @@ export function AboutPage({
       const res = await api.uploadCreatorPhoto(file);
       setCreator(res.creator);
       setDraft((prev) => ({ ...prev, photoUrl: res.photoUrl }));
-      pushToast('Creator photo updated', 'success');
+      setRemovePhotoRequested(false);
+      setPhotoImgFailed(false);
+      pushToast('Creator photo saved permanently', 'success');
     } catch (err: unknown) {
       pushToast('Upload failed', 'error', err instanceof Error ? err.message : 'Unable to upload photo.');
     } finally {
@@ -406,9 +412,15 @@ export function AboutPage({
         creatorMessage: draft.creatorMessage.trim(),
         portfolioUrl: draft.portfolioUrl.trim(),
         linkedinUrl: draft.linkedinUrl.trim(),
-        photoUrl: trimmedPhoto || null,
+        ...(removePhotoRequested
+          ? { removePhoto: true }
+          : trimmedPhoto
+            ? { photoUrl: trimmedPhoto }
+            : {}),
       });
       setCreator(res.creator);
+      setRemovePhotoRequested(false);
+      setPhotoImgFailed(false);
       setEditingCreator(false);
       pushToast('Creator profile saved', 'success');
     } catch (err: unknown) {
@@ -581,11 +593,12 @@ export function AboutPage({
               {/* Portrait & Links Column */}
               <div className="lg:col-span-4 flex flex-col items-center lg:items-start text-center lg:text-left">
                 <div className="relative h-24 w-24 sm:h-28 sm:w-28 rounded-2xl overflow-hidden border border-[#0f2350]/12 dark:border-white/15 bg-[#2563eb] flex items-center justify-center mb-4">
-                  {creator.photoUrl ? (
+                  {creator.photoUrl && !photoImgFailed ? (
                     <img
                       src={creator.photoUrl}
                       alt={creator.fullName}
                       referrerPolicy="no-referrer"
+                      onError={() => setPhotoImgFailed(true)}
                       className="h-full w-full object-cover"
                     />
                   ) : (
@@ -697,14 +710,20 @@ export function AboutPage({
                     inputMode="url"
                     aria-label="Creator photo URL or uploaded photo path"
                     value={draft.photoUrl}
-                    onChange={(e) => setDraft((d) => ({ ...d, photoUrl: e.target.value }))}
+                    onChange={(e) => {
+                      setDraft((d) => ({ ...d, photoUrl: e.target.value }));
+                      setRemovePhotoRequested(false);
+                    }}
                     placeholder="Uploaded photo path or HTTPS photo URL (optional)"
                     className="flex-1 min-w-[220px] rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#0d1527] px-3 py-2 text-xs text-[#0f2350] dark:text-white"
                   />
                   {draft.photoUrl && (
                     <button
                       type="button"
-                      onClick={() => setDraft((d) => ({ ...d, photoUrl: '' }))}
+                      onClick={() => {
+                        setDraft((d) => ({ ...d, photoUrl: '' }));
+                        setRemovePhotoRequested(true);
+                      }}
                       className="rounded-xl px-3 py-2 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer"
                     >
                       Remove

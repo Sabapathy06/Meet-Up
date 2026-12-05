@@ -71,12 +71,20 @@ export function extractNormalizedMeetingCode(raw: string): string {
 }
 
 function normalizeProfile<T extends typeof profiles.$inferSelect>(row: T) {
+  const emailVerified = Boolean(row.emailVerified);
+  const phoneVerified = Boolean(row.phoneVerified);
   return {
     ...row,
     displayName: (row.displayName && row.displayName.trim()) || row.fullName,
     username: row.username || null,
     bio: row.bio || '',
     defaultAvatar: row.defaultAvatar || null,
+    emailVerified,
+    emailVerifiedAt: row.emailVerifiedAt ? row.emailVerifiedAt.toISOString() : null,
+    phoneNumber: row.phoneNumber || null,
+    phoneVerified,
+    phoneVerifiedAt: row.phoneVerifiedAt ? row.phoneVerifiedAt.toISOString() : null,
+    isVerified: emailVerified && phoneVerified,
   };
 }
 
@@ -90,6 +98,14 @@ export async function getOrCreateProfile(
     const safeName = (fullName && fullName.trim()) || email.split('@')[0] || 'MeetUp User';
     const personalCode = generateMeetingCode();
 
+    const safeInitialAvatar =
+      typeof avatarUrl === 'string' &&
+      avatarUrl.trim() &&
+      !avatarUrl.trim().startsWith('blob:') &&
+      !avatarUrl.trim().startsWith('data:')
+        ? avatarUrl.trim()
+        : null;
+
     const [profile] = await db
       .insert(profiles)
       .values({
@@ -98,7 +114,7 @@ export async function getOrCreateProfile(
         fullName: safeName,
         displayName: safeName,
         bio: '',
-        avatarUrl: avatarUrl || null,
+        avatarUrl: safeInitialAvatar,
         defaultAvatar: null,
         personalMeetingCode: personalCode,
       })
@@ -171,7 +187,18 @@ export async function getProfileWithSettings(uid: string) {
 }
 
 export async function getProfilesByIds(userIds: string[]) {
-  if (!userIds.length) return new Map<string, { fullName: string; displayName: string; avatarUrl: string | null; defaultAvatar: string | null }>();
+  if (!userIds.length)
+    return new Map<
+      string,
+      {
+        fullName: string;
+        displayName: string;
+        avatarUrl: string | null;
+        defaultAvatar: string | null;
+        emailVerified: boolean;
+        phoneVerified: boolean;
+      }
+    >();
   try {
     const uniqueIds = Array.from(new Set(userIds.filter(Boolean)));
     const rows = await db
@@ -181,13 +208,22 @@ export async function getProfilesByIds(userIds: string[]) {
         displayName: profiles.displayName,
         avatarUrl: profiles.avatarUrl,
         defaultAvatar: profiles.defaultAvatar,
+        emailVerified: profiles.emailVerified,
+        phoneVerified: profiles.phoneVerified,
       })
       .from(profiles)
       .where(inArray(profiles.id, uniqueIds));
 
     const map = new Map<
       string,
-      { fullName: string; displayName: string; avatarUrl: string | null; defaultAvatar: string | null }
+      {
+        fullName: string;
+        displayName: string;
+        avatarUrl: string | null;
+        defaultAvatar: string | null;
+        emailVerified: boolean;
+        phoneVerified: boolean;
+      }
     >();
     rows.forEach((r) => {
       map.set(r.id, {
@@ -195,6 +231,8 @@ export async function getProfilesByIds(userIds: string[]) {
         displayName: (r.displayName && r.displayName.trim()) || r.fullName,
         avatarUrl: r.avatarUrl || null,
         defaultAvatar: r.defaultAvatar || null,
+        emailVerified: Boolean(r.emailVerified),
+        phoneVerified: Boolean(r.phoneVerified),
       });
     });
     return map;

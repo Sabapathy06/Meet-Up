@@ -22,13 +22,21 @@ export const profiles = pgTable(
     username: text('username'),
     bio: text('bio').default('').notNull(),
     email: text('email').notNull().unique(),
+    emailVerified: boolean('email_verified').default(false).notNull(),
+    emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
+    phoneNumber: text('phone_number'),
+    phoneVerified: boolean('phone_verified').default(false).notNull(),
+    phoneVerifiedAt: timestamp('phone_verified_at', { withTimezone: true }),
     avatarUrl: text('avatar_url'),
     defaultAvatar: text('default_avatar'),
     personalMeetingCode: text('personal_meeting_code').notNull().unique(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index('idx_profiles_username').on(table.username)]
+  (table) => [
+    index('idx_profiles_username').on(table.username),
+    index('idx_profiles_phone_number').on(table.phoneNumber),
+  ]
 );
 
 // 2. Meetings
@@ -451,6 +459,47 @@ export const creatorProfileConfig = pgTable('creator_profile_config', {
   updatedBy: text('updated_by'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
+
+// 19. Durable Uploaded Media (persists admin/creator photos, user avatars, and feedback images across restarts)
+export const storedMedia = pgTable(
+  'stored_media',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    filename: text('filename').notNull().unique(),
+    category: text('category').notNull(), // creator | avatar | feedback
+    mimeType: text('mime_type').notNull(), // image/jpeg | image/png | image/webp
+    dataBase64: text('data_base64').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    uploadedBy: text('uploaded_by'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_stored_media_category').on(table.category),
+    index('idx_stored_media_uploaded_by').on(table.uploadedBy),
+  ]
+);
+
+// 20. Verification OTPs (salted HMAC-SHA256 hashed 6-digit codes for email & phone confirmation)
+export const verificationOtps = pgTable(
+  'verification_otps',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: text('user_id')
+      .references(() => profiles.id, { onDelete: 'cascade' })
+      .notNull(),
+    channel: text('channel').notNull(), // email | phone
+    target: text('target').notNull(), // normalized email or E.164 phone number
+    codeHash: text('code_hash').notNull(),
+    attempts: integer('attempts').default(0).notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    consumedAt: timestamp('consumed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    index('idx_verification_otps_user_channel').on(table.userId, table.channel),
+    index('idx_verification_otps_expires_at').on(table.expiresAt),
+  ]
+);
 
 // Drizzle Relations
 export const profilesRelations = relations(profiles, ({ many, one }) => ({

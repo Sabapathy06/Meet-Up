@@ -106,6 +106,8 @@ export function FounderControlCenterScreen({ onNavigate }: FounderControlCenterS
   const [loadingCreator, setLoadingCreator] = useState(false);
   const [savingCreator, setSavingCreator] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [removePhotoRequested, setRemovePhotoRequested] = useState(false);
+  const [photoImgFailed, setPhotoImgFailed] = useState(false);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadOverview = useCallback(async () => {
@@ -140,6 +142,8 @@ export function FounderControlCenterScreen({ onNavigate }: FounderControlCenterS
         linkedinUrl: res.creator.linkedinUrl,
         photoUrl: res.creator.photoUrl || '',
       });
+      setRemovePhotoRequested(false);
+      setPhotoImgFailed(false);
     } catch (err: unknown) {
       pushToast(
         'Could not load creator profile',
@@ -193,7 +197,9 @@ export function FounderControlCenterScreen({ onNavigate }: FounderControlCenterS
       const res = await api.uploadCreatorPhoto(file);
       setCreator(res.creator);
       setCreatorDraft((prev) => ({ ...prev, photoUrl: res.photoUrl }));
-      pushToast('Creator profile photo updated', 'success');
+      setRemovePhotoRequested(false);
+      setPhotoImgFailed(false);
+      pushToast('Creator profile photo saved permanently', 'success');
     } catch (err: unknown) {
       pushToast(
         'Photo upload failed',
@@ -211,6 +217,7 @@ export function FounderControlCenterScreen({ onNavigate }: FounderControlCenterS
     if (savingCreator) return;
     setSavingCreator(true);
     try {
+      const trimmedPhoto = creatorDraft.photoUrl.trim();
       const res = await api.updateCreatorProfile({
         fullName: creatorDraft.fullName.trim(),
         designation: creatorDraft.designation.trim(),
@@ -223,9 +230,15 @@ export function FounderControlCenterScreen({ onNavigate }: FounderControlCenterS
         creatorMessage: creatorDraft.creatorMessage.trim(),
         portfolioUrl: creatorDraft.portfolioUrl.trim(),
         linkedinUrl: creatorDraft.linkedinUrl.trim(),
-        photoUrl: creatorDraft.photoUrl.trim() || null,
+        ...(removePhotoRequested
+          ? { removePhoto: true }
+          : trimmedPhoto
+            ? { photoUrl: trimmedPhoto }
+            : {}),
       });
       setCreator(res.creator);
+      setCreatorDraft((prev) => ({ ...prev, photoUrl: res.creator.photoUrl || '' }));
+      setRemovePhotoRequested(false);
       pushToast('Public Creator Profile updated', 'success');
     } catch (err: unknown) {
       pushToast(
@@ -762,10 +775,11 @@ export function FounderControlCenterScreen({ onNavigate }: FounderControlCenterS
             <form onSubmit={handleSaveCreatorProfile} className="p-6 space-y-5">
               <div className="flex flex-wrap items-center gap-4 pb-4 border-b border-[#0f2350]/8 dark:border-white/8">
                 <div className="h-20 w-20 rounded-2xl overflow-hidden border border-[#0f2350]/12 dark:border-white/15 bg-gradient-to-br from-[#2563eb] to-[#0891b2] flex items-center justify-center shrink-0">
-                  {creatorDraft.photoUrl ? (
+                  {creatorDraft.photoUrl && !photoImgFailed ? (
                     <img
                       src={creatorDraft.photoUrl}
                       alt={creatorDraft.fullName}
+                      onError={() => setPhotoImgFailed(true)}
                       className="h-full w-full object-cover"
                     />
                   ) : (
@@ -803,13 +817,22 @@ export function FounderControlCenterScreen({ onNavigate }: FounderControlCenterS
                     {creatorDraft.photoUrl && (
                       <button
                         type="button"
-                        onClick={() => setCreatorDraft((p) => ({ ...p, photoUrl: '' }))}
+                        onClick={() => {
+                          setCreatorDraft((p) => ({ ...p, photoUrl: '' }));
+                          setRemovePhotoRequested(true);
+                          setPhotoImgFailed(false);
+                        }}
                         className="rounded-xl px-3 py-2 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10 cursor-pointer"
                       >
                         Remove Photo
                       </button>
                     )}
                   </div>
+                  {photoImgFailed && (
+                    <p className="text-[11px] text-amber-600 dark:text-amber-400">
+                      Previous photo was uploaded before permanent database storage. Please upload your photo once to save it permanently.
+                    </p>
+                  )}
                 </div>
               </div>
 

@@ -234,6 +234,81 @@ export const api = {
       method: 'DELETE',
     }),
 
+  getVerificationStatus: () =>
+    requestJson<{
+      emailVerified: boolean;
+      emailVerifiedAt: string | null;
+      phoneNumber: string | null;
+      phoneVerified: boolean;
+      phoneVerifiedAt: string | null;
+      emailCooldownSeconds: number;
+      phoneCooldownSeconds: number;
+      emailProviderConfigured: boolean;
+      emailTestingDomain: boolean;
+      smsProviderConfigured: boolean;
+      smsProviderName: string | null;
+    }>('/api/profile/verification/status'),
+
+  requestEmailVerificationOtp: () =>
+    requestJson<{
+      sent: boolean;
+      alreadyVerified?: boolean;
+      deliveryChannel?: 'email';
+      maskedTarget?: string;
+      expiresInSeconds?: number;
+      cooldownSeconds?: number;
+      notice: string;
+      profile?: UserProfile;
+    }>('/api/profile/verification/email/request', {
+      method: 'POST',
+    }),
+
+  verifyEmailOtp: (code: string) =>
+    requestJson<{ verified: boolean; profile: UserProfile }>(
+      '/api/profile/verification/email/verify',
+      {
+        method: 'POST',
+        body: JSON.stringify({ code }),
+      }
+    ),
+
+  savePhoneNumber: (phoneNumber: string | null) =>
+    requestJson<{
+      saved: boolean;
+      profile: UserProfile;
+      smsProviderConfigured: boolean;
+      notice: string;
+    }>('/api/profile/phone', {
+      method: 'PUT',
+      body: JSON.stringify({ phoneNumber }),
+    }),
+
+  requestPhoneVerificationOtp: (phoneNumber: string) =>
+    requestJson<{
+      sent: boolean;
+      alreadyVerified?: boolean;
+      smsUnavailable?: boolean;
+      deliveryChannel?: 'sms';
+      maskedTarget?: string;
+      normalizedPhone?: string;
+      expiresInSeconds?: number;
+      cooldownSeconds?: number;
+      notice: string;
+      profile?: UserProfile;
+    }>('/api/profile/verification/phone/request', {
+      method: 'POST',
+      body: JSON.stringify({ phoneNumber }),
+    }),
+
+  verifyPhoneOtp: (phoneNumber: string, code: string) =>
+    requestJson<{ verified: boolean; profile: UserProfile }>(
+      '/api/profile/verification/phone/verify',
+      {
+        method: 'POST',
+        body: JSON.stringify({ phoneNumber, code }),
+      }
+    ),
+
   updateSettings: (body: Partial<UserSettings>) =>
     requestJson<{ settings: UserSettings }>('/api/settings', {
       method: 'PUT',
@@ -421,6 +496,8 @@ export const api = {
         displayName: string;
         avatarUrl?: string | null;
         defaultAvatar?: string | null;
+        emailVerified?: boolean;
+        phoneVerified?: boolean;
         role: 'host' | 'co_host' | 'participant';
         isFounder?: boolean;
         isMuted: boolean;
@@ -1070,7 +1147,7 @@ export const api = {
   getCreatorProfile: () =>
     requestJson<{ creator: CreatorProfileData }>('/api/creator-profile', {}, false),
 
-  updateCreatorProfile: (body: Partial<CreatorProfileData>) =>
+  updateCreatorProfile: (body: Partial<CreatorProfileData> & { removePhoto?: boolean }) =>
     requestJson<{ creator: CreatorProfileData }>('/api/admin/creator-profile', {
       method: 'PATCH',
       body: JSON.stringify(body),

@@ -35,6 +35,7 @@ import {
   buildMeetingInvitationTemplate,
   buildMeetingReminderTemplate,
   buildMeetingRescheduledTemplate,
+  buildVerificationOtpEmailTemplate,
   sanitizeHeaderText,
 } from './emailTemplates.ts';
 
@@ -58,7 +59,8 @@ export type EmailType =
   | 'admin_test'
   | 'contact_inquiry'
   | 'feedback_confirmation'
-  | 'feedback_status_update';
+  | 'feedback_status_update'
+  | 'verification_otp';
 
 export interface SendEmailInput {
   to: string;
@@ -896,6 +898,36 @@ export async function sendFeedbackStatusUpdateEmail(input: {
     idempotencyKey: `feedback-update:${input.referenceId}:${input.statusLabel}:${updateBucket}`,
     triggeredByUserId: input.triggeredByUserId || null,
     metadata: { referenceId: input.referenceId, status: input.statusLabel },
+  });
+}
+
+export async function sendVerificationOtpEmail(input: {
+  to: string;
+  recipientName: string;
+  code: string;
+  purpose: 'email' | 'phone';
+  targetLabel: string;
+  expiresMinutes: number;
+  triggeredByUserId: string;
+}): Promise<EmailSendResult | null> {
+  if (!getResendApiKey() || !isValidEmailAddress(input.to)) {
+    return null;
+  }
+  const template = buildVerificationOtpEmailTemplate({
+    recipientName: input.recipientName,
+    code: input.code,
+    purpose: input.purpose,
+    targetLabel: input.targetLabel,
+    expiresMinutes: input.expiresMinutes,
+  });
+  return sendEmail({
+    to: input.to,
+    subject: template.subject,
+    html: template.html,
+    text: template.text,
+    emailType: 'verification_otp',
+    triggeredByUserId: input.triggeredByUserId,
+    metadata: { purpose: input.purpose },
   });
 }
 

@@ -32,6 +32,12 @@ export interface UserProfile {
   username: string | null;
   bio: string;
   email: string;
+  emailVerified: boolean;
+  emailVerifiedAt: string | null;
+  phoneNumber: string | null;
+  phoneVerified: boolean;
+  phoneVerifiedAt: string | null;
+  isVerified: boolean;
   avatarUrl: string | null;
   defaultAvatar: string | null;
   personalMeetingCode: string;

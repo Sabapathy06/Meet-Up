@@ -700,3 +700,76 @@ export function buildFeedbackStatusUpdateTemplate(input: {
 
   return { subject, html, text: textLines.join('\n') };
 }
+
+export function buildVerificationOtpEmailTemplate(input: {
+  recipientName: string;
+  code: string;
+  purpose: 'email' | 'phone';
+  targetLabel: string;
+  expiresMinutes: number;
+}): RenderedEmailTemplate {
+  const cleanName = sanitizeHeaderText(input.recipientName, 80) || 'there';
+  const cleanCode = input.code.replace(/\D/g, '').slice(0, 6);
+  const cleanTarget = sanitizeHeaderText(input.targetLabel, 120);
+  const isEmail = input.purpose === 'email';
+
+  const subject = isEmail
+    ? `Your MeetUp email verification code: ${cleanCode}`
+    : `Your MeetUp phone confirmation code: ${cleanCode}`;
+
+  const heading = isEmail
+    ? 'Verify your email address'
+    : 'Confirm your phone number';
+
+  const introHtml = isEmail
+    ? `<p style="margin: 0;">Hi ${escapeHtml(cleanName)}, enter the 6-digit verification code below in MeetUp Profile Settings to verify your email address.</p>`
+    : `<p style="margin: 0;">Hi ${escapeHtml(cleanName)}, enter the 6-digit verification code below in MeetUp Profile Settings to confirm and save your phone number (<strong>${escapeHtml(cleanTarget)}</strong>).</p>`;
+
+  const codeBoxHtml = `
+    <div style="margin: 18px 0; padding: 18px 20px; border-radius: 14px; background: #eff6ff; border: 1px solid #bfdbfe; text-align: center;">
+      <div style="font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.12em; color: #1d4ed8; margin-bottom: 6px;">
+        One-Time Verification Code
+      </div>
+      <div style="font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 32px; font-weight: 800; letter-spacing: 0.24em; color: #0f172a;">
+        ${escapeHtml(cleanCode)}
+      </div>
+      <div style="font-size: 12px; color: #475569; margin-top: 8px;">
+        Expires in ${input.expiresMinutes} minutes &middot; Single use only
+      </div>
+    </div>`;
+
+  const html = renderMeetUpEmailLayout({
+    preheader: `Your MeetUp verification code is ${cleanCode}. It expires in ${input.expiresMinutes} minutes.`,
+    badgeText: isEmail ? 'Email Verification' : 'Phone Confirmation',
+    badgeTone: 'blue',
+    heading,
+    introHtml,
+    detailsRows: [
+      { label: isEmail ? 'Email Address' : 'Phone Number', value: cleanTarget, monospace: !isEmail },
+      { label: 'Code Validity', value: `${input.expiresMinutes} minutes` },
+    ],
+    bodyNoteHtml: codeBoxHtml,
+    secondaryNote:
+      'If you did not request this verification code, you can safely ignore this message. Never share your OTP code with anyone.',
+    footerReason: 'Sent by MeetUp Account Security for profile verification.',
+  });
+
+  const textLines = [
+    subject,
+    '',
+    `Hi ${cleanName},`,
+    isEmail
+      ? `Use this 6-digit code to verify your MeetUp email address (${cleanTarget}):`
+      : `Use this 6-digit code to confirm and save your MeetUp phone number (${cleanTarget}):`,
+    '',
+    `Verification Code: ${cleanCode}`,
+    `Valid for: ${input.expiresMinutes} minutes (single use only)`,
+    '',
+    'If you did not request this code, please ignore this email.',
+    '',
+    `MeetUp — ${MEETUP_SITE_URL}/`,
+  ];
+
+  return { subject, html, text: textLines.join('\n') };
+}
+

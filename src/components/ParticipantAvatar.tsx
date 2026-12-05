@@ -190,13 +190,19 @@ export const ParticipantAvatar = React.memo(function ParticipantAvatar({
   className = '',
 }: ParticipantAvatarProps) {
   const [imgFailed, setImgFailed] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
 
   useEffect(() => {
     setImgFailed(false);
+    setRetryCount(0);
   }, [avatarUrl]);
 
   const sizeStyle = SIZE_CLASSES[size];
   const cleanUrl = avatarUrl && avatarUrl.trim() ? avatarUrl.trim() : null;
+  const effectiveSrc =
+    cleanUrl && retryCount > 0 && cleanUrl.startsWith('/api/uploads/')
+      ? `${cleanUrl}${cleanUrl.includes('?') ? '&' : '?'}r=${retryCount}`
+      : cleanUrl;
   const preset = getDefaultAvatarPreset(defaultAvatar);
   const initials = getInitials(name);
   const initialsGradient = pickInitialsGradient(userId || name);
@@ -205,17 +211,27 @@ export const ParticipantAvatar = React.memo(function ParticipantAvatar({
     ? 'ring-2 ring-[#10b981] ring-offset-2 ring-offset-[#131b2e]'
     : 'ring-1 ring-white/15';
 
+  const handleImgError = () => {
+    if (cleanUrl && cleanUrl.startsWith('/api/uploads/') && retryCount < 1) {
+      window.setTimeout(() => {
+        setRetryCount((prev) => prev + 1);
+      }, 900);
+      return;
+    }
+    setImgFailed(true);
+  };
+
   // Priority 1: Uploaded / linked profile photo
-  if (cleanUrl && !imgFailed) {
+  if (effectiveSrc && !imgFailed) {
     return (
       <div
         className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-slate-800 shadow-md ${sizeStyle.box} ${ringClass} ${className}`}
       >
         <img
-          src={cleanUrl}
+          src={effectiveSrc}
           alt={name}
           referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
+          onError={handleImgError}
           className="h-full w-full object-cover"
         />
       </div>

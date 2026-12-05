@@ -24,6 +24,7 @@ import {
   Mic,
   Moon,
   Palette,
+  Phone,
   Play,
   RefreshCw,
   RotateCcw,
@@ -48,6 +49,50 @@ import {
   ParticipantAvatar,
   getInitials,
 } from '../components/ParticipantAvatar';
+import { ProfileVerificationBadges } from '../components/VerifiedBadge';
+
+const COUNTRY_DIAL_CODES: Array<{ code: string; label: string }> = [
+  { code: '+91', label: 'IN (+91)' },
+  { code: '+1', label: 'US/CA (+1)' },
+  { code: '+44', label: 'UK (+44)' },
+  { code: '+61', label: 'AU (+61)' },
+  { code: '+65', label: 'SG (+65)' },
+  { code: '+971', label: 'AE (+971)' },
+  { code: '+49', label: 'DE (+49)' },
+  { code: '+33', label: 'FR (+33)' },
+  { code: '+81', label: 'JP (+81)' },
+  { code: '+82', label: 'KR (+82)' },
+  { code: '+55', label: 'BR (+55)' },
+  { code: '+27', label: 'ZA (+27)' },
+  { code: '+234', label: 'NG (+234)' },
+  { code: '+62', label: 'ID (+62)' },
+  { code: '+63', label: 'PH (+63)' },
+  { code: '+60', label: 'MY (+60)' },
+  { code: '+31', label: 'NL (+31)' },
+  { code: '+34', label: 'ES (+34)' },
+  { code: '+39', label: 'IT (+39)' },
+  { code: '+52', label: 'MX (+52)' },
+  { code: '+92', label: 'PK (+92)' },
+  { code: '+880', label: 'BD (+880)' },
+  { code: '+94', label: 'LK (+94)' },
+  { code: '+977', label: 'NP (+977)' },
+];
+
+function splitPhoneE164(phone?: string | null): { countryCode: string; localNumber: string } {
+  const cleaned = (phone || '').trim().replace(/[\s\-().]/g, '');
+  if (!cleaned) return { countryCode: '+91', localNumber: '' };
+  // Match longest dial code first (e.g. +971 before +9)
+  const sorted = [...COUNTRY_DIAL_CODES].sort((a, b) => b.code.length - a.code.length);
+  for (const item of sorted) {
+    if (cleaned.startsWith(item.code)) {
+      return {
+        countryCode: item.code,
+        localNumber: cleaned.slice(item.code.length),
+      };
+    }
+  }
+  return { countryCode: '+91', localNumber: cleaned.replace(/^\+/, '') };
+}
 import { useApp } from '../context/AppContext';
 import { api } from '../lib/api';
 import {
@@ -821,6 +866,29 @@ export function SettingsScreen({
     message: string;
   } | null>(null);
 
+  // --- Email & Phone Verification state ---
+  const initialSplitPhone = splitPhoneE164(profile?.phoneNumber);
+  const [emailOtpSent, setEmailOtpSent] = useState(false);
+  const [emailOtpCode, setEmailOtpCode] = useState('');
+  const [emailOtpNotice, setEmailOtpNotice] = useState<string | null>(null);
+  const [emailOtpError, setEmailOtpError] = useState<string | null>(null);
+  const [emailOtpBusy, setEmailOtpBusy] = useState(false);
+  const [emailCooldownSec, setEmailCooldownSec] = useState(0);
+
+  const [phoneCountryCode, setPhoneCountryCode] = useState(initialSplitPhone.countryCode);
+  const [phoneLocalNumber, setPhoneLocalNumber] = useState(initialSplitPhone.localNumber);
+  const [savingPhone, setSavingPhone] = useState(false);
+  const [phoneSavedNotice, setPhoneSavedNotice] = useState<string | null>(null);
+  const [changingPhone, setChangingPhone] = useState(false);
+  const [phoneOtpTarget, setPhoneOtpTarget] = useState<string | null>(null);
+  const [phoneOtpCode, setPhoneOtpCode] = useState('');
+  const [phoneOtpNotice, setPhoneOtpNotice] = useState<string | null>(null);
+  const [phoneOtpError, setPhoneOtpError] = useState<string | null>(null);
+  const [phoneOtpBusy, setPhoneOtpBusy] = useState(false);
+  const [phoneCooldownSec, setPhoneCooldownSec] = useState(0);
+  const [smsProviderConfigured, setSmsProviderConfigured] = useState(false);
+  const [emailProviderConfigured, setEmailProviderConfigured] = useState(true);
+
   // --- Workspace settings state (preserved & extended) ---
   const [language, setLanguage] = useState<SupportedLanguage>(
     normalizeLanguageCode(settings?.language || activeLanguage)
@@ -866,7 +934,41 @@ export function SettingsScreen({
       setAvatarUrl(profile.avatarUrl || null);
       setDefaultAvatar(profile.defaultAvatar || null);
     }
-  }, [profile, isEditingProfile]);
+    if (profile && !changingPhone && !phoneOtpTarget) {
+      const split = splitPhoneE164(profile.phoneNumber);
+      setPhoneCountryCode(split.countryCode);
+      setPhoneLocalNumber(split.localNumber);
+    }
+  }, [profile, isEditingProfile, changingPhone, phoneOtpTarget]);
+
+  // Load server-authoritative verification status (SMS/Email provider availability + active cooldowns)
+  useEffect(() => {
+    if (activeSection !== 'profile') return;
+    let active = true;
+    api
+      .getVerificationStatus()
+      .then((status) => {
+        if (!active) return;
+        setSmsProviderConfigured(Boolean(status.smsProviderConfigured));
+        setEmailProviderConfigured(Boolean(status.emailProviderConfigured));
+        setEmailCooldownSec(Math.max(0, status.emailCooldownSeconds || 0));
+        setPhoneCooldownSec(Math.max(0, status.phoneCooldownSeconds || 0));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [activeSection]);
+
+  // Countdown tick for 60-second resend cooldowns
+  useEffect(() => {
+    if (emailCooldownSec <= 0 && phoneCooldownSec <= 0) return;
+    const timer = window.setInterval(() => {
+      setEmailCooldownSec((prev) => (prev > 0 ? prev - 1 : 0));
+      setPhoneCooldownSec((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [emailCooldownSec > 0, phoneCooldownSec > 0]);
 
   useEffect(() => {
     if (settings) {
@@ -1145,6 +1247,199 @@ export function SettingsScreen({
     }
   };
 
+  const handleRequestEmailOtp = async () => {
+    if (emailOtpBusy || emailCooldownSec > 0) return;
+    setEmailOtpBusy(true);
+    setEmailOtpError(null);
+    setEmailOtpNotice(null);
+    try {
+      const res = await api.requestEmailVerificationOtp();
+      if (res.alreadyVerified && res.profile) {
+        applyProfileUpdate(res.profile);
+        setEmailOtpSent(false);
+        pushToast('Email already verified', 'success');
+        return;
+      }
+      setEmailOtpSent(true);
+      setEmailOtpCode('');
+      setEmailOtpNotice(res.notice);
+      setEmailCooldownSec(res.cooldownSeconds ?? 60);
+      pushToast('Verification code sent', 'success', res.notice);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to send email OTP.';
+      const waitMatch = msg.match(/wait\s+(\d+)\s+second/i);
+      if (waitMatch?.[1]) {
+        setEmailCooldownSec(Math.max(1, Number(waitMatch[1])));
+      }
+      setEmailOtpError(msg);
+      pushToast('Could not send email OTP', 'error', msg);
+    } finally {
+      setEmailOtpBusy(false);
+    }
+  };
+
+  const handleVerifyEmailOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (emailOtpBusy) return;
+    const cleanCode = emailOtpCode.replace(/\D/g, '').slice(0, 6);
+    if (cleanCode.length !== 6) {
+      setEmailOtpError('Enter the 6-digit verification code.');
+      return;
+    }
+    setEmailOtpBusy(true);
+    setEmailOtpError(null);
+    try {
+      const res = await api.verifyEmailOtp(cleanCode);
+      applyProfileUpdate(res.profile);
+      setEmailOtpSent(false);
+      setEmailOtpCode('');
+      setEmailOtpNotice(null);
+      setEmailCooldownSec(0);
+      pushToast('Email verified', 'success', 'Your Email Verified badge is now active on your profile.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Invalid verification code.';
+      setEmailOtpError(msg);
+    } finally {
+      setEmailOtpBusy(false);
+    }
+  };
+
+  const buildNormalizedPhoneInput = (): string | null => {
+    const digitsOnly = phoneLocalNumber.replace(/\D/g, '');
+    if (!digitsOnly) return null;
+    const combined = `${phoneCountryCode}${digitsOnly}`;
+    if (!/^\+[1-9]\d{7,14}$/.test(combined)) {
+      return null;
+    }
+    return combined;
+  };
+
+  const handleSavePhoneNumber = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingPhone) return;
+    setPhoneOtpError(null);
+    setPhoneSavedNotice(null);
+
+    const digitsOnly = phoneLocalNumber.replace(/\D/g, '');
+    if (!digitsOnly) {
+      setPhoneOtpError('Enter your mobile number before saving.');
+      return;
+    }
+    const e164 = buildNormalizedPhoneInput();
+    if (!e164) {
+      setPhoneOtpError(
+        'Enter a valid international mobile number (8–15 digits including country code).'
+      );
+      return;
+    }
+
+    setSavingPhone(true);
+    try {
+      const res = await api.savePhoneNumber(e164);
+      applyProfileUpdate(res.profile);
+      setSmsProviderConfigured(Boolean(res.smsProviderConfigured));
+      setChangingPhone(false);
+      setPhoneOtpTarget(null);
+      setPhoneSavedNotice(res.notice);
+      pushToast('Mobile number saved', 'success', res.notice);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to save mobile number.';
+      setPhoneOtpError(msg);
+      pushToast('Could not save mobile number', 'error', msg);
+    } finally {
+      setSavingPhone(false);
+    }
+  };
+
+  const handleRemovePhoneNumber = async () => {
+    if (savingPhone) return;
+    setSavingPhone(true);
+    setPhoneOtpError(null);
+    setPhoneSavedNotice(null);
+    try {
+      const res = await api.savePhoneNumber(null);
+      applyProfileUpdate(res.profile);
+      setPhoneLocalNumber('');
+      setChangingPhone(false);
+      setPhoneOtpTarget(null);
+      setPhoneSavedNotice(res.notice);
+      pushToast('Mobile number removed', 'info');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to remove mobile number.';
+      setPhoneOtpError(msg);
+    } finally {
+      setSavingPhone(false);
+    }
+  };
+
+  const handleRequestPhoneOtp = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (phoneOtpBusy || phoneCooldownSec > 0 || !smsProviderConfigured) return;
+    const e164 = buildNormalizedPhoneInput() || profile?.phoneNumber || null;
+    if (!e164) {
+      setPhoneOtpError('Enter and save a valid international mobile number first.');
+      return;
+    }
+    setPhoneOtpBusy(true);
+    setPhoneOtpError(null);
+    setPhoneOtpNotice(null);
+    try {
+      const res = await api.requestPhoneVerificationOtp(e164);
+      if (res.alreadyVerified && res.profile) {
+        applyProfileUpdate(res.profile);
+        setChangingPhone(false);
+        setPhoneOtpTarget(null);
+        pushToast('Phone number already verified', 'success');
+        return;
+      }
+      setPhoneOtpTarget(res.normalizedPhone || e164);
+      setPhoneOtpCode('');
+      setPhoneOtpNotice(res.notice);
+      setPhoneCooldownSec(res.cooldownSeconds ?? 60);
+      pushToast('SMS verification code sent', 'success', res.notice);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to send SMS OTP.';
+      const waitMatch = msg.match(/wait\s+(\d+)\s+second/i);
+      if (waitMatch?.[1]) {
+        setPhoneCooldownSec(Math.max(1, Number(waitMatch[1])));
+      }
+      setPhoneOtpError(msg);
+      pushToast('SMS verification unavailable', 'error', msg);
+    } finally {
+      setPhoneOtpBusy(false);
+    }
+  };
+
+  const handleVerifyPhoneOtp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (phoneOtpBusy || !phoneOtpTarget) return;
+    const cleanCode = phoneOtpCode.replace(/\D/g, '').slice(0, 6);
+    if (cleanCode.length !== 6) {
+      setPhoneOtpError('Enter the 6-digit SMS verification code.');
+      return;
+    }
+    setPhoneOtpBusy(true);
+    setPhoneOtpError(null);
+    try {
+      const res = await api.verifyPhoneOtp(phoneOtpTarget, cleanCode);
+      applyProfileUpdate(res.profile);
+      const split = splitPhoneE164(res.profile.phoneNumber);
+      setPhoneCountryCode(split.countryCode);
+      setPhoneLocalNumber(split.localNumber);
+      setPhoneOtpTarget(null);
+      setPhoneOtpCode('');
+      setPhoneOtpNotice(null);
+      setPhoneCooldownSec(0);
+      setChangingPhone(false);
+      pushToast('Mobile number verified', 'success', 'Your Phone Verified badge is now active.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Invalid verification code.';
+      setPhoneOtpError(msg);
+    } finally {
+      setPhoneOtpBusy(false);
+    }
+  };
+
   const handleSavePreferences = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingPrefs(true);
@@ -1322,6 +1617,11 @@ export function SettingsScreen({
                 <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
                   Profile
                 </h3>
+                <ProfileVerificationBadges
+                  emailVerified={profile?.emailVerified}
+                  phoneVerified={profile?.phoneVerified}
+                  size="xs"
+                />
                 {isFounder && <FounderBadge variant="admin" size="xs" label="MeetUp Founder" />}
                 {isAdmin && <AdminActiveBadge />}
               </div>
@@ -1637,9 +1937,17 @@ export function SettingsScreen({
                     size="xl"
                   />
                   <div className="max-w-full">
-                    <p className="truncate text-sm font-semibold text-white">
-                      {previewName}
-                    </p>
+                    <div className="flex items-center justify-center gap-1.5">
+                      <p className="truncate text-sm font-semibold text-white">
+                        {previewName}
+                      </p>
+                      <ProfileVerificationBadges
+                        emailVerified={profile?.emailVerified}
+                        phoneVerified={profile?.phoneVerified}
+                        iconOnly
+                        size="xs"
+                      />
+                    </div>
                     {previewUsername && (
                       <p className="truncate text-[11px] text-slate-400">
                         @{previewUsername}
@@ -1732,7 +2040,7 @@ export function SettingsScreen({
                   htmlFor="profile-email"
                   className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
                 >
-                  Email Address (verified)
+                  Email Address ({profile?.emailVerified ? 'Verified' : 'Pending Verification'})
                 </label>
                 <input
                   id="profile-email"
@@ -1820,6 +2128,323 @@ export function SettingsScreen({
               </div>
             )}
           </form>
+
+          {/* C. Verification Section (Separate Email OTP & Mobile Number Management) */}
+          <div className="border-t border-slate-200/80 dark:border-white/8 pt-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="text-sm font-semibold text-[#0f2350] dark:text-white">
+                    Verification
+                  </h4>
+                  <ProfileVerificationBadges
+                    emailVerified={profile?.emailVerified}
+                    phoneVerified={profile?.phoneVerified}
+                    size="xs"
+                  />
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Email and mobile verification statuses are managed independently and verified on the server.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Email OTP Verification Card */}
+              <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-[#f8fafd] dark:bg-[#0b1326]/65 p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#2563eb]/10 text-[#2563eb] dark:text-[#93c5fd]">
+                      <Mail className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#0f2350] dark:text-white">
+                        Email Address
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                        {previewEmail || 'No email linked'}
+                      </p>
+                    </div>
+                  </div>
+                  {profile?.emailVerified ? (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 shrink-0">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Verified
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/12 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300 shrink-0">
+                      <AlertCircle className="h-3.5 w-3.5" />
+                      Not Verified
+                    </span>
+                  )}
+                </div>
+
+                {profile?.emailVerified ? (
+                  <p className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                    Your email address is verified. The Email Verified badge is active on your profile.
+                  </p>
+                ) : !emailOtpSent ? (
+                  <div className="space-y-2">
+                    <button
+                      type="button"
+                      disabled={emailOtpBusy || !previewEmail || !emailProviderConfigured || emailCooldownSec > 0}
+                      onClick={handleRequestEmailOtp}
+                      className="w-full min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#2563eb] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors disabled:opacity-60 cursor-pointer"
+                    >
+                      {emailOtpBusy ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Mail className="h-3.5 w-3.5" />
+                      )}
+                      {emailOtpBusy
+                        ? 'Sending OTP...'
+                        : emailCooldownSec > 0
+                          ? `Wait ${emailCooldownSec}s to resend`
+                          : 'Send Email OTP'}
+                    </button>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      Sends a 6-digit verification code to your email (valid for 10 minutes).
+                    </p>
+                  </div>
+                ) : (
+                  <form onSubmit={handleVerifyEmailOtp} className="space-y-2.5">
+                    {emailOtpNotice && (
+                      <p className="rounded-lg bg-blue-500/10 border border-blue-500/20 px-3 py-2 text-[11px] text-[#1d4ed8] dark:text-[#bfdbfe] leading-relaxed">
+                        {emailOtpNotice}
+                      </p>
+                    )}
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        value={emailOtpCode}
+                        onChange={(e) => setEmailOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="6-digit OTP"
+                        aria-label="Email verification code"
+                        className="flex-1 min-w-0 rounded-xl border border-[#0f2350]/15 dark:border-white/15 bg-white dark:bg-[#0d1527] px-3 py-2 font-mono text-sm tracking-[0.2em] text-center text-[#0f2350] dark:text-white focus:border-[#2563eb] focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={emailOtpBusy || emailOtpCode.length !== 6}
+                        className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60 cursor-pointer shrink-0"
+                      >
+                        {emailOtpBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                        Verify Email
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px]">
+                      <button
+                        type="button"
+                        disabled={emailOtpBusy || emailCooldownSec > 0}
+                        onClick={handleRequestEmailOtp}
+                        className="font-medium text-[#2563eb] dark:text-[#93c5fd] hover:underline disabled:opacity-50 disabled:no-underline cursor-pointer"
+                      >
+                        {emailCooldownSec > 0 ? `Resend OTP in ${emailCooldownSec}s` : 'Resend OTP'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEmailOtpSent(false);
+                          setEmailOtpCode('');
+                          setEmailOtpError(null);
+                          setEmailOtpNotice(null);
+                        }}
+                        className="text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {emailOtpError && (
+                  <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400 leading-relaxed">
+                    {emailOtpError}
+                  </p>
+                )}
+              </div>
+
+              {/* Mobile Number Collection & Verification Card */}
+              <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-[#f8fafd] dark:bg-[#0b1326]/65 p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#2563eb]/10 text-[#2563eb] dark:text-[#93c5fd]">
+                      <Phone className="h-4 w-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-[#0f2350] dark:text-white">
+                        Mobile Number
+                      </p>
+                      <p className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate">
+                        {profile?.phoneNumber || 'Not saved yet'}
+                      </p>
+                    </div>
+                  </div>
+                  {profile?.phoneVerified ? (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 shrink-0">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Verified
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 rounded-md bg-amber-500/12 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300 shrink-0">
+                      <AlertCircle className="h-3.5 w-3.5" />
+                      Not Verified
+                    </span>
+                  )}
+                </div>
+
+                {!phoneOtpTarget ? (
+                  <form onSubmit={handleSavePhoneNumber} className="space-y-2.5">
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={phoneCountryCode}
+                        onChange={(e) => {
+                          setPhoneCountryCode(e.target.value);
+                          setPhoneOtpError(null);
+                          setPhoneSavedNotice(null);
+                        }}
+                        aria-label="Country calling code"
+                        className="w-[106px] shrink-0 rounded-xl border border-[#0f2350]/15 dark:border-white/15 bg-white dark:bg-[#0d1527] px-2.5 py-2 text-xs font-medium text-[#0f2350] dark:text-white focus:border-[#2563eb] focus:outline-none"
+                      >
+                        {COUNTRY_DIAL_CODES.map((c) => (
+                          <option key={c.code} value={c.code}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                      <input
+                        type="tel"
+                        inputMode="tel"
+                        autoComplete="tel-national"
+                        value={phoneLocalNumber}
+                        onChange={(e) => {
+                          setPhoneLocalNumber(e.target.value.replace(/[^\d\s-]/g, '').slice(0, 15));
+                          setPhoneOtpError(null);
+                          setPhoneSavedNotice(null);
+                        }}
+                        placeholder="98765 43210"
+                        aria-label="Mobile number"
+                        className="flex-1 min-w-0 rounded-xl border border-[#0f2350]/15 dark:border-white/15 bg-white dark:bg-[#0d1527] px-3 py-2 text-xs font-mono text-[#0f2350] dark:text-white focus:border-[#2563eb] focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="submit"
+                        disabled={savingPhone || !phoneLocalNumber.trim()}
+                        className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors disabled:opacity-60 cursor-pointer"
+                      >
+                        {savingPhone ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Save className="h-3.5 w-3.5" />
+                        )}
+                        {savingPhone ? 'Saving...' : 'Save Number'}
+                      </button>
+
+                      {smsProviderConfigured && profile?.phoneNumber && !profile?.phoneVerified && (
+                        <button
+                          type="button"
+                          disabled={phoneOtpBusy || phoneCooldownSec > 0}
+                          onClick={() => handleRequestPhoneOtp()}
+                          className="min-h-[36px] inline-flex items-center gap-1.5 rounded-xl border border-[#2563eb]/35 bg-[#2563eb]/10 px-3 py-1.5 text-xs font-semibold text-[#1d4ed8] dark:text-[#93c5fd] hover:bg-[#2563eb]/15 transition-colors disabled:opacity-50 cursor-pointer"
+                        >
+                          {phoneOtpBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                          {phoneCooldownSec > 0 ? `Wait ${phoneCooldownSec}s` : 'Send SMS OTP'}
+                        </button>
+                      )}
+
+                      {profile?.phoneNumber && (
+                        <button
+                          type="button"
+                          disabled={savingPhone}
+                          onClick={handleRemovePhoneNumber}
+                          className="text-[11px] font-medium text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 ml-auto cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+
+                    {!smsProviderConfigured ? (
+                      <div className="rounded-lg border border-slate-200/90 dark:border-white/10 bg-slate-100/75 dark:bg-white/[0.03] px-3 py-2 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                        SMS verification is temporarily unavailable. You can save your mobile number now; it will remain <span className="font-semibold">Not Verified</span> until an SMS provider is configured.
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        SMS OTP verification codes expire after 5 minutes.
+                      </p>
+                    )}
+
+                    {phoneSavedNotice && (
+                      <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
+                        {phoneSavedNotice}
+                      </p>
+                    )}
+                  </form>
+                ) : (
+                  <form onSubmit={handleVerifyPhoneOtp} className="space-y-2.5">
+                    {phoneOtpNotice && (
+                      <p className="rounded-lg bg-blue-500/10 border border-blue-500/20 px-3 py-2 text-[11px] text-[#1d4ed8] dark:text-[#bfdbfe] leading-relaxed">
+                        {phoneOtpNotice}
+                      </p>
+                    )}
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        value={phoneOtpCode}
+                        onChange={(e) => setPhoneOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        placeholder="6-digit OTP"
+                        aria-label="Phone verification code"
+                        className="flex-1 min-w-0 rounded-xl border border-[#0f2350]/15 dark:border-white/15 bg-white dark:bg-[#0d1527] px-3 py-2 font-mono text-sm tracking-[0.2em] text-center text-[#0f2350] dark:text-white focus:border-[#2563eb] focus:outline-none"
+                      />
+                      <button
+                        type="submit"
+                        disabled={phoneOtpBusy || phoneOtpCode.length !== 6}
+                        className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-500 disabled:opacity-60 cursor-pointer shrink-0"
+                      >
+                        {phoneOtpBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+                        Verify Phone
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between text-[11px]">
+                      <button
+                        type="button"
+                        disabled={phoneOtpBusy || phoneCooldownSec > 0}
+                        onClick={() => handleRequestPhoneOtp()}
+                        className="font-medium text-[#2563eb] dark:text-[#93c5fd] hover:underline disabled:opacity-50 disabled:no-underline cursor-pointer"
+                      >
+                        {phoneCooldownSec > 0 ? `Resend OTP in ${phoneCooldownSec}s` : 'Resend OTP'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPhoneOtpTarget(null);
+                          setPhoneOtpCode('');
+                          setPhoneOtpNotice(null);
+                          setPhoneOtpError(null);
+                        }}
+                        className="text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 cursor-pointer"
+                      >
+                        Edit number
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {phoneOtpError && (
+                  <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400 leading-relaxed">
+                    {phoneOtpError}
+                  </p>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
           </section>
         )}
@@ -1834,6 +2459,11 @@ export function SettingsScreen({
                 <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
                   Account & Security
                 </h3>
+                <ProfileVerificationBadges
+                  emailVerified={profile?.emailVerified}
+                  phoneVerified={profile?.phoneVerified}
+                  size="xs"
+                />
                 {isFounder && (
                   <FounderBadge variant="admin" size="xs" label="Founder & Administrator" />
                 )}
@@ -1847,7 +2477,7 @@ export function SettingsScreen({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="rounded-xl border border-slate-200/80 dark:border-white/8 bg-slate-50/80 dark:bg-[#0b1326]/60 p-4">
                   <p className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                    Verified Email
+                    {profile?.emailVerified ? 'Verified Email' : 'Account Email'}
                   </p>
                   <p className="text-sm font-semibold text-[#0f2350] dark:text-white mt-1 truncate">
                     {previewEmail || 'Not available'}

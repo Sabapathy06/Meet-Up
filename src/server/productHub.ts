@@ -35,6 +35,7 @@ import {
   sendFeedbackConfirmationEmail,
   sendFeedbackStatusUpdateEmail,
 } from './email/emailService.ts';
+import { deleteStoredMedia, getStoredMedia, saveStoredMedia } from './mediaStore.ts';
 
 const FEEDBACK_UPLOAD_DIR = path.resolve(process.cwd(), 'uploads', 'feedback');
 const CREATOR_UPLOAD_DIR = path.resolve(process.cwd(), 'uploads', 'creator');
@@ -626,7 +627,14 @@ export function registerProductHubRoutes(app: Express, deps: ProductHubRouteDeps
           return;
         }
 
-        await fs.promises.writeFile(resolved, buf);
+        await saveStoredMedia({
+          filename,
+          category: 'feedback',
+          mimeType: detected.mime,
+          buffer: buf,
+          uploadedBy: req.user?.email || req.user?.uid || null,
+        });
+        await fs.promises.writeFile(resolved, buf).catch(() => {});
         res.status(201).json({
           screenshotUrl: `/api/uploads/feedback/${filename}`,
           mimeType: detected.mime,
@@ -669,14 +677,32 @@ export function registerProductHubRoutes(app: Express, deps: ProductHubRouteDeps
       }
 
       const resolved = path.resolve(FEEDBACK_UPLOAD_DIR, filename);
-      if (!resolved.startsWith(FEEDBACK_UPLOAD_DIR + path.sep) || !fs.existsSync(resolved)) {
-        res.status(404).json({ error: 'Screenshot not found.' });
+      if (!resolved.startsWith(FEEDBACK_UPLOAD_DIR + path.sep)) {
+        res.status(403).json({ error: 'Forbidden.' });
         return;
       }
 
       res.setHeader('Cache-Control', 'private, max-age=300');
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.sendFile(resolved);
+
+      if (fs.existsSync(resolved)) {
+        res.sendFile(resolved);
+        return;
+      }
+
+      const stored = await getStoredMedia(filename, 'feedback');
+      if (!stored) {
+        res.status(404).json({ error: 'Screenshot not found.' });
+        return;
+      }
+
+      fs.promises
+        .mkdir(FEEDBACK_UPLOAD_DIR, { recursive: true })
+        .then(() => fs.promises.writeFile(resolved, stored.buffer))
+        .catch(() => {});
+
+      res.setHeader('Content-Type', stored.mimeType);
+      res.send(stored.buffer);
     } catch {
       res.status(500).json({ error: 'Failed to load screenshot.' });
     }
@@ -1163,7 +1189,7 @@ export function registerProductHubRoutes(app: Express, deps: ProductHubRouteDeps
         return;
       }
 
-      // Clean up associated local screenshot file if present
+      // Clean up associated screenshot file and DB record if present
       if (deleted.screenshotUrl?.startsWith('/api/uploads/feedback/')) {
         const filename = deleted.screenshotUrl.slice('/api/uploads/feedback/'.length);
         if (SAFE_UPLOAD_FILENAME.test(filename)) {
@@ -1171,6 +1197,7 @@ export function registerProductHubRoutes(app: Express, deps: ProductHubRouteDeps
           if (resolved.startsWith(FEEDBACK_UPLOAD_DIR + path.sep)) {
             fs.promises.unlink(resolved).catch(() => {});
           }
+          await deleteStoredMedia(filename, 'feedback');
         }
       }
 
@@ -2021,6 +2048,7 @@ export function registerProductHubRoutes(app: Express, deps: ProductHubRouteDeps
         fullName?: string;
         designation?: string;
         photoUrl?: string | null;
+        removePhoto?: boolean;
         shortBio?: string;
         technicalInterests?: string[];
         visionText?: string;
@@ -2040,17 +2068,16 @@ export function registerProductHubRoutes(app: Express, deps: ProductHubRouteDeps
       if (typeof body.designation === 'string' && body.designation.trim().length >= 2) {
         patch.designation = body.designation.trim().slice(0, 120);
       }
-      if (body.photoUrl !== undefined) {
-        if (body.photoUrl === null || body.photoUrl === '') {
-          patch.photoUrl = null;
-        } else {
-          const safePhoto = sanitizeCreatorPhotoUrl(body.photoUrl);
-          if (!safePhoto) {
-            res.status(400).json({ error: 'Photo URL must be a valid HTTPS image URL or uploaded photo.' });
-            return;
-          }
-          patch.photoUrl = safePhoto;
+      // Never clear the admin photo unless removePhoto === true is explicitly requested
+      if (body.removePhoto === true) {
+        patch.photoUrl = null;
+      } else if (typeof body.photoUrl === 'string' && body.photoUrl.trim().length > 0) {
+        const safePhoto = sanitizeCreatorPhotoUrl(body.photoUrl);
+        if (!safePhoto) {
+          res.status(400).json({ error: 'Photo URL must be a valid HTTPS image URL or uploaded photo.' });
+          return;
         }
+        patch.photoUrl = safePhoto;
       }
       if (typeof body.shortBio === 'string') {
         patch.shortBio = body.shortBio.trim().slice(0, 600);
@@ -2128,15 +2155,24 @@ export function registerProductHubRoutes(app: Express, deps: ProductHubRouteDeps
         }
 
         await ensureProductHubDefaults();
-        await fs.promises.mkdir(CREATOR_UPLOAD_DIR, { recursive: true });
         const filename = `creator-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${detected.ext}`;
+
+        // Persist durably in Cloud SQL so the admin photo survives container restarts and redeploys
+        await saveStoredMedia({
+          filename,
+          category: 'creator',
+          mimeType: detected.mime,
+          buffer: buf,
+          uploadedBy: req.user!.email || req.user!.uid,
+        });
+
+        // Also cache on local disk for fast subsequent reads
+        await fs.promises.mkdir(CREATOR_UPLOAD_DIR, { recursive: true }).catch(() => {});
         const resolved = path.resolve(CREATOR_UPLOAD_DIR, filename);
-        if (!resolved.startsWith(CREATOR_UPLOAD_DIR + path.sep)) {
-          res.status(400).json({ error: 'Invalid upload path.' });
-          return;
+        if (resolved.startsWith(CREATOR_UPLOAD_DIR + path.sep)) {
+          await fs.promises.writeFile(resolved, buf).catch(() => {});
         }
 
-        await fs.promises.writeFile(resolved, buf);
         const photoUrl = `/api/uploads/creator/${filename}`;
 
         const [updated] = await db
@@ -2171,19 +2207,49 @@ export function registerProductHubRoutes(app: Express, deps: ProductHubRouteDeps
     }
   );
 
-  app.get('/api/uploads/creator/:filename', (req, res) => {
-    const filename = String(req.params.filename || '');
-    if (!SAFE_UPLOAD_FILENAME.test(filename)) {
-      res.status(400).json({ error: 'Invalid filename.' });
-      return;
+  app.get('/api/uploads/creator/:filename', async (req, res) => {
+    try {
+      const filename = String(req.params.filename || '');
+      if (!SAFE_UPLOAD_FILENAME.test(filename)) {
+        res.status(400).json({ error: 'Invalid filename.' });
+        return;
+      }
+      const resolved = path.resolve(CREATOR_UPLOAD_DIR, filename);
+      if (!resolved.startsWith(CREATOR_UPLOAD_DIR + path.sep)) {
+        res.status(403).json({ error: 'Forbidden.' });
+        return;
+      }
+
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      if (fs.existsSync(resolved)) {
+        const ext = path.extname(filename).toLowerCase();
+        const mime = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        res.setHeader('Content-Type', mime);
+        res.sendFile(resolved);
+        return;
+      }
+
+      const stored = await getStoredMedia(filename, 'creator');
+      if (!stored) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(404).json({ error: 'Photo not found.' });
+        return;
+      }
+
+      // Warm local disk cache asynchronously
+      fs.promises
+        .mkdir(CREATOR_UPLOAD_DIR, { recursive: true })
+        .then(() => fs.promises.writeFile(resolved, stored.buffer))
+        .catch(() => {});
+
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('Content-Type', stored.mimeType);
+      res.send(stored.buffer);
+    } catch {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(500).json({ error: 'Failed to load creator photo.' });
     }
-    const resolved = path.resolve(CREATOR_UPLOAD_DIR, filename);
-    if (!resolved.startsWith(CREATOR_UPLOAD_DIR + path.sep) || !fs.existsSync(resolved)) {
-      res.status(404).json({ error: 'Photo not found.' });
-      return;
-    }
-    res.setHeader('Cache-Control', 'public, max-age=3600');
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.sendFile(resolved);
   });
 }

@@ -97,6 +97,8 @@ import {
 import { getPublicScreenFromPath } from './src/seo/publicRoutes.ts';
 import { injectSeoIntoHtml } from './src/server/seoHtml.ts';
 import { registerProductHubRoutes } from './src/server/productHub.ts';
+import { deleteStoredMedia, getStoredMedia, saveStoredMedia } from './src/server/mediaStore.ts';
+import { registerVerificationRoutes } from './src/server/verification.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
@@ -235,6 +237,7 @@ function removeOwnedLocalAvatar(uid: string, avatarUrl?: string | null): void {
   const resolved = path.resolve(AVATAR_UPLOAD_DIR, filename);
   if (!resolved.startsWith(AVATAR_UPLOAD_DIR + path.sep)) return;
   fs.promises.unlink(resolved).catch(() => {});
+  void deleteStoredMedia(filename, 'avatar');
 }
 
 const VALID_QUALITY_MODES = new Set([
@@ -519,29 +522,51 @@ async function bootstrap() {
     res.json(getIntegrationsStatus());
   });
 
-  // Serve uploaded user avatars with strict path-confinement and content-type headers
-  app.get('/api/uploads/avatars/:filename', (req, res) => {
-    const filename = req.params.filename || '';
-    if (!SAFE_AVATAR_FILENAME_RE.test(filename)) {
-      res.status(400).json({ error: 'Invalid avatar filename.' });
-      return;
+  // Serve uploaded user avatars with strict path-confinement and Cloud SQL fallback
+  app.get('/api/uploads/avatars/:filename', async (req, res) => {
+    try {
+      const filename = req.params.filename || '';
+      if (!SAFE_AVATAR_FILENAME_RE.test(filename)) {
+        res.status(400).json({ error: 'Invalid avatar filename.' });
+        return;
+      }
+      const resolved = path.resolve(AVATAR_UPLOAD_DIR, filename);
+      if (!resolved.startsWith(AVATAR_UPLOAD_DIR + path.sep)) {
+        res.status(403).json({ error: 'Forbidden.' });
+        return;
+      }
+
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      if (fs.existsSync(resolved)) {
+        const ext = path.extname(filename).toLowerCase();
+        const mime =
+          ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        res.setHeader('Content-Type', mime);
+        res.sendFile(resolved);
+        return;
+      }
+
+      const stored = await getStoredMedia(filename, 'avatar');
+      if (!stored) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(404).json({ error: 'Avatar not found.' });
+        return;
+      }
+
+      fs.promises
+        .mkdir(AVATAR_UPLOAD_DIR, { recursive: true })
+        .then(() => fs.promises.writeFile(resolved, stored.buffer))
+        .catch(() => {});
+
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+      res.setHeader('Content-Type', stored.mimeType);
+      res.send(stored.buffer);
+    } catch {
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(500).json({ error: 'Failed to load avatar.' });
     }
-    const resolved = path.resolve(AVATAR_UPLOAD_DIR, filename);
-    if (!resolved.startsWith(AVATAR_UPLOAD_DIR + path.sep)) {
-      res.status(403).json({ error: 'Forbidden.' });
-      return;
-    }
-    if (!fs.existsSync(resolved)) {
-      res.status(404).json({ error: 'Avatar not found.' });
-      return;
-    }
-    const ext = path.extname(filename).toLowerCase();
-    const mime =
-      ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
-    res.setHeader('Content-Type', mime);
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
-    res.sendFile(resolved);
   });
 
   // Upload authenticated user's profile picture (binary upload with real progress + magic-byte validation)
@@ -576,18 +601,26 @@ async function bootstrap() {
           return;
         }
 
-        await fs.promises.mkdir(AVATAR_UPLOAD_DIR, { recursive: true });
         const filename = `${safeUidPrefix(uid)}-${Date.now()}-${crypto.randomBytes(6).toString('hex')}.${detected.ext}`;
+
+        // Persist durably in Cloud SQL so profile avatars never disappear across restarts
+        await saveStoredMedia({
+          filename,
+          category: 'avatar',
+          mimeType: detected.mime,
+          buffer: buf,
+          uploadedBy: uid,
+        });
+
+        await fs.promises.mkdir(AVATAR_UPLOAD_DIR, { recursive: true }).catch(() => {});
         const resolved = path.resolve(AVATAR_UPLOAD_DIR, filename);
-        if (!resolved.startsWith(AVATAR_UPLOAD_DIR + path.sep)) {
-          res.status(400).json({ error: 'Invalid upload destination.' });
-          return;
+        if (resolved.startsWith(AVATAR_UPLOAD_DIR + path.sep)) {
+          await fs.promises.writeFile(resolved, buf).catch(() => {});
         }
 
         const existingData = await getProfileWithSettings(uid);
         const previousAvatarUrl = existingData.profile?.avatarUrl || null;
 
-        await fs.promises.writeFile(resolved, buf);
         const avatarUrl = `/api/uploads/avatars/${filename}`;
 
         const email = req.user!.email || `${uid}@meetup.local`;
@@ -646,12 +679,13 @@ async function bootstrap() {
   app.put('/api/profile', requireAuth, async (req: AuthRequest, res) => {
     try {
       const uid = req.user!.uid;
-      const { fullName, displayName, username, bio, avatarUrl, defaultAvatar } = req.body as {
+      const { fullName, displayName, username, bio, avatarUrl, removeAvatar, defaultAvatar } = req.body as {
         fullName?: string;
         displayName?: string | null;
         username?: string | null;
         bio?: string;
         avatarUrl?: string | null;
+        removeAvatar?: boolean;
         defaultAvatar?: string | null;
       };
 
@@ -683,10 +717,13 @@ async function bootstrap() {
         return;
       }
       if (avatarUrl !== undefined && avatarUrl !== null && avatarUrl !== '') {
+        const trimmedAvatar = typeof avatarUrl === 'string' ? avatarUrl.trim() : '';
         if (
           typeof avatarUrl !== 'string' ||
-          avatarUrl.length > 500 ||
-          (!/^https?:\/\//i.test(avatarUrl) && !avatarUrl.startsWith('/api/uploads/avatars/'))
+          trimmedAvatar.length > 500 ||
+          trimmedAvatar.startsWith('blob:') ||
+          trimmedAvatar.startsWith('data:') ||
+          (!/^https?:\/\//i.test(trimmedAvatar) && !trimmedAvatar.startsWith('/api/uploads/avatars/'))
         ) {
           res.status(400).json({ error: 'Avatar URL must be a valid https:// link or uploaded photo path.' });
           return;
@@ -701,8 +738,13 @@ async function bootstrap() {
 
       const existingData = await getProfileWithSettings(uid);
       const previousAvatarUrl = existingData.profile?.avatarUrl || null;
+      // Never wipe an existing uploaded profile photo unless removeAvatar === true is explicitly requested
       const nextAvatarUrl =
-        avatarUrl === undefined ? undefined : avatarUrl === null || avatarUrl === '' ? null : avatarUrl.trim();
+        removeAvatar === true
+          ? null
+          : typeof avatarUrl === 'string' && avatarUrl.trim().length > 0
+            ? avatarUrl.trim()
+            : undefined;
 
       const updated = await updateProfile(uid, {
         fullName: fullName !== undefined ? fullName.trim() : undefined,
@@ -1427,6 +1469,8 @@ async function bootstrap() {
               : dbProf?.displayName || p.displayName,
           avatarUrl: dbProf?.avatarUrl || null,
           defaultAvatar: dbProf?.defaultAvatar || null,
+          emailVerified: Boolean(dbProf?.emailVerified),
+          phoneVerified: Boolean(dbProf?.phoneVerified),
           isMuted: !ctrl.micAllowed ? true : p.isMuted,
           cameraEnabled: !ctrl.cameraAllowed ? false : p.cameraEnabled,
           isScreenSharing: ctrl.screenShareAllowed === false ? false : p.isScreenSharing,
@@ -3033,6 +3077,9 @@ async function bootstrap() {
       };
     },
   });
+
+  // Email & Phone OTP Verification routes
+  registerVerificationRoutes(app);
 
   // Explicitly serve /robots.txt and /sitemap.xml with proper MIME types before SPA routing
   const resolveStaticRootFile = (filename: string): string | null => {

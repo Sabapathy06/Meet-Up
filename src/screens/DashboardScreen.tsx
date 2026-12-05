@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { formatDuration } from '../components/BrandLogo';
 import { AdminActiveBadge, FounderBadge } from '../components/FounderBadge';
+import { ProfileVerificationBadges } from '../components/VerifiedBadge';
 import { useApp } from '../context/AppContext';
 import { api } from '../lib/api';
 import { ensureFirestoreRoom } from '../lib/roomRealtime';
@@ -212,6 +213,11 @@ export function DashboardScreen({
                 ? 'Welcome back, Sabapathy!'
                 : t('dashboard.welcomeBack', { name: displayName.split(' ')[0] })}
             </h2>
+            <ProfileVerificationBadges
+              emailVerified={profile?.emailVerified}
+              phoneVerified={profile?.phoneVerified}
+              size="sm"
+            />
             {isFounder && <FounderBadge variant="profile" size="sm" />}
             {isAdmin && <AdminActiveBadge />}
           </div>
