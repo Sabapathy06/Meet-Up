@@ -447,6 +447,7 @@ export const creatorProfileConfig = pgTable('creator_profile_config', {
   creatorMessage: text('creator_message').notNull(),
   portfolioUrl: text('portfolio_url').notNull(),
   linkedinUrl: text('linkedin_url').notNull(),
+  whatsNewEnabled: boolean('whats_new_enabled').default(false).notNull(),
   updatedBy: text('updated_by'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });

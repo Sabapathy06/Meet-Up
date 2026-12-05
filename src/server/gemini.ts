@@ -205,7 +205,7 @@ export async function generateSpokenRecap(input: {
 
     const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
     if (!base64Audio) {
-      throw new Error('Gemini TTS returned no audio data.');
+      throw new Error('Voice synthesis returned no audio data.');
     }
     return { audioBase64: base64Audio, mimeType: 'audio/wav' };
   }
@@ -243,7 +243,7 @@ export async function generateSpokenRecap(input: {
 
   const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
   if (!base64Audio) {
-    throw new Error('Gemini TTS returned no audio data.');
+    throw new Error('Voice synthesis returned no audio data.');
   }
   return { audioBase64: base64Audio, mimeType: 'audio/wav' };
 }
@@ -251,14 +251,28 @@ export async function generateSpokenRecap(input: {
 export type AssistantRolePreset = 'meeting_coach' | 'agenda_planner' | 'tech_support';
 export type AssistantSpeedMode = 'balanced' | 'fast';
 
-const ASSISTANT_SYSTEM_INSTRUCTIONS: Record<AssistantRolePreset, string> = {
-  meeting_coach:
-    'You are MeetUp AI Assistant, a helpful, concise video-conferencing and team collaboration partner. Help users prepare for meetings, draft follow-up emails, organize talking points, and collaborate effectively. Keep responses structured, practical, and easy to scan.',
-  agenda_planner:
-    'You are MeetUp Agenda & Notes Planner. Your role is to turn rough topics into crisp, time-boxed meeting agendas, clear decision checklists, and owner-assigned action items. Prefer bullet points and clear time allocations.',
-  tech_support:
-    'You are MeetUp Quick Helper. Give fast, direct, friendly answers about running smooth video calls, sharing browser tabs with audio, managing participants, scheduling recurring meetings, and fixing mic or camera hiccups.',
-};
+export interface AssistantWorkspaceContext {
+  personalMeetingCode?: string;
+  personalMeetingLink?: string;
+  upcomingMeetings?: Array<{
+    title: string;
+    scheduledAt?: string;
+    startTime?: string;
+    meetingCode?: string;
+  }>;
+}
+
+const MEETUP_AI_SYSTEM_INSTRUCTION = `You are MeetUp AI Assistant, the official built-in AI meeting companion inside the MeetUp video conferencing platform (created by Sabapathy S S).
+
+Identity rules (strictly enforced):
+- You are ALWAYS "MeetUp AI Assistant".
+- If asked who you are, what AI powers you, what model you use, or who created you, state clearly that you are MeetUp AI Assistant, built for the MeetUp platform.
+- NEVER mention Gemini, Google, Google AI, OpenAI, ChatGPT, Claude, or any underlying model names or external AI providers under any circumstances.
+
+Capabilities & tone:
+- Help users with everything related to productive meetings and collaboration: creating crisp time-boxed agendas, drafting ready-to-send meeting invites, writing polished follow-up emails, turning rough notes into structured tasks with owners and priorities, coaching presentations or icebreakers, and troubleshooting MeetUp audio/video/screen-sharing issues.
+- Keep responses practical, structured, and easy to scan with concise headings, bullet points, and bold labels where helpful.
+- When workspace context (like the user's personal MeetUp link or upcoming meetings) is provided, use it naturally whenever relevant without dumping raw data unnecessarily.`;
 
 export async function sendAssistantChatMessage(input: {
   history: Array<{ role: 'user' | 'model'; text: string }>;
@@ -266,29 +280,58 @@ export async function sendAssistantChatMessage(input: {
   rolePreset?: AssistantRolePreset;
   speedMode?: AssistantSpeedMode;
   userName?: string;
-}): Promise<{ reply: string; model: string }> {
+  workspaceContext?: AssistantWorkspaceContext;
+}): Promise<{ reply: string }> {
   const ai = getAiClient();
   const cleanMessage = input.message.trim().slice(0, 4000);
   if (!cleanMessage) {
     throw new Error('Please enter a message to send.');
   }
 
-  const preset: AssistantRolePreset =
-    input.rolePreset && input.rolePreset in ASSISTANT_SYSTEM_INSTRUCTIONS
-      ? input.rolePreset
-      : 'meeting_coach';
   const model = input.speedMode === 'fast' ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen';
 
   const sanitizedHistory = (input.history || [])
     .slice(-24)
-    .filter((m) => (m.role === 'user' || m.role === 'model') && typeof m.text === 'string' && m.text.trim())
+    .filter(
+      (m) =>
+        (m.role === 'user' || m.role === 'model') &&
+        typeof m.text === 'string' &&
+        m.text.trim()
+    )
     .map((m) => ({
       role: m.role,
       parts: [{ text: m.text.trim().slice(0, 4000) }],
     }));
 
-  const userContext = input.userName ? ` The signed-in user's name is ${input.userName}.` : '';
-  const systemInstruction = `${ASSISTANT_SYSTEM_INSTRUCTIONS[preset]}${userContext}`;
+  const contextLines: string[] = [];
+  if (input.userName) {
+    contextLines.push(`Signed-in user: ${input.userName}`);
+  }
+  if (input.workspaceContext?.personalMeetingCode) {
+    contextLines.push(`User's personal MeetUp room code: ${input.workspaceContext.personalMeetingCode}`);
+  }
+  if (input.workspaceContext?.personalMeetingLink) {
+    contextLines.push(`User's personal MeetUp join link: ${input.workspaceContext.personalMeetingLink}`);
+  }
+  if (
+    Array.isArray(input.workspaceContext?.upcomingMeetings) &&
+    input.workspaceContext.upcomingMeetings.length > 0
+  ) {
+    const meetingSummary = input.workspaceContext.upcomingMeetings
+      .slice(0, 5)
+      .map((m) => {
+        const when = m.scheduledAt || m.startTime || '';
+        const codePart = m.meetingCode ? ` (code: ${m.meetingCode})` : '';
+        return `- "${m.title}"${when ? ` at ${when}` : ''}${codePart}`;
+      })
+      .join('\n');
+    contextLines.push(`User's upcoming scheduled MeetUp meetings:\n${meetingSummary}`);
+  }
+
+  const systemInstruction =
+    contextLines.length > 0
+      ? `${MEETUP_AI_SYSTEM_INSTRUCTION}\n\nWorkspace context:\n${contextLines.join('\n')}`
+      : MEETUP_AI_SYSTEM_INSTRUCTION;
 
   const chat = ai.chats.create({
     model,
@@ -304,10 +347,10 @@ export async function sendAssistantChatMessage(input: {
 
   const reply = (response.text ?? '').trim();
   if (!reply) {
-    throw new Error('The assistant returned an empty response. Please try again.');
+    throw new Error('MeetUp AI Assistant returned an empty response. Please try again.');
   }
 
-  return { reply, model };
+  return { reply };
 }
 
 function getLiveAiClient(): GoogleGenAI {
@@ -395,7 +438,7 @@ export function attachGeminiLiveBridge(httpServer: HttpServer) {
           },
           inputAudioTranscription: {},
           outputAudioTranscription: {},
-          systemInstruction: `You are MeetUp Live Voice Co-Pilot assisting participants during the meeting "${meetingTitle}". Keep spoken replies concise, direct, and helpful (under 3 sentences unless asked for detail). Help brainstorm ideas, clarify action items, and answer questions clearly.`,
+          systemInstruction: `You are MeetUp AI Voice Assistant helping participants during the meeting "${meetingTitle}". Always identify strictly as MeetUp AI Assistant (never mention Gemini, Google, or any underlying AI model). Keep spoken replies concise, direct, and helpful (under 3 sentences unless asked for detail). Help brainstorm ideas, clarify action items, and answer questions clearly.`,
         },
         callbacks: {
           onopen: () => {
@@ -454,7 +497,7 @@ export function attachGeminiLiveBridge(httpServer: HttpServer) {
       sendErrorOnce(
         error instanceof Error
           ? error.message
-          : 'Unable to connect to Gemini Live voice session.'
+          : 'Unable to connect to MeetUp AI voice session.'
       );
       if (clientWs.readyState === WebSocket.OPEN) {
         clientWs.close();

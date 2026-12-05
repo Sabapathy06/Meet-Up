@@ -2792,11 +2792,21 @@ async function bootstrap() {
         return;
       }
 
-      const { history, message, rolePreset, speedMode } = req.body as {
+      const { history, message, rolePreset, speedMode, workspaceContext } = req.body as {
         history?: Array<{ role: 'user' | 'model'; text: string }>;
         message?: string;
         rolePreset?: AssistantRolePreset;
         speedMode?: AssistantSpeedMode;
+        workspaceContext?: {
+          personalMeetingCode?: string;
+          personalMeetingLink?: string;
+          upcomingMeetings?: Array<{
+            title?: string;
+            scheduledAt?: string;
+            startTime?: string;
+            meetingCode?: string;
+          }>;
+        };
       };
 
       if (!message || !message.trim()) {
@@ -2804,19 +2814,46 @@ async function bootstrap() {
         return;
       }
 
+      const sanitizedContext = workspaceContext
+        ? {
+            personalMeetingCode:
+              typeof workspaceContext.personalMeetingCode === 'string'
+                ? workspaceContext.personalMeetingCode.trim().slice(0, 64)
+                : undefined,
+            personalMeetingLink:
+              typeof workspaceContext.personalMeetingLink === 'string'
+                ? workspaceContext.personalMeetingLink.trim().slice(0, 300)
+                : undefined,
+            upcomingMeetings: Array.isArray(workspaceContext.upcomingMeetings)
+              ? workspaceContext.upcomingMeetings
+                  .slice(0, 5)
+                  .filter((m) => m && typeof m.title === 'string')
+                  .map((m) => ({
+                    title: String(m.title || '').slice(0, 140),
+                    scheduledAt: String(m.scheduledAt || m.startTime || '').slice(0, 80),
+                    meetingCode: m.meetingCode ? String(m.meetingCode).slice(0, 64) : undefined,
+                  }))
+              : undefined,
+          }
+        : undefined;
+
       const result = await sendAssistantChatMessage({
         history: Array.isArray(history) ? history : [],
         message,
         rolePreset,
         speedMode,
         userName: req.user?.name,
+        workspaceContext: sanitizedContext,
       });
 
-      res.json(result);
+      res.json({ reply: result.reply });
     } catch (error: unknown) {
-      console.error('AI chat error:', error);
+      console.error('MeetUp AI chat error:', error);
       res.status(500).json({
-        error: error instanceof Error ? error.message : 'Failed to get response from MeetUp Assistant.',
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Failed to get response from MeetUp AI Assistant.',
       });
     }
   });

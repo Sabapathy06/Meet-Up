@@ -1767,6 +1767,7 @@ export function registerProductHubRoutes(app: Express, deps: ProductHubRouteDeps
         bugFixes?: string[];
         announcements?: string[];
         isPublished?: boolean;
+        showWhatsNew?: boolean;
       };
 
       const version = typeof body.version === 'string' ? body.version.trim().slice(0, 32) : '';
@@ -1796,6 +1797,19 @@ export function registerProductHubRoutes(app: Express, deps: ProductHubRouteDeps
           createdBy: req.user!.email || req.user!.uid,
         })
         .returning();
+
+      if (body.showWhatsNew === true && created.isPublished) {
+        await ensureProductHubDefaults();
+        await db
+          .update(creatorProfileConfig)
+          .set({
+            whatsNewEnabled: true,
+            updatedBy: req.user!.email || req.user!.uid,
+            updatedAt: new Date(),
+          })
+          .where(eq(creatorProfileConfig.id, 'primary'))
+          .catch(() => {});
+      }
 
       res.status(201).json({
         release: {
@@ -1906,6 +1920,55 @@ export function registerProductHubRoutes(app: Express, deps: ProductHubRouteDeps
       res.json({ ok: true, id: deleted.id });
     } catch {
       res.status(500).json({ error: 'Failed to delete release note.' });
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // 6B. SITE VISIBILITY CONFIG (What's New admin toggle)
+  // -------------------------------------------------------------------------
+  app.get('/api/site-config', async (_req, res) => {
+    try {
+      await ensureProductHubDefaults();
+      const [row] = await db
+        .select({ whatsNewEnabled: creatorProfileConfig.whatsNewEnabled })
+        .from(creatorProfileConfig)
+        .where(eq(creatorProfileConfig.id, 'primary'))
+        .limit(1);
+
+      res.json({
+        whatsNewEnabled: Boolean(row?.whatsNewEnabled),
+      });
+    } catch (error: unknown) {
+      console.error('[ProductHub] Site config load error:', error);
+      res.json({ whatsNewEnabled: false });
+    }
+  });
+
+  app.patch('/api/admin/site-config', requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      await ensureProductHubDefaults();
+      const body = (req.body || {}) as { whatsNewEnabled?: unknown };
+      if (typeof body.whatsNewEnabled !== 'boolean') {
+        res.status(400).json({ error: 'whatsNewEnabled must be a boolean.' });
+        return;
+      }
+
+      const [updated] = await db
+        .update(creatorProfileConfig)
+        .set({
+          whatsNewEnabled: body.whatsNewEnabled,
+          updatedBy: req.user!.email || req.user!.uid,
+          updatedAt: new Date(),
+        })
+        .where(eq(creatorProfileConfig.id, 'primary'))
+        .returning({ whatsNewEnabled: creatorProfileConfig.whatsNewEnabled });
+
+      res.json({
+        whatsNewEnabled: Boolean(updated?.whatsNewEnabled),
+      });
+    } catch (error: unknown) {
+      console.error('[ProductHub] Site config update error:', error);
+      res.status(500).json({ error: 'Failed to update What\'s New visibility.' });
     }
   });
 

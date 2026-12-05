@@ -2453,52 +2453,30 @@ export function SettingsScreen({
               <section className="rounded-2xl surface-card overflow-hidden">
                 <div className="border-b border-slate-200/80 dark:border-white/8 px-6 py-5">
                   <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
-                    AI Assistant Preferences
+                    MeetUp AI Assistant
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Customize the in-meeting MeetUp Assistant persona and response speed.
+                    Configure how MeetUp AI Assistant responds during your sessions.
                   </p>
                 </div>
-                <div className="p-6 space-y-6">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                        Default Assistant Role
-                      </label>
-                      <select
-                        value={aiPrefs.defaultAssistantRole}
-                        onChange={(e) =>
-                          setAiPrefs((p) => ({
-                            ...p,
-                            defaultAssistantRole: e.target.value as AiPreferences['defaultAssistantRole'],
-                          }))
-                        }
-                        className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3 py-2.5 text-xs text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
-                      >
-                        <option value="meeting_coach">Meeting Coach</option>
-                        <option value="agenda_planner">Agenda Planner</option>
-                        <option value="tech_support">AV & Tech Support</option>
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                        Response Speed
-                      </label>
-                      <select
-                        value={aiPrefs.defaultAssistantSpeed}
-                        onChange={(e) =>
-                          setAiPrefs((p) => ({
-                            ...p,
-                            defaultAssistantSpeed: e.target.value === 'fast' ? 'fast' : 'balanced',
-                          }))
-                        }
-                        className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3 py-2.5 text-xs text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
-                      >
-                        <option value="balanced">Balanced Reasoning</option>
-                        <option value="fast">Fast Replies</option>
-                      </select>
-                    </div>
+                <div className="p-6 space-y-4">
+                  <div className="max-w-sm">
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                      Response Speed
+                    </label>
+                    <select
+                      value={aiPrefs.defaultAssistantSpeed}
+                      onChange={(e) =>
+                        setAiPrefs((p) => ({
+                          ...p,
+                          defaultAssistantSpeed: e.target.value === 'fast' ? 'fast' : 'balanced',
+                        }))
+                      }
+                      className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3 py-2.5 text-xs text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+                    >
+                      <option value="balanced">Balanced (Recommended)</option>
+                      <option value="fast">Fast Replies</option>
+                    </select>
                   </div>
                 </div>
               </section>

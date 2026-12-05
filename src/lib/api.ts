@@ -753,8 +753,13 @@ export const api = {
     message: string;
     rolePreset?: 'meeting_coach' | 'agenda_planner' | 'tech_support';
     speedMode?: 'balanced' | 'fast';
+    workspaceContext?: {
+      personalMeetingCode?: string;
+      personalMeetingLink?: string;
+      upcomingMeetings?: Array<{ title: string; scheduledAt: string }>;
+    };
   }) =>
-    requestJson<{ reply: string; model: string }>('/api/ai/chat', {
+    requestJson<{ reply: string }>('/api/ai/chat', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
@@ -1016,6 +1021,7 @@ export const api = {
     bugFixes: string[];
     announcements: string[];
     isPublished?: boolean;
+    showWhatsNew?: boolean;
   }) =>
     requestJson<{ release: ReleaseNoteRecord }>('/api/admin/release-notes', {
       method: 'POST',
@@ -1047,6 +1053,15 @@ export const api = {
   deleteReleaseNote: (id: string) =>
     requestJson<{ ok: boolean; id: string }>(`/api/admin/release-notes/${encodeURIComponent(id)}`, {
       method: 'DELETE',
+    }),
+
+  getSiteConfig: () =>
+    requestJson<{ whatsNewEnabled: boolean }>('/api/site-config', {}, false),
+
+  updateAdminSiteConfig: (body: { whatsNewEnabled: boolean }) =>
+    requestJson<{ whatsNewEnabled: boolean }>('/api/admin/site-config', {
+      method: 'PATCH',
+      body: JSON.stringify(body),
     }),
 
   // -------------------------------------------------------------------------

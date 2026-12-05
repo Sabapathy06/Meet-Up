@@ -307,7 +307,7 @@ export function AboutPage({
   embeddedInWorkspace = false,
   onNavigate,
 }: PublicPageProps) {
-  const { isAdmin, pushToast } = useApp();
+  const { isAdmin, isFounder, whatsNewEnabled, pushToast } = useApp();
   const [creator, setCreator] = useState<CreatorProfileData>(FALLBACK_CREATOR);
   const [editingCreator, setEditingCreator] = useState(false);
   const [draft, setDraft] = useState({
@@ -445,9 +445,9 @@ export function AboutPage({
     },
     {
       icon: Sparkles,
-      title: 'AI-Powered Meeting Assistance',
+      title: 'MeetUp AI Assistant',
       description:
-        'Use the interactive AI assistant and post-meeting summary generator to capture executive summaries, decisions, and action items.',
+        'Use the built-in MeetUp AI Assistant to build agendas, draft invites and follow-ups, organize notes into tasks, and troubleshoot calls.',
     },
     {
       icon: Wand2,
@@ -845,7 +845,7 @@ export function AboutPage({
                 Need help or have a suggestion?
               </h2>
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                Send feedback directly to the MeetUp team, explore What&apos;s New, or reach out to support.
+                Send feedback directly to the MeetUp team or reach out to support anytime.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
@@ -857,13 +857,15 @@ export function AboutPage({
                 <MessageSquarePlus className="h-4 w-4" />
                 Feedback Center
               </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('whats-new')}
-                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-[#0f2350]/14 dark:border-white/15 bg-white dark:bg-[#131b2e] px-4 py-2 text-xs sm:text-sm font-semibold text-[#0f2350] dark:text-white hover:bg-[#edf2f9] dark:hover:bg-[#1d2740] transition-colors cursor-pointer"
-              >
-                What&apos;s New
-              </button>
+              {(whatsNewEnabled || isAdmin || isFounder) && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('whats-new')}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-[#0f2350]/14 dark:border-white/15 bg-white dark:bg-[#131b2e] px-4 py-2 text-xs sm:text-sm font-semibold text-[#0f2350] dark:text-white hover:bg-[#edf2f9] dark:hover:bg-[#1d2740] transition-colors cursor-pointer"
+                >
+                  What&apos;s New
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => onNavigate('contact')}

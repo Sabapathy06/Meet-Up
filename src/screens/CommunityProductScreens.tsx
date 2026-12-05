@@ -4,6 +4,8 @@ import {
   Bug,
   Calendar,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Compass,
   Edit3,
   Lightbulb,
@@ -32,6 +34,7 @@ import type {
 
 interface CommunityScreenProps {
   embeddedInWorkspace?: boolean;
+  compactUserView?: boolean;
   onNavigate: (screen: AppScreen) => void;
 }
 
@@ -1136,9 +1139,10 @@ function linesToArray(text: string): string[] {
 
 export function ReleaseNotesScreen({
   embeddedInWorkspace = false,
+  compactUserView = false,
   onNavigate,
 }: CommunityScreenProps) {
-  const { firebaseUser, isAdmin, pushToast } = useApp();
+  const { firebaseUser, isAdmin, pushToast, refreshSiteConfig } = useApp();
   const isAuthenticated = Boolean(firebaseUser);
 
   const [releases, setReleases] = useState<ReleaseNoteRecord[]>([]);
@@ -1156,8 +1160,10 @@ export function ReleaseNotesScreen({
   const [bugFixesText, setBugFixesText] = useState('');
   const [announcementsText, setAnnouncementsText] = useState('');
   const [isPublished, setIsPublished] = useState(true);
+  const [showWhatsNewOnPublish, setShowWhatsNewOnPublish] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<ReleaseNoteRecord | null>(null);
+  const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
 
   const loadReleases = useCallback(async () => {
     setLoading(true);
@@ -1187,6 +1193,7 @@ export function ReleaseNotesScreen({
     setBugFixesText('');
     setAnnouncementsText('');
     setIsPublished(true);
+    setShowWhatsNewOnPublish(true);
     setEditorOpen(true);
   };
 
@@ -1201,6 +1208,7 @@ export function ReleaseNotesScreen({
     setBugFixesText(rel.bugFixes.join('\n'));
     setAnnouncementsText(rel.announcements.join('\n'));
     setIsPublished(rel.isPublished);
+    setShowWhatsNewOnPublish(false);
     setEditorOpen(true);
   };
 
@@ -1224,7 +1232,11 @@ export function ReleaseNotesScreen({
         await api.updateReleaseNote(editing.id, payload);
         pushToast('Release note updated', 'success');
       } else {
-        await api.createReleaseNote(payload);
+        await api.createReleaseNote({
+          ...payload,
+          showWhatsNew: isPublished && showWhatsNewOnPublish,
+        });
+        await refreshSiteConfig();
         pushToast('Release note published', 'success');
       }
       setEditorOpen(false);
@@ -1249,42 +1261,59 @@ export function ReleaseNotesScreen({
     }
   };
 
-  const content = (
-    <div className={embeddedInWorkspace ? 'space-y-6' : 'mx-auto max-w-5xl px-4 sm:px-6 pt-10 pb-16 space-y-6'}>
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div className="max-w-2xl">
-          <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#2563eb] dark:text-[#93c5fd] mb-2">
-            <Sparkles className="h-4 w-4" />
-            Changelog &amp; Updates
-          </div>
-          <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-[#0f2350] dark:text-white">
-            Release Notes &amp; Announcements
-          </h1>
-          <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-            Follow every new capability, quality improvement, and fix shipped to MeetUp.
-          </p>
-        </div>
+  const toggleExpanded = (id: string) => {
+    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {isAdmin && (
+  const useMinimalCards = compactUserView || !isAdmin;
+
+  const content = (
+    <div className={embeddedInWorkspace ? 'space-y-5' : 'mx-auto max-w-4xl px-4 sm:px-6 pt-10 pb-16 space-y-6'}>
+      {compactUserView ? (
+        isAdmin && (
+          <div className="flex items-center justify-end">
             <button
               type="button"
               onClick={openCreate}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#2563eb] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-[#1d4ed8] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563eb] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors cursor-pointer"
             >
-              <Plus className="h-4 w-4" />
-              Publish Release Note
+              <Plus className="h-3.5 w-3.5" />
+              Post Update
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => onNavigate('feedback')}
-            className="rounded-full border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] px-4 py-2.5 text-xs sm:text-sm font-semibold text-[#0f2350] dark:text-slate-200 hover:bg-[#edf2f9] dark:hover:bg-[#1e2942] transition-colors cursor-pointer"
-          >
-            Share Feedback
-          </button>
+          </div>
+        )
+      ) : (
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+          <div className="max-w-2xl">
+            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#0f2350] dark:text-white">
+              Release Notes
+            </h1>
+            <p className="text-sm text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+              Recent updates and improvements to MeetUp.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={openCreate}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#2563eb] px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-[#1d4ed8] transition-colors cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                Publish Release Note
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => onNavigate('feedback')}
+              className="rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] px-4 py-2 text-xs sm:text-sm font-semibold text-[#0f2350] dark:text-slate-200 hover:bg-[#edf2f9] dark:hover:bg-[#1e2942] transition-colors cursor-pointer"
+            >
+              Share Feedback
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Admin Publish/Edit Form */}
       {isAdmin && editorOpen && (
@@ -1331,7 +1360,7 @@ export function ReleaseNotesScreen({
                 className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#0d1527] px-3 py-2 text-sm text-[#0f2350] dark:text-white"
               />
             </div>
-            <div className="flex items-end pb-1">
+            <div className="flex flex-col justify-end gap-1.5 pb-1">
               <label className="flex items-center gap-2 text-xs font-semibold text-[#0f2350] dark:text-slate-200 cursor-pointer">
                 <input
                   type="checkbox"
@@ -1339,8 +1368,19 @@ export function ReleaseNotesScreen({
                   onChange={(e) => setIsPublished(e.target.checked)}
                   className="h-4 w-4 rounded border-slate-300 text-[#2563eb]"
                 />
-                Visible publicly
+                Published
               </label>
+              {!editing && isPublished && (
+                <label className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={showWhatsNewOnPublish}
+                    onChange={(e) => setShowWhatsNewOnPublish(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-[#2563eb]"
+                  />
+                  Show What&apos;s New to users
+                </label>
+              )}
             </div>
           </div>
 
@@ -1353,20 +1393,20 @@ export function ReleaseNotesScreen({
               required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g., Calendar Sync & Summary Export"
+              placeholder="e.g., Faster Meetings & Improved AI Assistant"
               className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#0d1527] px-3 py-2 text-sm text-[#0f2350] dark:text-white"
             />
           </div>
 
           <div>
             <label className="block text-xs font-semibold text-[#0f2350] dark:text-slate-200 mb-1">
-              Summary
+              Short Summary
             </label>
             <textarea
               rows={2}
               value={summary}
               onChange={(e) => setSummary(e.target.value)}
-              placeholder="Short overview of this release..."
+              placeholder="One-sentence summary of this update..."
               className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#0d1527] px-3 py-2 text-sm text-[#0f2350] dark:text-white"
             />
           </div>
@@ -1407,7 +1447,7 @@ export function ReleaseNotesScreen({
             </div>
             <div>
               <label className="block text-xs font-semibold text-[#0f2350] dark:text-slate-200 mb-1">
-                Important Announcements (one per line)
+                Announcements (one per line)
               </label>
               <textarea
                 rows={3}
@@ -1444,56 +1484,60 @@ export function ReleaseNotesScreen({
         </div>
       )}
 
-      {/* Chronological Timeline */}
       {loading ? (
-        <div className="space-y-4">
+        <div className="space-y-3">
           {[1, 2].map((n) => (
-            <div key={n} className="h-48 rounded-2xl surface-card animate-pulse" />
+            <div key={n} className="h-32 rounded-2xl surface-card animate-pulse" />
           ))}
         </div>
       ) : releases.length === 0 ? (
         <div className="rounded-2xl surface-card p-10 text-center text-xs text-slate-500 dark:text-slate-400">
-          No release notes published yet.
+          No updates published yet.
         </div>
-      ) : (
-        <div className="relative space-y-6 before:hidden sm:before:block sm:before:absolute sm:before:left-[18px] sm:before:top-4 sm:before:bottom-4 sm:before:w-px sm:before:bg-[#0f2350]/10 dark:sm:before:bg-white/10">
-          {releases.map((rel, idx) => (
-            <article key={rel.id} className="relative sm:pl-12">
-              <span
-                aria-hidden="true"
-                className={`hidden sm:flex absolute left-2 top-6 h-5 w-5 items-center justify-center rounded-full ring-4 ring-[#f4f7fc] dark:ring-[#0b1326] ${
-                  idx === 0 ? 'bg-[#2563eb]' : 'bg-slate-400 dark:bg-slate-600'
-                }`}
-              />
-              <div className="rounded-2xl surface-card p-5 sm:p-7 space-y-4">
+      ) : useMinimalCards ? (
+        <div className="space-y-4">
+          {releases.map((rel, idx) => {
+            const primaryHighlights = [
+              ...rel.announcements,
+              ...rel.newFeatures,
+              ...rel.improvements,
+            ];
+            const visibleHighlights = primaryHighlights.slice(0, 3);
+            const extraHighlights = primaryHighlights.slice(3);
+            const hasMore = extraHighlights.length > 0 || rel.bugFixes.length > 0;
+            const isExpanded = Boolean(expandedIds[rel.id]);
+
+            return (
+              <article key={rel.id} className="rounded-2xl surface-card p-5 space-y-3">
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2 mb-1.5">
-                      <span className="inline-flex items-center rounded-full bg-blue-50 dark:bg-[#2563eb]/20 border border-blue-200/80 dark:border-[#60a5fa]/30 px-2.5 py-0.5 font-mono text-xs font-bold text-[#1d4ed8] dark:text-[#93c5fd]">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2 mb-1">
+                      <span className="font-mono text-xs font-semibold text-[#2563eb] dark:text-[#93c5fd]">
                         {rel.version}
                       </span>
+                      <span className="text-xs text-slate-400">·</span>
                       <span className="inline-flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
-                        <Calendar className="h-3.5 w-3.5" />
+                        <Calendar className="h-3 w-3" />
                         {formatShortDate(rel.releaseDate)}
                       </span>
                       {idx === 0 && rel.isPublished && (
-                        <span className="rounded-full bg-emerald-50 dark:bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                        <span className="rounded-md bg-emerald-50 dark:bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
                           Latest
                         </span>
                       )}
                       {!rel.isPublished && (
-                        <span className="rounded-full bg-amber-50 dark:bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">
+                        <span className="rounded-md bg-amber-50 dark:bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
                           Draft
                         </span>
                       )}
                     </div>
-                    <h2 className="font-display text-lg sm:text-xl font-bold text-[#0f2350] dark:text-white">
+                    <h2 className="font-display text-base sm:text-lg font-bold text-[#0f2350] dark:text-white">
                       {rel.title}
                     </h2>
                   </div>
 
                   {isAdmin && (
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
                         onClick={() => openEdit(rel)}
@@ -1520,72 +1564,192 @@ export function ReleaseNotesScreen({
                   </p>
                 )}
 
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
-                  {rel.newFeatures.length > 0 && (
-                    <div className="rounded-xl bg-blue-50/50 dark:bg-[#2563eb]/10 border border-blue-200/60 dark:border-[#60a5fa]/20 p-4">
-                      <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#1d4ed8] dark:text-[#93c5fd] mb-2">
-                        <Sparkles className="h-3.5 w-3.5" />
-                        New Features
-                      </h3>
-                      <ul className="space-y-1.5 text-xs sm:text-sm text-slate-700 dark:text-slate-200">
-                        {rel.newFeatures.map((item) => (
-                          <li key={item} className="flex items-start gap-2">
-                            <CheckCircle2 className="h-3.5 w-3.5 text-[#2563eb] dark:text-[#93c5fd] shrink-0 mt-0.5" />
-                            <span>{item}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
+                {visibleHighlights.length > 0 && (
+                  <ul className="space-y-1.5 text-sm text-slate-700 dark:text-slate-200 pt-0.5">
+                    {visibleHighlights.map((item) => (
+                      <li key={item} className="flex items-start gap-2">
+                        <CheckCircle2 className="h-4 w-4 text-[#2563eb] dark:text-[#93c5fd] shrink-0 mt-0.5" />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
 
-                  {rel.improvements.length > 0 && (
-                    <div className="rounded-xl bg-emerald-50/50 dark:bg-emerald-500/10 border border-emerald-200/60 dark:border-emerald-400/20 p-4">
-                      <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-300 mb-2">
-                        <Wrench className="h-3.5 w-3.5" />
-                        Improvements
-                      </h3>
-                      <ul className="space-y-1.5 text-xs sm:text-sm text-slate-700 dark:text-slate-200">
-                        {rel.improvements.map((item) => (
-                          <li key={item} className="flex items-start gap-2">
-                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                            <span>{item}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  {rel.bugFixes.length > 0 && (
-                    <div className="rounded-xl bg-slate-50/80 dark:bg-white/5 border border-[#0f2350]/10 dark:border-white/10 p-4">
-                      <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300 mb-2">
-                        <Bug className="h-3.5 w-3.5" />
-                        Bug Fixes
-                      </h3>
-                      <ul className="space-y-1.5 text-xs sm:text-sm text-slate-700 dark:text-slate-200">
-                        {rel.bugFixes.map((item) => (
-                          <li key={item} className="flex items-start gap-2">
-                            <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-slate-400 shrink-0" />
-                            <span>{item}</span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  {rel.announcements.length > 0 && (
-                    <div className="rounded-xl bg-amber-50/60 dark:bg-amber-500/10 border border-amber-200/70 dark:border-amber-400/20 p-4">
-                      <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300 mb-2">
-                        <Megaphone className="h-3.5 w-3.5" />
-                        Important Announcements
-                      </h3>
-                      <ul className="space-y-1.5 text-xs sm:text-sm text-slate-700 dark:text-slate-200">
-                        {rel.announcements.map((item) => (
-                          <li key={item}>{item}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
+                {hasMore && (
+                  <div className="pt-1">
+                    {isExpanded && (
+                      <div className="space-y-2.5 pb-3 border-t border-[#0f2350]/8 dark:border-white/8 pt-3 mt-1">
+                        {extraHighlights.length > 0 && (
+                          <ul className="space-y-1.5 text-sm text-slate-700 dark:text-slate-200">
+                            {extraHighlights.map((item) => (
+                              <li key={item} className="flex items-start gap-2">
+                                <CheckCircle2 className="h-4 w-4 text-[#2563eb] dark:text-[#93c5fd] shrink-0 mt-0.5" />
+                                <span>{item}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {rel.bugFixes.length > 0 && (
+                          <div className="space-y-1">
+                            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                              Fixes
+                            </p>
+                            <ul className="space-y-1 text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+                              {rel.bugFixes.map((item) => (
+                                <li key={item} className="flex items-start gap-2">
+                                  <span className="mt-2 h-1.5 w-1.5 rounded-full bg-slate-400 shrink-0" />
+                                  <span>{item}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => toggleExpanded(rel.id)}
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563eb] dark:text-[#93c5fd] hover:underline cursor-pointer"
+                    >
+                      {isExpanded ? (
+                        <>
+                          Show less <ChevronUp className="h-3.5 w-3.5" />
+                        </>
+                      ) : (
+                        <>
+                          Show more details <ChevronDown className="h-3.5 w-3.5" />
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {releases.map((rel, idx) => (
+            <article key={rel.id} className="rounded-2xl surface-card p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2 mb-1">
+                    <span className="rounded-md bg-blue-50 dark:bg-[#2563eb]/20 px-2 py-0.5 font-mono text-xs font-bold text-[#1d4ed8] dark:text-[#93c5fd]">
+                      {rel.version}
+                    </span>
+                    <span className="inline-flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
+                      <Calendar className="h-3.5 w-3.5" />
+                      {formatShortDate(rel.releaseDate)}
+                    </span>
+                    {idx === 0 && rel.isPublished && (
+                      <span className="rounded-md bg-emerald-50 dark:bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                        Latest
+                      </span>
+                    )}
+                    {!rel.isPublished && (
+                      <span className="rounded-md bg-amber-50 dark:bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                        Draft
+                      </span>
+                    )}
+                  </div>
+                  <h2 className="font-display text-lg font-bold text-[#0f2350] dark:text-white">
+                    {rel.title}
+                  </h2>
                 </div>
+
+                {isAdmin && (
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => openEdit(rel)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[#0f2350]/12 dark:border-white/12 px-2.5 py-1 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-white/6 cursor-pointer"
+                    >
+                      <Edit3 className="h-3 w-3" />
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDeleteTarget(rel)}
+                      aria-label="Delete release note"
+                      className="p-1.5 rounded-lg text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              {rel.summary && (
+                <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {rel.summary}
+                </p>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 pt-1">
+                {rel.newFeatures.length > 0 && (
+                  <div className="rounded-xl bg-slate-50/80 dark:bg-white/[0.03] border border-[#0f2350]/8 dark:border-white/8 p-3.5">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-[#1d4ed8] dark:text-[#93c5fd] mb-2">
+                      <Sparkles className="h-3.5 w-3.5" />
+                      New Features
+                    </h3>
+                    <ul className="space-y-1.5 text-xs sm:text-sm text-slate-700 dark:text-slate-200">
+                      {rel.newFeatures.map((item) => (
+                        <li key={item} className="flex items-start gap-2">
+                          <CheckCircle2 className="h-3.5 w-3.5 text-[#2563eb] dark:text-[#93c5fd] shrink-0 mt-0.5" />
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {rel.improvements.length > 0 && (
+                  <div className="rounded-xl bg-slate-50/80 dark:bg-white/[0.03] border border-[#0f2350]/8 dark:border-white/8 p-3.5">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 mb-2">
+                      <Wrench className="h-3.5 w-3.5" />
+                      Improvements
+                    </h3>
+                    <ul className="space-y-1.5 text-xs sm:text-sm text-slate-700 dark:text-slate-200">
+                      {rel.improvements.map((item) => (
+                        <li key={item} className="flex items-start gap-2">
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {rel.bugFixes.length > 0 && (
+                  <div className="rounded-xl bg-slate-50/80 dark:bg-white/[0.03] border border-[#0f2350]/8 dark:border-white/8 p-3.5">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
+                      <Bug className="h-3.5 w-3.5" />
+                      Bug Fixes
+                    </h3>
+                    <ul className="space-y-1.5 text-xs sm:text-sm text-slate-700 dark:text-slate-200">
+                      {rel.bugFixes.map((item) => (
+                        <li key={item} className="flex items-start gap-2">
+                          <span className="mt-1.5 h-1.5 w-1.5 rounded-full bg-slate-400 shrink-0" />
+                          <span>{item}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {rel.announcements.length > 0 && (
+                  <div className="rounded-xl bg-slate-50/80 dark:bg-white/[0.03] border border-[#0f2350]/8 dark:border-white/8 p-3.5">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-amber-700 dark:text-amber-300 mb-2">
+                      <Megaphone className="h-3.5 w-3.5" />
+                      Announcements
+                    </h3>
+                    <ul className="space-y-1.5 text-xs sm:text-sm text-slate-700 dark:text-slate-200">
+                      {rel.announcements.map((item) => (
+                        <li key={item}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             </article>
           ))}

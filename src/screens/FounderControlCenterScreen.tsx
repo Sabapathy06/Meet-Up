@@ -10,6 +10,8 @@ import {
   Crown,
   Database,
   ExternalLink,
+  Eye,
+  EyeOff,
   Globe,
   LayoutDashboard,
   Lightbulb,
@@ -72,7 +74,14 @@ const TABS: Array<{
 ];
 
 export function FounderControlCenterScreen({ onNavigate }: FounderControlCenterScreenProps) {
-  const { isAdmin, isFounder, pushToast } = useApp();
+  const {
+    isAdmin,
+    isFounder,
+    whatsNewEnabled,
+    whatsNewUpdating,
+    setWhatsNewEnabled,
+    pushToast,
+  } = useApp();
   const [activeTab, setActiveTab] = useState<ControlTab>('overview');
 
   // Overview state
@@ -502,6 +511,55 @@ export function FounderControlCenterScreen({ onNavigate }: FounderControlCenterS
                   </button>
                 </div>
 
+                {/* What's New Public Visibility Control */}
+                <section className="rounded-2xl surface-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-start gap-3.5 min-w-0">
+                    <div
+                      className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                        whatsNewEnabled
+                          ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-300'
+                          : 'bg-slate-100 text-slate-500 dark:bg-white/8 dark:text-slate-400'
+                      }`}
+                    >
+                      {whatsNewEnabled ? <Eye className="h-5 w-5" /> : <EyeOff className="h-5 w-5" />}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="font-display text-sm font-bold text-[#0f2350] dark:text-white">
+                          What&apos;s New Section Visibility
+                        </h3>
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                            whatsNewEnabled
+                              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                              : 'bg-slate-100 text-slate-600 dark:bg-white/8 dark:text-slate-300'
+                          }`}
+                        >
+                          {whatsNewEnabled ? 'Visible to Users' : 'Hidden from Users'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                        Show What&apos;s New in navigation only when you publish a MeetUp update. Turn it off anytime to keep the app clean.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={whatsNewUpdating}
+                      onClick={() => void setWhatsNewEnabled(!whatsNewEnabled)}
+                      className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition-colors disabled:opacity-60 cursor-pointer ${
+                        whatsNewEnabled
+                          ? 'border border-[#0f2350]/14 dark:border-white/14 bg-white dark:bg-[#131b2e] text-[#0f2350] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1e2942]'
+                          : 'bg-[#2563eb] text-white hover:bg-[#1d4ed8]'
+                      }`}
+                    >
+                      {whatsNewUpdating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      {whatsNewEnabled ? 'Hide from Users' : 'Show to Users'}
+                    </button>
+                  </div>
+                </section>
+
                 {/* Recent Feedback & Service Health Row */}
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                   <section className="lg:col-span-7 rounded-2xl surface-card overflow-hidden">
@@ -641,7 +699,35 @@ export function FounderControlCenterScreen({ onNavigate }: FounderControlCenterS
 
       {/* TAB E: RELEASE NOTES */}
       {activeTab === 'releases' && (
-        <ReleaseNotesScreen embeddedInWorkspace onNavigate={onNavigate} />
+        <div className="space-y-5">
+          <div className="rounded-2xl surface-card p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-[#0f2350] dark:text-white">
+                Public What&apos;s New Status:{' '}
+                <span className={whatsNewEnabled ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-500 dark:text-slate-400'}>
+                  {whatsNewEnabled ? 'Visible to all users' : 'Hidden from regular users'}
+                </span>
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Enable when announcing a new web update; hide when no recent announcement is active.
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={whatsNewUpdating}
+              onClick={() => void setWhatsNewEnabled(!whatsNewEnabled)}
+              className={`min-h-[36px] inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition-colors disabled:opacity-60 shrink-0 cursor-pointer ${
+                whatsNewEnabled
+                  ? 'border border-[#0f2350]/14 dark:border-white/14 bg-white dark:bg-[#131b2e] text-[#0f2350] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#1e2942]'
+                  : 'bg-[#2563eb] text-white hover:bg-[#1d4ed8]'
+              }`}
+            >
+              {whatsNewUpdating && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {whatsNewEnabled ? 'Hide What\'s New' : 'Show What\'s New'}
+            </button>
+          </div>
+          <ReleaseNotesScreen embeddedInWorkspace onNavigate={onNavigate} />
+        </div>
       )}
 
       {/* TAB F: CREATOR PROFILE */}

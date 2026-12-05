@@ -698,7 +698,7 @@ export function MeetingActivitiesPanel({
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                    Gemini Live Voice Co-Pilot
+                    MeetUp AI Voice Assistant
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                     Real-time hands-free voice assistant
@@ -794,7 +794,7 @@ export function MeetingActivitiesPanel({
                       {voiceState === 'connecting'
                         ? 'Connecting voice...'
                         : voiceState === 'speaking'
-                          ? 'Gemini is speaking...'
+                          ? 'MeetUp AI Assistant is speaking...'
                           : voiceState === 'paused'
                             ? 'Voice paused'
                             : 'Listening...'}

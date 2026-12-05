@@ -93,6 +93,7 @@ export function WorkspaceLayout({
     firebaseUser,
     isAdmin,
     isFounder,
+    whatsNewEnabled,
     theme,
     toggleTheme,
     t,
@@ -273,8 +274,11 @@ export function WorkspaceLayout({
           Support &amp; Updates
         </p>
         <div className="space-y-1">
-          {SUPPORT_NAV_ITEMS.map(({ screen, label, matchScreens, icon: Icon }) => {
+          {SUPPORT_NAV_ITEMS.filter(
+            ({ screen }) => screen !== 'whats-new' || whatsNewEnabled || isAdmin || isFounder
+          ).map(({ screen, label, matchScreens, icon: Icon }) => {
             const active = matchScreens.includes(activeScreen);
+            const showHiddenTag = screen === 'whats-new' && !whatsNewEnabled && (isAdmin || isFounder);
             return (
               <button
                 key={screen}
@@ -283,19 +287,26 @@ export function WorkspaceLayout({
                 aria-current={active ? 'page' : undefined}
                 className={`w-full ${
                   isMobileDrawer ? 'min-h-[44px]' : 'min-h-[38px]'
-                } flex items-center gap-3 rounded-xl px-3.5 py-2 text-sm transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] ${
+                } flex items-center justify-between gap-2 rounded-xl px-3.5 py-2 text-sm transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] ${
                   active
                     ? 'bg-blue-50 text-[#1d4ed8] font-semibold dark:bg-[#2563eb]/20 dark:text-[#b4c5ff]'
                     : 'font-medium text-slate-600 dark:text-slate-300 hover:bg-[#f1f5fb] dark:hover:bg-white/5 hover:text-[#0f2350] dark:hover:text-white'
                 }`}
               >
-                <Icon
-                  className={`h-4 w-4 shrink-0 ${
-                    active ? 'text-[#2563eb] dark:text-[#b4c5ff]' : 'text-slate-400 dark:text-slate-400'
-                  }`}
-                  aria-hidden="true"
-                />
-                <span className="truncate">{label}</span>
+                <span className="flex items-center gap-3 min-w-0">
+                  <Icon
+                    className={`h-4 w-4 shrink-0 ${
+                      active ? 'text-[#2563eb] dark:text-[#b4c5ff]' : 'text-slate-400 dark:text-slate-400'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{label}</span>
+                </span>
+                {showHiddenTag && (
+                  <span className="text-[10px] font-medium text-slate-400 dark:text-slate-500 shrink-0">
+                    Hidden
+                  </span>
+                )}
               </button>
             );
           })}
@@ -497,8 +508,8 @@ export function WorkspaceLayout({
                 setProfileMenuOpen(false);
                 setChatOpen(true);
               }}
-              aria-label="Open MeetUp Assistant"
-              title={t('header.assistant')}
+              aria-label="Open MeetUp AI Assistant"
+              title="MeetUp AI Assistant"
               className="inline-flex h-10 w-10 sm:w-auto items-center justify-center gap-1.5 rounded-xl border border-[#0f2350]/10 dark:border-white/10 bg-white dark:bg-[#131b2e] sm:px-3 text-xs font-semibold text-[#0f2350] dark:text-slate-200 hover:bg-[#f1f5fb] dark:hover:bg-[#1e2942] transition-colors whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]"
             >
               <MessageSquare className="h-4 w-4 text-[#2563eb] dark:text-[#b4c5ff]" aria-hidden="true" />
@@ -690,7 +701,7 @@ export function WorkspaceLayout({
           document.body
         )}
 
-      {/* Multi-Turn Gemini Assistant Drawer */}
+      {/* MeetUp AI Assistant Drawer */}
       <GeminiChatDrawer open={chatOpen} onClose={() => setChatOpen(false)} />
     </div>
   );

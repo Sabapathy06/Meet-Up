@@ -136,10 +136,12 @@ h1, h2, h3, h4, .font-display {
   box-shadow: 0 0 0 2px #10b981;
 }
 
-/* Accessible keyboard focus indicators */
-:where(button, a, input, select, textarea, [tabindex]):focus-visible {
-  outline: 2px solid #2563eb;
-  outline-offset: 2px;
+/* Accessible keyboard focus indicators (layered so Tailwind focus-visible:outline-none overrides cleanly) */
+@layer base {
+  :where(button, a, input, select, textarea, [tabindex]):focus-visible {
+    outline: 2px solid #2563eb;
+    outline-offset: 2px;
+  }
 }
 
 /* Refined scrollbars */

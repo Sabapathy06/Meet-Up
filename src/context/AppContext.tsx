@@ -45,6 +45,10 @@ interface AppContextValue {
   isFounder: boolean;
   founderWelcomeDismissed: boolean;
   dismissFounderWelcome: () => void;
+  whatsNewEnabled: boolean;
+  whatsNewUpdating: boolean;
+  setWhatsNewEnabled: (enabled: boolean) => Promise<void>;
+  refreshSiteConfig: () => Promise<void>;
   integrations: IntegrationsStatus | null;
   notifications: NotificationRecord[];
   notificationsLoading: boolean;
@@ -84,6 +88,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [isAdmin, setIsAdmin] = useState(false);
   const [isFounder, setIsFounder] = useState(false);
   const [founderWelcomeDismissed, setFounderWelcomeDismissed] = useState(false);
+  const [whatsNewEnabled, setWhatsNewEnabledState] = useState(false);
+  const [whatsNewUpdating, setWhatsNewUpdating] = useState(false);
   const [integrations, setIntegrations] = useState<IntegrationsStatus | null>(null);
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
@@ -336,7 +342,44 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [notifications, pushToast]);
 
+  const refreshSiteConfig = useCallback(async () => {
+    try {
+      const cfg = await api.getSiteConfig();
+      setWhatsNewEnabledState(Boolean(cfg?.whatsNewEnabled));
+    } catch {
+      // Keep current state on transient failure
+    }
+  }, []);
+
+  const setWhatsNewEnabled = useCallback(
+    async (enabled: boolean) => {
+      if (whatsNewUpdating) return;
+      setWhatsNewUpdating(true);
+      const prev = whatsNewEnabled;
+      setWhatsNewEnabledState(enabled);
+      try {
+        const res = await api.updateAdminSiteConfig({ whatsNewEnabled: enabled });
+        setWhatsNewEnabledState(Boolean(res.whatsNewEnabled));
+        pushToast(
+          res.whatsNewEnabled ? "What's New is now visible to users" : "What's New hidden from users",
+          'success'
+        );
+      } catch (err) {
+        setWhatsNewEnabledState(prev);
+        pushToast(
+          'Could not update visibility',
+          'error',
+          err instanceof Error ? err.message : undefined
+        );
+      } finally {
+        setWhatsNewUpdating(false);
+      }
+    },
+    [whatsNewEnabled, whatsNewUpdating, pushToast]
+  );
+
   useEffect(() => {
+    void refreshSiteConfig();
     api
       .getConfigStatus()
       .then(setIntegrations)
@@ -347,7 +390,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           gemini: { configured: true },
         });
       });
-  }, []);
+  }, [refreshSiteConfig]);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
@@ -507,6 +550,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         isFounder,
         founderWelcomeDismissed,
         dismissFounderWelcome,
+        whatsNewEnabled,
+        whatsNewUpdating,
+        setWhatsNewEnabled,
+        refreshSiteConfig,
         integrations,
         notifications,
         notificationsLoading,

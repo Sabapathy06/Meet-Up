@@ -68,9 +68,13 @@ export function PublicPageLayout({
   showBreadcrumbs = false,
   children,
 }: PublicPageLayoutProps) {
-  const { theme, toggleTheme } = useApp();
+  const { theme, toggleTheme, whatsNewEnabled, isAdmin, isFounder } = useApp();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  const showWhatsNew = whatsNewEnabled || isAdmin || isFounder;
+  const visiblePrimaryNav = PRIMARY_NAV_ITEMS.filter(
+    (item) => item.screen !== 'whats-new' || showWhatsNew
+  );
   const currentRoute = PUBLIC_ROUTES[activeScreen];
 
   return (
@@ -97,7 +101,7 @@ export function PublicPageLayout({
             aria-label="Primary navigation"
             className="hidden lg:flex items-center gap-7 text-sm font-medium text-slate-600 dark:text-slate-300"
           >
-            {PRIMARY_NAV_ITEMS.map((item) => {
+            {visiblePrimaryNav.map((item) => {
               const isActive = item.matchScreens
                 ? item.matchScreens.includes(activeScreen)
                 : activeScreen === item.screen;
@@ -178,7 +182,7 @@ export function PublicPageLayout({
               >
                 Home
               </PublicLink>
-              {PRIMARY_NAV_ITEMS.map((item) => {
+              {visiblePrimaryNav.map((item) => {
                 const isActive = item.matchScreens
                   ? item.matchScreens.includes(activeScreen)
                   : activeScreen === item.screen;
@@ -293,7 +297,7 @@ export function PublicPageLayout({
               </PublicLink>
               <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed max-w-sm">
                 MeetUp – AI-Powered Video Conferencing and Real-Time Collaboration Platform for
-                browser-based online meetings, screen sharing, scheduling, and AI summaries.
+                browser-based online meetings, screen sharing, scheduling, and built-in meeting assistance.
               </p>
             </div>
 
@@ -346,15 +350,17 @@ export function PublicPageLayout({
                 Product
               </h2>
               <ul className="space-y-2.5 text-sm text-slate-600 dark:text-slate-400">
-                <li>
-                  <PublicLink
-                    screen="whats-new"
-                    onNavigate={onNavigate}
-                    className="hover:text-[#0f2350] dark:hover:text-white transition-colors"
-                  >
-                    What&apos;s New
-                  </PublicLink>
-                </li>
+                {showWhatsNew && (
+                  <li>
+                    <PublicLink
+                      screen="whats-new"
+                      onNavigate={onNavigate}
+                      className="hover:text-[#0f2350] dark:hover:text-white transition-colors"
+                    >
+                      What&apos;s New
+                    </PublicLink>
+                  </li>
+                )}
                 <li>
                   <PublicLink
                     screen="roadmap"
@@ -373,15 +379,17 @@ export function PublicPageLayout({
                     Feature Requests
                   </PublicLink>
                 </li>
-                <li>
-                  <PublicLink
-                    screen="release-notes"
-                    onNavigate={onNavigate}
-                    className="hover:text-[#0f2350] dark:hover:text-white transition-colors"
-                  >
-                    Release Notes
-                  </PublicLink>
-                </li>
+                {showWhatsNew && (
+                  <li>
+                    <PublicLink
+                      screen="release-notes"
+                      onNavigate={onNavigate}
+                      className="hover:text-[#0f2350] dark:hover:text-white transition-colors"
+                    >
+                      Release Notes
+                    </PublicLink>
+                  </li>
+                )}
                 <li>
                   <button
                     type="button"
