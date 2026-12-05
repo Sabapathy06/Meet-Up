@@ -15,7 +15,6 @@ import {
   Plus,
   RefreshCw,
   SlidersHorizontal,
-  Sparkles,
   Video,
   X,
 } from 'lucide-react';
@@ -66,7 +65,6 @@ export function DashboardScreen({
   const [copiedPersonal, setCopiedPersonal] = useState(false);
   const [startingInstant, setStartingInstant] = useState(false);
   const [startingPersonal, setStartingPersonal] = useState(false);
-  const [recapTab, setRecapTab] = useState<'notes' | 'recordings'>('notes');
   const [nowTime, setNowTime] = useState(() => new Date());
 
   // Update clock every 30s (minutes only) to avoid unnecessary per-second re-renders
@@ -85,10 +83,10 @@ export function DashboardScreen({
         api.listMeetings(),
         api.listRecordings(),
       ]);
-      setSchedules(schedRes.schedules);
-      setHistory(histRes.history);
-      setRecentMeetings(meetRes.meetings);
-      setRecordings(recRes.recordings);
+      setSchedules(Array.isArray(schedRes?.schedules) ? schedRes.schedules : []);
+      setHistory(Array.isArray(histRes?.history) ? histRes.history : []);
+      setRecentMeetings(Array.isArray(meetRes?.meetings) ? meetRes.meetings : []);
+      setRecordings(Array.isArray(recRes?.recordings) ? recRes.recordings : []);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to load dashboard workspace data.';
       setLoadError(msg);
@@ -189,11 +187,12 @@ export function DashboardScreen({
     }
   };
 
-  const upcomingSchedules = schedules.filter(
+  const safeSchedules = Array.isArray(schedules) ? schedules : [];
+  const safeHistory = Array.isArray(history) ? history : [];
+  const safeRecordings = Array.isArray(recordings) ? recordings : [];
+  const upcomingSchedules = safeSchedules.filter(
     (s) => new Date(s.scheduledAt).getTime() >= Date.now() - 3600_000
   );
-  const aiNotesHistory = history.filter((h) => Boolean(h.aiSummary?.executiveSummary));
-  const hasRecapsOrRecordings = aiNotesHistory.length > 0 || recordings.length > 0;
 
   return (
     <div className="space-y-6 sm:space-y-7 min-w-0">
@@ -219,10 +218,10 @@ export function DashboardScreen({
           {!loading && !loadError && (
             <p className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">
               {upcomingSchedules.length} upcoming{' '}
-              {upcomingSchedules.length === 1 ? 'meeting' : 'meetings'} · {history.length} past{' '}
-              {history.length === 1 ? 'session' : 'sessions'}
-              {recordings.length > 0 &&
-                ` · ${recordings.length} ${recordings.length === 1 ? 'recording' : 'recordings'}`}
+              {upcomingSchedules.length === 1 ? 'meeting' : 'meetings'} · {safeHistory.length} past{' '}
+              {safeHistory.length === 1 ? 'session' : 'sessions'}
+              {safeRecordings.length > 0 &&
+                ` · ${safeRecordings.length} ${safeRecordings.length === 1 ? 'recording' : 'recordings'}`}
             </p>
           )}
         </div>
@@ -614,119 +613,46 @@ export function DashboardScreen({
         </section>
       </div>
 
-      {/* 4. Compact AI Notes & Recordings Section (only expanded when user has items; clean shortcuts otherwise) */}
-      {!loading && hasRecapsOrRecordings ? (
+      {/* 4. Compact Recordings Section (or clean shortcuts when no recordings exist) */}
+      {!loading && safeRecordings.length > 0 ? (
         <section className="rounded-2xl surface-card overflow-hidden min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-[#0f2350]/8 dark:border-white/8">
-            <div
-              role="tablist"
-              aria-label="Meeting recaps and recordings"
-              className="inline-flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-[#0e162a] p-1"
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={recapTab === 'notes'}
-                onClick={() => setRecapTab('notes')}
-                className={`min-h-[32px] inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
-                  recapTab === 'notes'
-                    ? 'bg-white dark:bg-[#1a2540] text-[#0f2350] dark:text-white shadow-2xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-[#0f2350] dark:hover:text-white'
-                }`}
-              >
-                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                AI Notes ({aiNotesHistory.length})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={recapTab === 'recordings'}
-                onClick={() => setRecapTab('recordings')}
-                className={`min-h-[32px] inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
-                  recapTab === 'recordings'
-                    ? 'bg-white dark:bg-[#1a2540] text-[#0f2350] dark:text-white shadow-2xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-[#0f2350] dark:hover:text-white'
-                }`}
-              >
-                <Film className="h-3.5 w-3.5" aria-hidden="true" />
-                Recordings ({recordings.length})
-              </button>
-            </div>
+            <h3 className="inline-flex items-center gap-2 text-xs font-semibold text-[#0f2350] dark:text-white">
+              <Film className="h-3.5 w-3.5 text-[#2563eb] dark:text-[#93c5fd]" aria-hidden="true" />
+              Recent Recordings ({safeRecordings.length})
+            </h3>
 
             <button
               type="button"
-              onClick={() => onNavigate(recapTab === 'notes' ? 'history' : 'recordings')}
+              onClick={() => onNavigate('recordings')}
               className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563eb] dark:text-[#93c5fd] hover:underline whitespace-nowrap cursor-pointer"
             >
-              {recapTab === 'notes' ? 'All meeting history' : 'Open recordings library'}
+              Open recordings library
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          {recapTab === 'notes' ? (
-            aiNotesHistory.length === 0 ? (
-              <div className="px-5 py-6 text-xs text-slate-600 dark:text-slate-400">
-                No AI meeting summaries saved yet. Generate one from any session in Meeting History.
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-100 dark:divide-white/6">
-                {aiNotesHistory.slice(0, 3).map((item) => {
-                  const actionCount = item.aiSummary?.actionItems?.length || 0;
-                  const decisionCount = item.aiSummary?.decisionsMade?.length || 0;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => onNavigate('history')}
-                      className="w-full text-left px-5 py-3.5 hover:bg-[#f6f9fe] dark:hover:bg-white/[0.02] transition-colors cursor-pointer"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-sm font-semibold text-[#0f2350] dark:text-white truncate">
-                          {item.meetingTitle}
-                        </p>
-                        <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-                          {new Date(item.joinedAt).toLocaleDateString()}
-                        </span>
-                      </div>
-                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 line-clamp-2 leading-relaxed">
-                        {item.aiSummary?.executiveSummary}
-                      </p>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
-                        {decisionCount} {decisionCount === 1 ? 'decision' : 'decisions'} · {actionCount}{' '}
-                        action {actionCount === 1 ? 'item' : 'items'}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            )
-          ) : recordings.length === 0 ? (
-            <div className="px-5 py-6 text-xs text-slate-600 dark:text-slate-400">
-              No recordings saved yet. Record hosted calls from the More Options menu inside a meeting.
-            </div>
-          ) : (
-            <div className="divide-y divide-slate-100 dark:divide-white/6">
-              {recordings.slice(0, 3).map((rec) => (
-                <button
-                  key={rec.id}
-                  type="button"
-                  onClick={() => onNavigate('recordings')}
-                  className="w-full text-left px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-[#f6f9fe] dark:hover:bg-white/[0.02] transition-colors cursor-pointer"
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[#0f2350] dark:text-white truncate">
-                      {rec.title}
-                    </p>
-                    <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 tabular-nums">
-                      {new Date(rec.createdAt).toLocaleDateString()} · {formatDuration(rec.duration)}{' '}
-                      · <span className="capitalize">{rec.status}</span>
-                    </p>
-                  </div>
-                  <ArrowRight className="h-4 w-4 text-slate-400 shrink-0" />
-                </button>
-              ))}
-            </div>
-          )}
+          <div className="divide-y divide-slate-100 dark:divide-white/6">
+            {safeRecordings.slice(0, 3).map((rec) => (
+              <button
+                key={rec.id}
+                type="button"
+                onClick={() => onNavigate('recordings')}
+                className="w-full text-left px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-[#f6f9fe] dark:hover:bg-white/[0.02] transition-colors cursor-pointer"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#0f2350] dark:text-white truncate">
+                    {rec.title}
+                  </p>
+                  <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 tabular-nums">
+                    {new Date(rec.createdAt).toLocaleDateString()} · {formatDuration(rec.duration)}{' '}
+                    · <span className="capitalize">{rec.status}</span>
+                  </p>
+                </div>
+                <ArrowRight className="h-4 w-4 text-slate-400 shrink-0" />
+              </button>
+            ))}
+          </div>
         </section>
       ) : (
         !loading && (

@@ -20,6 +20,32 @@ function getAiClient(): GoogleGenAI {
   });
 }
 
+let cachedTtsAi: GoogleGenAI | null = null;
+let cachedTtsApiKey: string | undefined;
+
+// speechMetadata and speechConfig require v1beta (@google/genai 3.x defaults to v1).
+function getTtsAiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error(
+      'GEMINI_API_KEY is not configured. Configure it in Settings > Secrets to use AI features.'
+    );
+  }
+  if (!cachedTtsAi || cachedTtsApiKey !== apiKey) {
+    cachedTtsApiKey = apiKey;
+    cachedTtsAi = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return cachedTtsAi;
+}
+
 export interface StructuredMeetingSummary {
   executiveSummary: string;
   keyDiscussionPoints: string[];
@@ -125,7 +151,7 @@ export async function generateSpokenRecap(input: {
   mode?: 'single' | 'dual';
   voiceName?: string;
 }): Promise<{ audioBase64: string; mimeType: string }> {
-  const ai = getAiClient();
+  const ttsAi = getTtsAiClient();
   const cleanScript = input.script.trim().slice(0, 3500);
   if (!cleanScript) {
     throw new Error('Recap text is required to synthesize audio.');
@@ -135,7 +161,7 @@ export async function generateSpokenRecap(input: {
     const hostLine = `Alex: Here is the executive audio recap for ${input.title}. ${cleanScript.slice(0, 1400)}`;
     const cohostLine = `Sam: Thanks Alex. To highlight the key next steps, make sure every owner reviews their assigned follow-ups from this meeting.`;
 
-    const response = await ai.models.generateContent({
+    const response = await ttsAi.models.generateContent({
       model: 'gemini-3.8-flash-tts',
       contents: [
         {
@@ -190,8 +216,8 @@ export async function generateSpokenRecap(input: {
     ? (input.voiceName as string)
     : 'Kore';
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-3.8-flash-tts',
+  const response = await ttsAi.models.generateContent({
+    model: 'gemini-3.8-flash-lite-tts',
     contents: [
       {
         role: 'user',

@@ -95,19 +95,63 @@ async function requestJson<T>(
         ? await getOptionalAuthHeaders()
         : { 'Content-Type': 'application/json' };
 
-  const res = await fetch(url, {
-    ...options,
-    headers: {
-      ...headers,
-      ...(options.headers as Record<string, string> | undefined),
-    },
-  });
+  const method = (options.method || 'GET').toUpperCase();
+  const maxAttempts = method === 'GET' ? 3 : 1;
+  let lastError: unknown;
 
-  const data = (await res.json().catch(() => ({}))) as { error?: string } & T;
-  if (!res.ok) {
-    throw new Error(data.error || `Request failed (${res.status})`);
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      const res = await fetch(url, {
+        ...options,
+        headers: {
+          ...headers,
+          ...(options.headers as Record<string, string> | undefined),
+        },
+      });
+
+      if (res.status === 204) {
+        return {} as T;
+      }
+
+      const contentType = res.headers.get('content-type') || '';
+      const isJson = contentType.includes('application/json');
+
+      if (!res.ok) {
+        const errPayload = isJson
+          ? ((await res.json().catch(() => ({}))) as { error?: string })
+          : {};
+        const isTransientStatus = res.status === 502 || res.status === 503 || res.status === 504;
+        if (isTransientStatus && attempt < maxAttempts) {
+          await new Promise((r) => window.setTimeout(r, attempt * 400));
+          continue;
+        }
+        throw new Error(errPayload.error || `Request failed (${res.status})`);
+      }
+
+      if (!isJson) {
+        if (attempt < maxAttempts) {
+          await new Promise((r) => window.setTimeout(r, attempt * 400));
+          continue;
+        }
+        throw new Error('Server returned an unexpected response. Please try again.');
+      }
+
+      const data = (await res.json()) as { error?: string } & T;
+      return data;
+    } catch (err) {
+      lastError = err;
+      const isNetworkFailure =
+        err instanceof TypeError ||
+        (err instanceof Error && /failed to fetch|networkerror|load failed/i.test(err.message));
+      if (isNetworkFailure && attempt < maxAttempts) {
+        await new Promise((r) => window.setTimeout(r, attempt * 400));
+        continue;
+      }
+      throw err;
+    }
   }
-  return data;
+
+  throw lastError instanceof Error ? lastError : new Error('Network request failed.');
 }
 
 export const api = {

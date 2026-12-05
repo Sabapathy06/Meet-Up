@@ -113,7 +113,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const pushToast = useCallback(
     (title: string, variant: ToastItem['variant'] = 'info', description?: string) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev.slice(-3), { id, title, description, variant }]);
+      setToasts((prev) => {
+        const filtered = prev.filter(
+          (t) => !(t.title === title && t.variant === variant && t.description === description)
+        );
+        return [...filtered.slice(-3), { id, title, description, variant }];
+      });
       window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
       }, 4500);

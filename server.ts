@@ -2719,11 +2719,21 @@ async function bootstrap() {
         }
       }
 
+      const cleanTranscript = (transcript || '').trim();
+      const cleanNotes = (manualNotes || '').trim();
+      if (!cleanTranscript && resolvedChat.length === 0 && !cleanNotes) {
+        res.status(400).json({
+          error:
+            'Add meeting notes, enable live captions, or send chat messages before generating an AI summary.',
+        });
+        return;
+      }
+
       const summary = await generateMeetingSummary({
-        meetingTitle: meetingTitle || 'Meet-Up Session',
-        transcript: transcript || '',
+        meetingTitle: meetingTitle || 'MeetUp Session',
+        transcript: cleanTranscript,
         chatHistory: resolvedChat,
-        manualNotes: manualNotes || '',
+        manualNotes: cleanNotes,
       });
 
       if (meetingId) {

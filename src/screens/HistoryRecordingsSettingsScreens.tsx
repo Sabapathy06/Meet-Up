@@ -31,14 +31,12 @@ import {
   Search,
   Shield,
   Sliders,
-  Sparkles,
   Star,
   Sun,
   Trash2,
   Upload,
   User,
   Video,
-  Volume2,
   X,
 } from 'lucide-react';
 import { AdminEmailPanel } from '../components/AdminEmailPanel';
@@ -67,7 +65,6 @@ import type {
   MeetingPreferences,
   MeetingRecord,
   RecordingRecord,
-  StructuredMeetingSummary,
 } from '../types/connectmeet';
 
 function isSafeMediaUrl(url: string | null | undefined): boolean {
@@ -75,37 +72,15 @@ function isSafeMediaUrl(url: string | null | undefined): boolean {
   return /^(https?:\/\/|\/)/i.test(url.trim());
 }
 
-function formatSummaryAsPlainText(title: string, summary: StructuredMeetingSummary): string {
-  const sections: string[] = [`Meeting Notes: ${title}`, '', `Executive Summary:\n${summary.executiveSummary}`];
-  if (summary.keyDiscussionPoints.length > 0) {
-    sections.push('', 'Key Discussion Points:');
-    summary.keyDiscussionPoints.forEach((pt) => sections.push(`- ${pt}`));
-  }
-  if (summary.decisionsMade.length > 0) {
-    sections.push('', 'Decisions Made:');
-    summary.decisionsMade.forEach((dec) => sections.push(`- ${dec}`));
-  }
-  if (summary.actionItems.length > 0) {
-    sections.push('', 'Action Items:');
-    summary.actionItems.forEach((act) =>
-      sections.push(`- [${act.priority}] ${act.task} (Owner: ${act.owner})`)
-    );
-  }
-  if (summary.smartNotes.trim()) {
-    sections.push('', `Follow-Up Notes:\n${summary.smartNotes}`);
-  }
-  return sections.join('\n');
-}
-
 /* ============================================================================
- * SCREEN 12: MEETING HISTORY (with Gemini Summary & Spoken TTS Recap)
+ * SCREEN 12: MEETING HISTORY
  * ========================================================================== */
 export function HistoryScreen({
   onEnterLobby,
 }: {
   onEnterLobby: (meeting: MeetingRecord) => void;
 }) {
-  const { settings, pushToast } = useApp();
+  const { pushToast } = useApp();
   const [history, setHistory] = useState<MeetingHistoryRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [queryText, setQueryText] = useState('');
@@ -116,19 +91,11 @@ export function HistoryScreen({
   >([]);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const activeSelectionIdRef = useRef<number | null>(null);
-  const [notesInput, setNotesInput] = useState('');
-  const [consentConfirmed, setConsentConfirmed] = useState(false);
-  const [generatingAi, setGeneratingAi] = useState(false);
-  const [generatingTts, setGeneratingTts] = useState(false);
-  const [audioUrl, setAudioUrl] = useState<string | null>(null);
-
-  const requireConsent = settings?.aiPreferences?.requireConsentPrompt !== false;
-  const preferredVoice = settings?.aiPreferences?.recapVoice || 'Kore';
 
   useEffect(() => {
     api
       .listHistory()
-      .then((res) => setHistory(res.history))
+      .then((res) => setHistory(Array.isArray(res?.history) ? res.history : []))
       .catch((err) =>
         pushToast('Failed to load meeting history', 'error', err instanceof Error ? err.message : undefined)
       )
@@ -139,22 +106,18 @@ export function HistoryScreen({
     if (selected?.id === item.id) {
       activeSelectionIdRef.current = null;
       setSelected(null);
-      setAudioUrl(null);
       setArchivedMessages([]);
       setLoadingMessages(false);
       return;
     }
     activeSelectionIdRef.current = item.id;
     setSelected(item);
-    setAudioUrl(null);
-    setNotesInput('');
-    setConsentConfirmed(false);
     setArchivedMessages([]);
     setLoadingMessages(true);
     try {
       const msgRes = await api.listMeetingMessages(item.meetingId);
       if (activeSelectionIdRef.current === item.id) {
-        setArchivedMessages(msgRes.messages);
+        setArchivedMessages(Array.isArray(msgRes?.messages) ? msgRes.messages : []);
       }
     } catch {
       if (activeSelectionIdRef.current === item.id) {
@@ -167,79 +130,12 @@ export function HistoryScreen({
     }
   };
 
-  const handleCopySummary = async () => {
-    if (!selected?.aiSummary) return;
+  const handleCopyCode = async (code: string) => {
     try {
-      await navigator.clipboard.writeText(
-        formatSummaryAsPlainText(selected.meetingTitle, selected.aiSummary)
-      );
-      pushToast('Meeting notes copied to clipboard', 'success');
+      await navigator.clipboard.writeText(code);
+      pushToast('Meeting code copied', 'success');
     } catch {
-      pushToast('Could not copy notes', 'error');
-    }
-  };
-
-  const handleGenerateSummary = async () => {
-    if (!selected) return;
-    if (requireConsent && !consentConfirmed) {
-      pushToast('Confirm participant consent before generating an AI summary', 'info');
-      return;
-    }
-    setGeneratingAi(true);
-    try {
-      const res = await api.generateAiSummary({
-        meetingId: selected.meetingId,
-        meetingTitle: selected.meetingTitle,
-        transcript: '',
-        chatHistory: archivedMessages.map((m) => ({
-          senderName: m.senderName,
-          message: m.message,
-        })),
-        manualNotes: notesInput,
-      });
-      const updated = { ...selected, aiSummary: res.summary };
-      setSelected(updated);
-      setHistory((prev) => prev.map((h) => (h.id === selected.id ? updated : h)));
-      pushToast('AI meeting summary generated', 'success');
-    } catch (err) {
-      pushToast(
-        'Summary unavailable',
-        'error',
-        err instanceof Error ? err.message : 'Add notes or chat messages first.'
-      );
-    } finally {
-      setGeneratingAi(false);
-    }
-  };
-
-  const handleGenerateSpokenRecap = async (mode: 'single' | 'dual') => {
-    if (!selected?.aiSummary) return;
-    setGeneratingTts(true);
-    try {
-      const s = selected.aiSummary;
-      const script = [
-        s.executiveSummary,
-        s.keyDiscussionPoints.length ? `Key points: ${s.keyDiscussionPoints.join('. ')}.` : '',
-        s.decisionsMade.length ? `Decisions made: ${s.decisionsMade.join('. ')}.` : '',
-        s.actionItems.length
-          ? `Action items: ${s.actionItems.map((a) => `${a.task} assigned to ${a.owner}`).join('. ')}.`
-          : '',
-        s.smartNotes ? s.smartNotes : '',
-      ]
-        .filter(Boolean)
-        .join(' ');
-      const res = await api.generateSpokenRecap({
-        title: selected.meetingTitle,
-        script,
-        mode,
-        voiceName: preferredVoice,
-      });
-      setAudioUrl(`data:${res.mimeType};base64,${res.audioBase64}`);
-      pushToast('Spoken audio recap ready', 'success');
-    } catch (err) {
-      pushToast('Audio recap failed', 'error', err instanceof Error ? err.message : undefined);
-    } finally {
-      setGeneratingTts(false);
+      pushToast('Could not copy meeting code', 'error');
     }
   };
 
@@ -253,22 +149,10 @@ export function HistoryScreen({
     if (statusFilter !== 'all' && h.meetingStatus !== statusFilter) return false;
     if (!queryText.trim()) return true;
     const q = queryText.toLowerCase();
-    const summaryText = h.aiSummary
-      ? [
-          h.aiSummary.executiveSummary,
-          ...h.aiSummary.keyDiscussionPoints,
-          ...h.aiSummary.decisionsMade,
-          ...h.aiSummary.actionItems.map((a) => `${a.task} ${a.owner}`),
-          h.aiSummary.smartNotes,
-        ]
-          .join(' ')
-          .toLowerCase()
-      : '';
     return (
       h.meetingTitle.toLowerCase().includes(q) ||
       h.meetingCode.toLowerCase().includes(q) ||
-      h.hostName.toLowerCase().includes(q) ||
-      summaryText.includes(q)
+      h.hostName.toLowerCase().includes(q)
     );
   });
 
@@ -281,7 +165,7 @@ export function HistoryScreen({
             type="text"
             value={queryText}
             onChange={(e) => setQueryText(e.target.value)}
-            placeholder="Search by title, code, host, or AI notes..."
+            placeholder="Search by title, code, or host..."
             className="w-full min-h-[42px] rounded-full border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] pl-10 pr-4 py-2 text-sm text-[#0f2350] dark:text-white shadow-2xs dark:shadow-none focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
           />
         </div>
@@ -318,7 +202,7 @@ export function HistoryScreen({
               No matching meetings found
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Join or host a call to record attendance, chat history, and AI summaries here.
+              Join or host a call to view attendance and chat history here.
             </p>
           </div>
         ) : (
@@ -353,7 +237,7 @@ export function HistoryScreen({
                           {item.meetingCode}
                         </p>
                         <p className="text-[11px] text-slate-500 dark:text-slate-400 capitalize mt-0.5">
-                          {item.aiSummary ? 'AI Notes Ready' : item.meetingStatus}
+                          {item.meetingStatus}
                         </p>
                       </div>
                       <ChevronDown
@@ -365,9 +249,9 @@ export function HistoryScreen({
                     </div>
                   </button>
 
-                  {/* Inline Meeting Details & AI Recap (expands directly below the selected meeting) */}
+                  {/* Inline Meeting Details (expands directly below the selected meeting) */}
                   {isSelected && selected && (
-                    <div className="border-t border-[#0f2350]/8 dark:border-white/8 bg-[#f8fafd] dark:bg-[#0e1629]/80 px-4 sm:px-6 py-5 space-y-5">
+                    <div className="border-t border-[#0f2350]/8 dark:border-white/8 bg-[#f8fafd] dark:bg-[#0e1629]/80 px-4 sm:px-6 py-5 space-y-4">
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div className="min-w-0">
                           <h3 className="font-display text-base sm:text-lg font-semibold text-slate-900 dark:text-white">
@@ -375,207 +259,85 @@ export function HistoryScreen({
                           </h3>
                           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
                             Host: {selected.hostName} · Duration: {formatDuration(selected.duration)}{' '}
-                            · Code: <span className="font-mono">{selected.meetingCode}</span>
+                            · {selected.participantCount}{' '}
+                            {selected.participantCount === 1 ? 'participant' : 'participants'}
                           </p>
                         </div>
-                        {selected.meetingStatus !== 'ended' && (
+                        <div className="flex items-center gap-2 shrink-0">
                           <button
                             type="button"
-                            onClick={async () => {
-                              try {
-                                const res = await api.lookupMeeting(selected.meetingCode);
-                                onEnterLobby(res.meeting);
-                              } catch (err) {
-                                pushToast(
-                                  'Could not rejoin meeting',
-                                  'error',
-                                  err instanceof Error ? err.message : undefined
-                                );
-                              }
-                            }}
-                            className="rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-600 cursor-pointer shrink-0 whitespace-nowrap"
+                            onClick={() => void handleCopyCode(selected.meetingCode)}
+                            className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 dark:border-white/15 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer whitespace-nowrap"
                           >
-                            Rejoin
+                            <Copy className="h-3.5 w-3.5" />
+                            Copy Code
                           </button>
-                        )}
-                      </div>
-
-                      {/* AI Summary Output */}
-                      {selected.aiSummary ? (
-                        <div className="space-y-4 border-t border-slate-200 dark:border-white/8 pt-4">
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff]">
-                              Executive Summary
-                            </p>
+                          {selected.meetingStatus !== 'ended' && (
                             <button
                               type="button"
-                              onClick={handleCopySummary}
-                              className="inline-flex items-center gap-1 rounded-full border border-slate-300 dark:border-white/12 px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer whitespace-nowrap shrink-0"
+                              onClick={async () => {
+                                try {
+                                  const res = await api.lookupMeeting(selected.meetingCode);
+                                  onEnterLobby(res.meeting);
+                                } catch (err) {
+                                  pushToast(
+                                    'Could not rejoin meeting',
+                                    'error',
+                                    err instanceof Error ? err.message : undefined
+                                  );
+                                }
+                              }}
+                              className="rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-600 cursor-pointer whitespace-nowrap"
                             >
-                              <Copy className="h-3 w-3" />
-                              Copy Notes
+                              Rejoin
                             </button>
-                          </div>
-                          <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
-                            {selected.aiSummary.executiveSummary}
-                          </p>
-
-                          {selected.aiSummary.keyDiscussionPoints.length > 0 && (
-                            <div>
-                              <p className="text-xs font-semibold text-slate-900 dark:text-white mb-1">
-                                Key Discussion Points
-                              </p>
-                              <ul className="list-disc pl-4 space-y-1 text-xs text-slate-600 dark:text-slate-300">
-                                {selected.aiSummary.keyDiscussionPoints.map((pt, idx) => (
-                                  <li key={idx}>{pt}</li>
-                                ))}
-                              </ul>
-                            </div>
                           )}
-
-                          {selected.aiSummary.decisionsMade.length > 0 && (
-                            <div>
-                              <p className="text-xs font-semibold text-slate-900 dark:text-white mb-1">
-                                Decisions Made
-                              </p>
-                              <ul className="list-disc pl-4 space-y-1 text-xs text-slate-600 dark:text-slate-300">
-                                {selected.aiSummary.decisionsMade.map((dec, idx) => (
-                                  <li key={idx}>{dec}</li>
-                                ))}
-                              </ul>
-                            </div>
-                          )}
-
-                          {selected.aiSummary.actionItems.length > 0 && (
-                            <div>
-                              <p className="text-xs font-semibold text-slate-900 dark:text-white mb-1.5">
-                                Action Items
-                              </p>
-                              <div className="space-y-1.5">
-                                {selected.aiSummary.actionItems.map((act, idx) => (
-                                  <div
-                                    key={idx}
-                                    className="rounded-xl bg-white dark:bg-[#0b1326]/70 border border-[#0f2350]/8 dark:border-white/8 px-3 py-2 text-xs"
-                                  >
-                                    <p className="font-medium text-slate-900 dark:text-white">
-                                      {act.task}
-                                    </p>
-                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                      Owner: {act.owner} · Priority: {act.priority}
-                                    </p>
-                                  </div>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-
-                          {selected.aiSummary.smartNotes.trim() && (
-                            <div>
-                              <p className="text-xs font-semibold text-slate-900 dark:text-white mb-1">
-                                Smart Follow-Up Notes
-                              </p>
-                              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
-                                {selected.aiSummary.smartNotes}
-                              </p>
-                            </div>
-                          )}
-
-                          {/* Spoken Audio Recap (Gemini TTS) */}
-                          <div className="border-t border-slate-200 dark:border-white/8 pt-4 space-y-2.5">
-                            <div className="flex items-center justify-between gap-2">
-                              <p className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                                <Volume2 className="h-3.5 w-3.5 text-[#7c3aed]" />
-                                Spoken Audio Recap
-                              </p>
-                              <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                                Voice: {preferredVoice}
-                              </span>
-                            </div>
-                            <div className="flex flex-wrap gap-2">
-                              <button
-                                type="button"
-                                disabled={generatingTts}
-                                onClick={() => handleGenerateSpokenRecap('single')}
-                                className="inline-flex items-center gap-1.5 rounded-full bg-[#7c3aed] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-violet-600 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
-                              >
-                                {generatingTts ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                  <Play className="h-3.5 w-3.5" />
-                                )}
-                                Single-Voice Briefing
-                              </button>
-                              <button
-                                type="button"
-                                disabled={generatingTts}
-                                onClick={() => handleGenerateSpokenRecap('dual')}
-                                className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 dark:border-white/15 px-3.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-white hover:bg-slate-100 dark:hover:bg-white/5 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
-                              >
-                                Dual-Host Audio Recap
-                              </button>
-                            </div>
-                            {audioUrl && (
-                              <audio controls src={audioUrl} className="w-full h-9 mt-2" />
-                            )}
-                          </div>
                         </div>
-                      ) : (
-                        <div className="border-t border-slate-200 dark:border-white/8 pt-4 space-y-3">
-                          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                            Generate structured notes, decisions, and action items from real archived
-                            chat (
-                            <span className="tabular-nums font-medium">
-                              {loadingMessages ? '...' : archivedMessages.length}
-                            </span>{' '}
-                            messages) plus any meeting notes you enter below. Summaries are never
-                            fabricated when no real discussion content exists.
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 border-t border-slate-200/80 dark:border-white/8 pt-4 text-xs">
+                        <div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">Joined</p>
+                          <p className="font-medium text-slate-900 dark:text-white mt-0.5 tabular-nums">
+                            {new Date(selected.joinedAt).toLocaleString()}
                           </p>
-                          <textarea
-                            rows={3}
-                            value={notesInput}
-                            onChange={(e) => setNotesInput(e.target.value)}
-                            placeholder="Add meeting notes, decisions, or key takeaways..."
-                            className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-white dark:bg-[#0b1326]/70 px-3.5 py-2 text-xs text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
-                          />
-                          {requireConsent && (
-                            <label className="flex items-start gap-2 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
-                              <input
-                                type="checkbox"
-                                checked={consentConfirmed}
-                                onChange={(e) => setConsentConfirmed(e.target.checked)}
-                                className="mt-0.5 rounded border-slate-300 text-[#2563eb]"
-                              />
-                              <span>
-                                I confirm participants were informed that archived chat and meeting
-                                notes will be processed for AI summarization.
-                              </span>
-                            </label>
-                          )}
-                          <button
-                            type="button"
-                            disabled={generatingAi || (requireConsent && !consentConfirmed)}
-                            onClick={handleGenerateSummary}
-                            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-full bg-[#2563eb] px-5 py-2.5 text-xs font-semibold text-white hover:bg-blue-600 disabled:opacity-50 cursor-pointer"
-                          >
-                            {generatingAi ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <Sparkles className="h-3.5 w-3.5" />
-                            )}
-                            {generatingAi
-                              ? 'Generating AI Summary...'
-                              : 'Generate AI Summary & Action Items'}
-                          </button>
                         </div>
-                      )}
+                        <div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">Meeting Code</p>
+                          <p className="font-mono font-medium text-[#2563eb] dark:text-[#b4c5ff] mt-0.5">
+                            {selected.meetingCode}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">Status</p>
+                          <p className="font-medium text-slate-900 dark:text-white capitalize mt-0.5">
+                            {selected.meetingStatus}
+                          </p>
+                        </div>
+                        <div>
+                          <p className="text-[11px] text-slate-500 dark:text-slate-400">Duration</p>
+                          <p className="font-medium text-slate-900 dark:text-white mt-0.5 tabular-nums">
+                            {formatDuration(selected.duration)}
+                          </p>
+                        </div>
+                      </div>
 
                       {/* Archived Chat Messages */}
-                      {archivedMessages.length > 0 && (
-                        <div className="border-t border-slate-200 dark:border-white/8 pt-4">
-                          <p className="text-xs font-semibold text-slate-900 dark:text-white mb-2 tabular-nums">
-                            Archived Chat ({archivedMessages.length})
+                      <div className="border-t border-slate-200/80 dark:border-white/8 pt-4">
+                        <p className="text-xs font-semibold text-slate-900 dark:text-white mb-2 tabular-nums">
+                          Archived Chat ({loadingMessages ? '...' : archivedMessages.length})
+                        </p>
+                        {loadingMessages ? (
+                          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            Loading chat archive...
+                          </div>
+                        ) : archivedMessages.length === 0 ? (
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            No chat messages were recorded in this session.
                           </p>
-                          <div className="max-h-44 overflow-y-auto space-y-2 pr-1">
+                        ) : (
+                          <div className="max-h-48 overflow-y-auto space-y-2 pr-1">
                             {archivedMessages.map((m) => (
                               <div key={m.id} className="text-xs">
                                 <span className="font-semibold text-slate-900 dark:text-white">
@@ -587,8 +349,8 @@ export function HistoryScreen({
                               </div>
                             ))}
                           </div>
-                        </div>
-                      )}
+                        )}
+                      </div>
                     </div>
                   )}
                 </div>
@@ -2691,14 +2453,14 @@ export function SettingsScreen({
               <section className="rounded-2xl surface-card overflow-hidden">
                 <div className="border-b border-slate-200/80 dark:border-white/8 px-6 py-5">
                   <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
-                    AI Assistant & Recap Preferences
+                    AI Assistant Preferences
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Customize the MeetUp Assistant persona, response speed, spoken recap voice, and consent prompts.
+                    Customize the in-meeting MeetUp Assistant persona and response speed.
                   </p>
                 </div>
                 <div className="p-6 space-y-6">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
                         Default Assistant Role
@@ -2737,48 +2499,6 @@ export function SettingsScreen({
                         <option value="fast">Fast Replies</option>
                       </select>
                     </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                        Spoken Recap Voice
-                      </label>
-                      <select
-                        value={aiPrefs.recapVoice}
-                        onChange={(e) =>
-                          setAiPrefs((p) => ({
-                            ...p,
-                            recapVoice: e.target.value as AiPreferences['recapVoice'],
-                          }))
-                        }
-                        className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3 py-2.5 text-xs text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
-                      >
-                        <option value="Kore">Kore (Clear & Neutral)</option>
-                        <option value="Puck">Puck (Conversational)</option>
-                        <option value="Fenrir">Fenrir (Deep & Steady)</option>
-                        <option value="Aoede">Aoede (Warm & Expressive)</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="border-t border-slate-200/80 dark:border-white/8 pt-4">
-                    <label className="flex items-center justify-between gap-4 cursor-pointer">
-                      <div>
-                        <p className="text-sm font-medium text-[#0f2350] dark:text-white">
-                          Require participant consent confirmation before AI summaries
-                        </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400">
-                          Show a consent confirmation checkbox in Meeting History before generating AI recaps.
-                        </p>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={aiPrefs.requireConsentPrompt}
-                        onChange={(e) =>
-                          setAiPrefs((p) => ({ ...p, requireConsentPrompt: e.target.checked }))
-                        }
-                        className="h-4 w-4 rounded border-slate-300 text-[#2563eb]"
-                      />
-                    </label>
                   </div>
                 </div>
               </section>
@@ -2817,16 +2537,10 @@ export function MeetingEndedScreen({
   onNavigate: (screen: AppScreen) => void;
   onRejoin: (meeting: MeetingRecord) => void;
 }) {
-  const { settings, pushToast } = useApp();
+  const { pushToast } = useApp();
   const [rating, setRating] = useState(5);
   const [comment, setComment] = useState('');
   const [feedbackSent, setFeedbackSent] = useState(false);
-  const [summary, setSummary] = useState<StructuredMeetingSummary | null>(null);
-  const [loadingSummary, setLoadingSummary] = useState(false);
-  const [audioUrl, setAudioUrl] = useState<string | null>(null);
-  const [loadingAudio, setLoadingAudio] = useState(false);
-
-  const preferredVoice = settings?.aiPreferences?.recapVoice || 'Kore';
 
   const handleFeedback = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -2841,59 +2555,6 @@ export function MeetingEndedScreen({
       pushToast('Feedback saved', 'success');
     } catch (err) {
       pushToast('Could not submit feedback', 'error', err instanceof Error ? err.message : undefined);
-    }
-  };
-
-  const handleQuickSummary = async () => {
-    setLoadingSummary(true);
-    try {
-      const res = await api.generateAiSummary({
-        meetingId: ended.meeting.id,
-        meetingTitle: ended.meeting.title,
-        transcript: ended.transcriptText,
-        chatHistory: ended.chatMessages,
-      });
-      setSummary(res.summary);
-      pushToast('AI recap generated and saved to History', 'success');
-    } catch (err) {
-      pushToast('Summary unavailable', 'error', err instanceof Error ? err.message : undefined);
-    } finally {
-      setLoadingSummary(false);
-    }
-  };
-
-  const handleCopyEndedNotes = async () => {
-    if (!summary) return;
-    try {
-      await navigator.clipboard.writeText(formatSummaryAsPlainText(ended.meeting.title, summary));
-      pushToast('Meeting notes copied to clipboard', 'success');
-    } catch {
-      pushToast('Could not copy notes', 'error');
-    }
-  };
-
-  const handlePlayAudioBriefing = async () => {
-    if (!summary) return;
-    setLoadingAudio(true);
-    try {
-      const script = [
-        summary.executiveSummary,
-        summary.decisionsMade.length ? `Decisions made: ${summary.decisionsMade.join('. ')}.` : '',
-        summary.smartNotes,
-      ]
-        .filter(Boolean)
-        .join(' ');
-      const res = await api.generateSpokenRecap({
-        title: ended.meeting.title,
-        script,
-        mode: 'single',
-        voiceName: preferredVoice,
-      });
-      setAudioUrl(`data:${res.mimeType};base64,${res.audioBase64}`);
-    } catch (err) {
-      pushToast('Audio recap failed', 'error', err instanceof Error ? err.message : undefined);
-    } finally {
-      setLoadingAudio(false);
     }
   };
 
@@ -2935,85 +2596,7 @@ export function MeetingEndedScreen({
               Rejoin Call
             </button>
           )}
-          <button
-            type="button"
-            disabled={loadingSummary}
-            onClick={handleQuickSummary}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#7c3aed]/40 bg-[#7c3aed]/10 px-4 py-2.5 text-sm font-semibold text-[#7c3aed] dark:text-[#d2bbff] hover:bg-[#7c3aed]/20 transition-colors disabled:opacity-50 cursor-pointer"
-          >
-            {loadingSummary ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Sparkles className="h-4 w-4" />
-            )}
-            AI Recap
-          </button>
         </div>
-
-        {summary && (
-          <div className="rounded-xl border border-slate-200 dark:border-white/8 bg-slate-50 dark:bg-[#0b1326]/70 p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff]">
-                AI Meeting Summary
-              </p>
-              <button
-                type="button"
-                onClick={handleCopyEndedNotes}
-                className="inline-flex items-center gap-1 rounded-full border border-slate-300 dark:border-white/12 px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer"
-              >
-                <Copy className="h-3 w-3" />
-                Copy Notes
-              </button>
-            </div>
-            <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
-              {summary.executiveSummary}
-            </p>
-            {summary.decisionsMade.length > 0 && (
-              <div>
-                <p className="text-[11px] font-semibold text-slate-900 dark:text-white mb-1">
-                  Decisions Made
-                </p>
-                <ul className="list-disc pl-4 space-y-0.5 text-xs text-slate-600 dark:text-slate-300">
-                  {summary.decisionsMade.map((dec, idx) => (
-                    <li key={idx}>{dec}</li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {summary.actionItems.length > 0 && (
-              <div>
-                <p className="text-[11px] font-semibold text-slate-900 dark:text-white mb-1">
-                  Action Items
-                </p>
-                <ul className="space-y-1 text-xs text-slate-600 dark:text-slate-300">
-                  {summary.actionItems.map((act, idx) => (
-                    <li key={idx}>
-                      <span className="font-medium text-slate-900 dark:text-white">{act.task}</span>{' '}
-                      <span className="text-slate-500">({act.owner} · {act.priority})</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-            {summary.smartNotes.trim() && (
-              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line border-t border-slate-200/70 dark:border-white/8 pt-2">
-                {summary.smartNotes}
-              </p>
-            )}
-            <div className="flex items-center gap-2 pt-1">
-              <button
-                type="button"
-                disabled={loadingAudio}
-                onClick={handlePlayAudioBriefing}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#7c3aed] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-violet-600 cursor-pointer"
-              >
-                <Volume2 className="h-3.5 w-3.5" />
-                {loadingAudio ? 'Synthesizing...' : `Listen to Spoken Recap (${preferredVoice})`}
-              </button>
-            </div>
-            {audioUrl && <audio controls src={audioUrl} className="w-full h-9" />}
-          </div>
-        )}
 
         {/* Call Quality Feedback */}
         <div className="border-t border-slate-200 dark:border-white/8 pt-5">
