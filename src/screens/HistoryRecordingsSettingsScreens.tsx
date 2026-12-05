@@ -7,6 +7,7 @@ import {
   CameraOff,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Copy,
   Crown,
@@ -113,6 +114,8 @@ export function HistoryScreen({
   const [archivedMessages, setArchivedMessages] = useState<
     Array<{ id: number; senderName: string; message: string; createdAt: string }>
   >([]);
+  const [loadingMessages, setLoadingMessages] = useState(false);
+  const activeSelectionIdRef = useRef<number | null>(null);
   const [notesInput, setNotesInput] = useState('');
   const [consentConfirmed, setConsentConfirmed] = useState(false);
   const [generatingAi, setGeneratingAi] = useState(false);
@@ -133,14 +136,34 @@ export function HistoryScreen({
   }, [pushToast]);
 
   const handleSelectRow = async (item: MeetingHistoryRecord) => {
+    if (selected?.id === item.id) {
+      activeSelectionIdRef.current = null;
+      setSelected(null);
+      setAudioUrl(null);
+      setArchivedMessages([]);
+      setLoadingMessages(false);
+      return;
+    }
+    activeSelectionIdRef.current = item.id;
     setSelected(item);
     setAudioUrl(null);
+    setNotesInput('');
     setConsentConfirmed(false);
+    setArchivedMessages([]);
+    setLoadingMessages(true);
     try {
       const msgRes = await api.listMeetingMessages(item.meetingId);
-      setArchivedMessages(msgRes.messages);
+      if (activeSelectionIdRef.current === item.id) {
+        setArchivedMessages(msgRes.messages);
+      }
     } catch {
-      setArchivedMessages([]);
+      if (activeSelectionIdRef.current === item.id) {
+        setArchivedMessages([]);
+      }
+    } finally {
+      if (activeSelectionIdRef.current === item.id) {
+        setLoadingMessages(false);
+      }
     }
   };
 
@@ -281,40 +304,40 @@ export function HistoryScreen({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6 items-start min-w-0">
-        <div className="lg:col-span-7 rounded-2xl surface-card overflow-hidden min-w-0">
-          {loading ? (
-            <div className="p-6 space-y-3">
-              {[1, 2, 3, 4].map((i) => (
-                <div key={i} className="h-14 rounded-xl bg-slate-100 dark:bg-white/5 animate-pulse" />
-              ))}
-            </div>
-          ) : filtered.length === 0 ? (
-            <div className="px-6 py-14 text-center">
-              <Clock className="h-7 w-7 mx-auto text-slate-400 mb-2" />
-              <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
-                No matching meetings found
-              </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Join or host a call to record attendance, chat history, and AI summaries here.
-              </p>
-            </div>
-          ) : (
-            <div className="divide-y divide-slate-100 dark:divide-white/6">
-              {filtered.map((item) => {
-                const isSelected = selected?.id === item.id;
-                return (
+      <div className="rounded-2xl surface-card overflow-hidden min-w-0">
+        {loading ? (
+          <div className="p-6 space-y-3">
+            {[1, 2, 3, 4].map((i) => (
+              <div key={i} className="h-14 rounded-xl bg-slate-100 dark:bg-white/5 animate-pulse" />
+            ))}
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="px-6 py-14 text-center">
+            <Clock className="h-7 w-7 mx-auto text-slate-400 mb-2" />
+            <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
+              No matching meetings found
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+              Join or host a call to record attendance, chat history, and AI summaries here.
+            </p>
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100 dark:divide-white/6">
+            {filtered.map((item) => {
+              const isSelected = selected?.id === item.id;
+              return (
+                <div key={item.id} className="min-w-0">
                   <button
-                    key={item.id}
                     type="button"
-                    onClick={() => handleSelectRow(item)}
-                    className={`w-full text-left px-5 py-4 flex items-center justify-between gap-4 transition-colors cursor-pointer ${
+                    aria-expanded={isSelected}
+                    onClick={() => void handleSelectRow(item)}
+                    className={`w-full text-left px-4 sm:px-5 py-4 flex items-center justify-between gap-3 sm:gap-4 transition-colors cursor-pointer ${
                       isSelected
-                        ? 'bg-[#2563eb]/10'
+                        ? 'bg-[#2563eb]/[0.08] dark:bg-[#2563eb]/14'
                         : 'hover:bg-slate-50 dark:hover:bg-white/[0.03]'
                     }`}
                   >
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <p className="text-sm font-semibold text-slate-900 dark:text-white truncate">
                         {item.meetingTitle}
                       </p>
@@ -324,245 +347,255 @@ export function HistoryScreen({
                         {item.participantCount === 1 ? 'participant' : 'participants'}
                       </p>
                     </div>
-                    <div className="text-right shrink-0">
-                      <p className="font-mono text-xs text-[#2563eb] dark:text-[#b4c5ff]">
-                        {item.meetingCode}
-                      </p>
-                      <p className="text-[11px] text-slate-500 capitalize mt-0.5">
-                        {item.aiSummary ? 'AI Notes Ready' : item.meetingStatus}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Detail & AI Recap Panel */}
-        <div className="lg:col-span-5 rounded-2xl surface-card p-4 sm:p-6 space-y-5 min-w-0">
-          {!selected ? (
-            <div className="py-12 text-center">
-              <Sparkles className="h-7 w-7 mx-auto text-slate-400 mb-2" />
-              <p className="text-sm font-medium text-slate-700 dark:text-slate-200">
-                Select a meeting
-              </p>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                Inspect participant counts, archived chat, AI summaries, decisions, and spoken audio recaps.
-              </p>
-            </div>
-          ) : (
-            <>
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-white truncate">
-                    {selected.meetingTitle}
-                  </h3>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-                    Host: {selected.hostName} · Duration: {formatDuration(selected.duration)}
-                  </p>
-                </div>
-                {selected.meetingStatus !== 'ended' && (
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        const res = await api.lookupMeeting(selected.meetingCode);
-                        onEnterLobby(res.meeting);
-                      } catch (err) {
-                        pushToast('Could not rejoin meeting', 'error', err instanceof Error ? err.message : undefined);
-                      }
-                    }}
-                    className="rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-600 cursor-pointer shrink-0 whitespace-nowrap"
-                  >
-                    Rejoin
-                  </button>
-                )}
-              </div>
-
-              {/* AI Summary Output */}
-              {selected.aiSummary ? (
-                <div className="space-y-4 border-t border-slate-200 dark:border-white/8 pt-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff]">
-                      Executive Summary
-                    </p>
-                    <button
-                      type="button"
-                      onClick={handleCopySummary}
-                      className="inline-flex items-center gap-1 rounded-full border border-slate-300 dark:border-white/12 px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer whitespace-nowrap shrink-0"
-                    >
-                      <Copy className="h-3 w-3" />
-                      Copy Notes
-                    </button>
-                  </div>
-                  <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
-                    {selected.aiSummary.executiveSummary}
-                  </p>
-
-                  {selected.aiSummary.keyDiscussionPoints.length > 0 && (
-                    <div>
-                      <p className="text-xs font-semibold text-slate-900 dark:text-white mb-1">
-                        Key Discussion Points
-                      </p>
-                      <ul className="list-disc pl-4 space-y-1 text-xs text-slate-600 dark:text-slate-300">
-                        {selected.aiSummary.keyDiscussionPoints.map((pt, idx) => (
-                          <li key={idx}>{pt}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  {selected.aiSummary.decisionsMade.length > 0 && (
-                    <div>
-                      <p className="text-xs font-semibold text-slate-900 dark:text-white mb-1">
-                        Decisions Made
-                      </p>
-                      <ul className="list-disc pl-4 space-y-1 text-xs text-slate-600 dark:text-slate-300">
-                        {selected.aiSummary.decisionsMade.map((dec, idx) => (
-                          <li key={idx}>{dec}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )}
-
-                  {selected.aiSummary.actionItems.length > 0 && (
-                    <div>
-                      <p className="text-xs font-semibold text-slate-900 dark:text-white mb-1.5">
-                        Action Items
-                      </p>
-                      <div className="space-y-1.5">
-                        {selected.aiSummary.actionItems.map((act, idx) => (
-                          <div
-                            key={idx}
-                            className="rounded-xl bg-slate-50 dark:bg-[#0b1326]/70 px-3 py-2 text-xs"
-                          >
-                            <p className="font-medium text-slate-900 dark:text-white">{act.task}</p>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                              Owner: {act.owner} · Priority: {act.priority}
-                            </p>
-                          </div>
-                        ))}
+                    <div className="flex items-center gap-3 shrink-0">
+                      <div className="text-right">
+                        <p className="font-mono text-xs text-[#2563eb] dark:text-[#b4c5ff]">
+                          {item.meetingCode}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 capitalize mt-0.5">
+                          {item.aiSummary ? 'AI Notes Ready' : item.meetingStatus}
+                        </p>
                       </div>
-                    </div>
-                  )}
-
-                  {selected.aiSummary.smartNotes.trim() && (
-                    <div>
-                      <p className="text-xs font-semibold text-slate-900 dark:text-white mb-1">
-                        Smart Follow-Up Notes
-                      </p>
-                      <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
-                        {selected.aiSummary.smartNotes}
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Spoken Audio Recap (Gemini TTS) */}
-                  <div className="border-t border-slate-200 dark:border-white/8 pt-4 space-y-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                        <Volume2 className="h-3.5 w-3.5 text-[#7c3aed]" />
-                        Spoken Audio Recap
-                      </p>
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Voice: {preferredVoice}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap gap-2">
-                      <button
-                        type="button"
-                        disabled={generatingTts}
-                        onClick={() => handleGenerateSpokenRecap('single')}
-                        className="inline-flex items-center gap-1.5 rounded-full bg-[#7c3aed] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-violet-600 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        {generatingTts ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Play className="h-3.5 w-3.5" />
-                        )}
-                        Single-Voice Briefing
-                      </button>
-                      <button
-                        type="button"
-                        disabled={generatingTts}
-                        onClick={() => handleGenerateSpokenRecap('dual')}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 dark:border-white/15 px-3.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-white hover:bg-slate-100 dark:hover:bg-white/5 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
-                      >
-                        Dual-Host Audio Recap
-                      </button>
-                    </div>
-                    {audioUrl && (
-                      <audio controls src={audioUrl} className="w-full h-9 mt-2" />
-                    )}
-                  </div>
-                </div>
-              ) : (
-                <div className="border-t border-slate-200 dark:border-white/8 pt-4 space-y-3">
-                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                    Generate structured notes, decisions, and action items from real archived chat (
-                    <span className="tabular-nums font-medium">{archivedMessages.length}</span>{' '}
-                    messages) plus any meeting notes you enter below. Summaries are never fabricated
-                    when no real discussion content exists.
-                  </p>
-                  <textarea
-                    rows={3}
-                    value={notesInput}
-                    onChange={(e) => setNotesInput(e.target.value)}
-                    placeholder="Add meeting notes, decisions, or key takeaways..."
-                    className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-slate-50 dark:bg-[#0b1326]/70 px-3.5 py-2 text-xs text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
-                  />
-                  {requireConsent && (
-                    <label className="flex items-start gap-2 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={consentConfirmed}
-                        onChange={(e) => setConsentConfirmed(e.target.checked)}
-                        className="mt-0.5 rounded border-slate-300 text-[#2563eb]"
+                      <ChevronDown
+                        className={`h-4 w-4 text-slate-400 transition-transform duration-150 ${
+                          isSelected ? 'rotate-180 text-[#2563eb] dark:text-[#93c5fd]' : ''
+                        }`}
+                        aria-hidden="true"
                       />
-                      <span>
-                        I confirm participants were informed that archived chat and meeting notes will
-                        be processed for AI summarization.
-                      </span>
-                    </label>
-                  )}
-                  <button
-                    type="button"
-                    disabled={generatingAi || (requireConsent && !consentConfirmed)}
-                    onClick={handleGenerateSummary}
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-full bg-[#2563eb] px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-600 disabled:opacity-50 cursor-pointer"
-                  >
-                    {generatingAi ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <Sparkles className="h-3.5 w-3.5" />
-                    )}
-                    {generatingAi ? 'Generating AI Summary...' : 'Generate AI Summary & Action Items'}
+                    </div>
                   </button>
-                </div>
-              )}
 
-              {/* Archived Chat Messages */}
-              {archivedMessages.length > 0 && (
-                <div className="border-t border-slate-200 dark:border-white/8 pt-4">
-                  <p className="text-xs font-semibold text-slate-900 dark:text-white mb-2 tabular-nums">
-                    Archived Chat ({archivedMessages.length})
-                  </p>
-                  <div className="max-h-44 overflow-y-auto space-y-2 pr-1">
-                    {archivedMessages.map((m) => (
-                      <div key={m.id} className="text-xs">
-                        <span className="font-semibold text-slate-900 dark:text-white">
-                          {m.senderName}:{' '}
-                        </span>
-                        <span className="text-slate-600 dark:text-slate-300">{m.message}</span>
+                  {/* Inline Meeting Details & AI Recap (expands directly below the selected meeting) */}
+                  {isSelected && selected && (
+                    <div className="border-t border-[#0f2350]/8 dark:border-white/8 bg-[#f8fafd] dark:bg-[#0e1629]/80 px-4 sm:px-6 py-5 space-y-5">
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <h3 className="font-display text-base sm:text-lg font-semibold text-slate-900 dark:text-white">
+                            {selected.meetingTitle}
+                          </h3>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                            Host: {selected.hostName} · Duration: {formatDuration(selected.duration)}{' '}
+                            · Code: <span className="font-mono">{selected.meetingCode}</span>
+                          </p>
+                        </div>
+                        {selected.meetingStatus !== 'ended' && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await api.lookupMeeting(selected.meetingCode);
+                                onEnterLobby(res.meeting);
+                              } catch (err) {
+                                pushToast(
+                                  'Could not rejoin meeting',
+                                  'error',
+                                  err instanceof Error ? err.message : undefined
+                                );
+                              }
+                            }}
+                            className="rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-600 cursor-pointer shrink-0 whitespace-nowrap"
+                          >
+                            Rejoin
+                          </button>
+                        )}
                       </div>
-                    ))}
-                  </div>
+
+                      {/* AI Summary Output */}
+                      {selected.aiSummary ? (
+                        <div className="space-y-4 border-t border-slate-200 dark:border-white/8 pt-4">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff]">
+                              Executive Summary
+                            </p>
+                            <button
+                              type="button"
+                              onClick={handleCopySummary}
+                              className="inline-flex items-center gap-1 rounded-full border border-slate-300 dark:border-white/12 px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5 cursor-pointer whitespace-nowrap shrink-0"
+                            >
+                              <Copy className="h-3 w-3" />
+                              Copy Notes
+                            </button>
+                          </div>
+                          <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+                            {selected.aiSummary.executiveSummary}
+                          </p>
+
+                          {selected.aiSummary.keyDiscussionPoints.length > 0 && (
+                            <div>
+                              <p className="text-xs font-semibold text-slate-900 dark:text-white mb-1">
+                                Key Discussion Points
+                              </p>
+                              <ul className="list-disc pl-4 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+                                {selected.aiSummary.keyDiscussionPoints.map((pt, idx) => (
+                                  <li key={idx}>{pt}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+
+                          {selected.aiSummary.decisionsMade.length > 0 && (
+                            <div>
+                              <p className="text-xs font-semibold text-slate-900 dark:text-white mb-1">
+                                Decisions Made
+                              </p>
+                              <ul className="list-disc pl-4 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+                                {selected.aiSummary.decisionsMade.map((dec, idx) => (
+                                  <li key={idx}>{dec}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
+
+                          {selected.aiSummary.actionItems.length > 0 && (
+                            <div>
+                              <p className="text-xs font-semibold text-slate-900 dark:text-white mb-1.5">
+                                Action Items
+                              </p>
+                              <div className="space-y-1.5">
+                                {selected.aiSummary.actionItems.map((act, idx) => (
+                                  <div
+                                    key={idx}
+                                    className="rounded-xl bg-white dark:bg-[#0b1326]/70 border border-[#0f2350]/8 dark:border-white/8 px-3 py-2 text-xs"
+                                  >
+                                    <p className="font-medium text-slate-900 dark:text-white">
+                                      {act.task}
+                                    </p>
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                                      Owner: {act.owner} · Priority: {act.priority}
+                                    </p>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {selected.aiSummary.smartNotes.trim() && (
+                            <div>
+                              <p className="text-xs font-semibold text-slate-900 dark:text-white mb-1">
+                                Smart Follow-Up Notes
+                              </p>
+                              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed whitespace-pre-line">
+                                {selected.aiSummary.smartNotes}
+                              </p>
+                            </div>
+                          )}
+
+                          {/* Spoken Audio Recap (Gemini TTS) */}
+                          <div className="border-t border-slate-200 dark:border-white/8 pt-4 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-xs font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
+                                <Volume2 className="h-3.5 w-3.5 text-[#7c3aed]" />
+                                Spoken Audio Recap
+                              </p>
+                              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                Voice: {preferredVoice}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              <button
+                                type="button"
+                                disabled={generatingTts}
+                                onClick={() => handleGenerateSpokenRecap('single')}
+                                className="inline-flex items-center gap-1.5 rounded-full bg-[#7c3aed] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-violet-600 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+                              >
+                                {generatingTts ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <Play className="h-3.5 w-3.5" />
+                                )}
+                                Single-Voice Briefing
+                              </button>
+                              <button
+                                type="button"
+                                disabled={generatingTts}
+                                onClick={() => handleGenerateSpokenRecap('dual')}
+                                className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 dark:border-white/15 px-3.5 py-1.5 text-xs font-semibold text-slate-800 dark:text-white hover:bg-slate-100 dark:hover:bg-white/5 disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+                              >
+                                Dual-Host Audio Recap
+                              </button>
+                            </div>
+                            {audioUrl && (
+                              <audio controls src={audioUrl} className="w-full h-9 mt-2" />
+                            )}
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="border-t border-slate-200 dark:border-white/8 pt-4 space-y-3">
+                          <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                            Generate structured notes, decisions, and action items from real archived
+                            chat (
+                            <span className="tabular-nums font-medium">
+                              {loadingMessages ? '...' : archivedMessages.length}
+                            </span>{' '}
+                            messages) plus any meeting notes you enter below. Summaries are never
+                            fabricated when no real discussion content exists.
+                          </p>
+                          <textarea
+                            rows={3}
+                            value={notesInput}
+                            onChange={(e) => setNotesInput(e.target.value)}
+                            placeholder="Add meeting notes, decisions, or key takeaways..."
+                            className="w-full rounded-xl border border-slate-300 dark:border-white/12 bg-white dark:bg-[#0b1326]/70 px-3.5 py-2 text-xs text-slate-900 dark:text-white focus:border-[#2563eb] focus:outline-none"
+                          />
+                          {requireConsent && (
+                            <label className="flex items-start gap-2 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={consentConfirmed}
+                                onChange={(e) => setConsentConfirmed(e.target.checked)}
+                                className="mt-0.5 rounded border-slate-300 text-[#2563eb]"
+                              />
+                              <span>
+                                I confirm participants were informed that archived chat and meeting
+                                notes will be processed for AI summarization.
+                              </span>
+                            </label>
+                          )}
+                          <button
+                            type="button"
+                            disabled={generatingAi || (requireConsent && !consentConfirmed)}
+                            onClick={handleGenerateSummary}
+                            className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-full bg-[#2563eb] px-5 py-2.5 text-xs font-semibold text-white hover:bg-blue-600 disabled:opacity-50 cursor-pointer"
+                          >
+                            {generatingAi ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Sparkles className="h-3.5 w-3.5" />
+                            )}
+                            {generatingAi
+                              ? 'Generating AI Summary...'
+                              : 'Generate AI Summary & Action Items'}
+                          </button>
+                        </div>
+                      )}
+
+                      {/* Archived Chat Messages */}
+                      {archivedMessages.length > 0 && (
+                        <div className="border-t border-slate-200 dark:border-white/8 pt-4">
+                          <p className="text-xs font-semibold text-slate-900 dark:text-white mb-2 tabular-nums">
+                            Archived Chat ({archivedMessages.length})
+                          </p>
+                          <div className="max-h-44 overflow-y-auto space-y-2 pr-1">
+                            {archivedMessages.map((m) => (
+                              <div key={m.id} className="text-xs">
+                                <span className="font-semibold text-slate-900 dark:text-white">
+                                  {m.senderName}:{' '}
+                                </span>
+                                <span className="text-slate-600 dark:text-slate-300">
+                                  {m.message}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
-              )}
-            </>
-          )}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );
