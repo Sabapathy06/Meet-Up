@@ -44,14 +44,8 @@ const TermsPage = lazy(() =>
 const FeedbackCenterScreen = lazy(() =>
   import('./screens/FeedbackCenterScreen').then((m) => ({ default: m.FeedbackCenterScreen }))
 );
-const FeatureRequestsScreen = lazy(() =>
-  import('./screens/CommunityProductScreens').then((m) => ({ default: m.FeatureRequestsScreen }))
-);
-const RoadmapScreen = lazy(() =>
-  import('./screens/CommunityProductScreens').then((m) => ({ default: m.RoadmapScreen }))
-);
-const ReleaseNotesScreen = lazy(() =>
-  import('./screens/CommunityProductScreens').then((m) => ({ default: m.ReleaseNotesScreen }))
+const WhatsNewScreen = lazy(() =>
+  import('./screens/WhatsNewScreen').then((m) => ({ default: m.WhatsNewScreen }))
 );
 
 const ActiveMeetingScreen = lazy(() =>
@@ -178,6 +172,10 @@ function ConnectMeetRouter() {
   const [activeJoinConfig, setActiveJoinConfig] = useState<LobbyJoinConfig | null>(null);
   const [isCallMinimized, setIsCallMinimized] = useState(false);
   const [endedSummary, setEndedSummary] = useState<EndedMeetingSummary | null>(null);
+  const [settingsSectionRequest, setSettingsSectionRequest] = useState<{
+    section: 'profile' | 'notifications';
+    seq: number;
+  } | null>(null);
 
   useDocumentSeo(screen);
 
@@ -299,9 +297,11 @@ function ConnectMeetRouter() {
 
   const COMMUNITY_DUAL_SCREENS = new Set<AppScreen>([
     'feedback',
+    'whats-new',
     'feature-requests',
     'roadmap',
     'release-notes',
+    'about',
   ]);
 
   if (isPublicScreen(screen) && !(firebaseUser && COMMUNITY_DUAL_SCREENS.has(screen))) {
@@ -315,9 +315,14 @@ function ConnectMeetRouter() {
         {screen === 'privacy' && <PrivacyPage isAuthenticated={isAuth} onNavigate={navigate} />}
         {screen === 'terms' && <TermsPage isAuthenticated={isAuth} onNavigate={navigate} />}
         {screen === 'feedback' && <FeedbackCenterScreen onNavigate={navigate} />}
-        {screen === 'feature-requests' && <FeatureRequestsScreen onNavigate={navigate} />}
-        {screen === 'roadmap' && <RoadmapScreen onNavigate={navigate} />}
-        {screen === 'release-notes' && <ReleaseNotesScreen onNavigate={navigate} />}
+        {screen === 'whats-new' && <WhatsNewScreen initialTab="release-notes" onNavigate={navigate} />}
+        {screen === 'feature-requests' && (
+          <WhatsNewScreen initialTab="feature-requests" onNavigate={navigate} />
+        )}
+        {screen === 'roadmap' && <WhatsNewScreen initialTab="roadmap" onNavigate={navigate} />}
+        {screen === 'release-notes' && (
+          <WhatsNewScreen initialTab="release-notes" onNavigate={navigate} />
+        )}
       </Suspense>
     );
   }
@@ -389,11 +394,21 @@ function ConnectMeetRouter() {
     history: t('title.history'),
     recordings: t('title.recordings'),
     settings: t('title.settings'),
-    feedback: 'Feedback Center',
-    'feature-requests': 'Feature Requests',
-    roadmap: 'Product Roadmap',
-    'release-notes': 'Release Notes',
+    feedback: 'Feedback & Support',
+    'whats-new': "What's New",
+    'feature-requests': "What's New",
+    roadmap: "What's New",
+    'release-notes': "What's New",
+    about: 'About MeetUp',
     'founder-center': 'Founder Control Center',
+  };
+
+  const handleOpenNotificationsHistory = () => {
+    setSettingsSectionRequest((prev) => ({
+      section: 'notifications',
+      seq: (prev?.seq ?? 0) + 1,
+    }));
+    navigate('settings');
   };
 
   const handleSignedOut = () => {
@@ -413,6 +428,7 @@ function ConnectMeetRouter() {
           activeScreen={screen}
           title={screenTitles[screen] || 'MeetUp'}
           onNavigate={navigate}
+          onOpenNotificationsHistory={handleOpenNotificationsHistory}
           onQuickJoinCode={handleQuickJoinCode}
           onSignedOut={handleSignedOut}
         >
@@ -441,6 +457,8 @@ function ConnectMeetRouter() {
             {screen === 'recordings' && <RecordingsScreen />}
             {screen === 'settings' && (
               <SettingsScreen
+                initialSection={settingsSectionRequest?.section}
+                initialSectionSeq={settingsSectionRequest?.seq}
                 onSignedOut={handleSignedOut}
                 onQuickJoinCode={handleQuickJoinCode}
                 onNavigate={navigate}
@@ -449,12 +467,24 @@ function ConnectMeetRouter() {
             {screen === 'feedback' && (
               <FeedbackCenterScreen embeddedInWorkspace onNavigate={navigate} />
             )}
-            {screen === 'feature-requests' && (
-              <FeatureRequestsScreen embeddedInWorkspace onNavigate={navigate} />
+            {screen === 'whats-new' && (
+              <WhatsNewScreen embeddedInWorkspace initialTab="release-notes" onNavigate={navigate} />
             )}
-            {screen === 'roadmap' && <RoadmapScreen embeddedInWorkspace onNavigate={navigate} />}
+            {screen === 'feature-requests' && (
+              <WhatsNewScreen
+                embeddedInWorkspace
+                initialTab="feature-requests"
+                onNavigate={navigate}
+              />
+            )}
+            {screen === 'roadmap' && (
+              <WhatsNewScreen embeddedInWorkspace initialTab="roadmap" onNavigate={navigate} />
+            )}
             {screen === 'release-notes' && (
-              <ReleaseNotesScreen embeddedInWorkspace onNavigate={navigate} />
+              <WhatsNewScreen embeddedInWorkspace initialTab="release-notes" onNavigate={navigate} />
+            )}
+            {screen === 'about' && (
+              <AboutPage embeddedInWorkspace isAuthenticated onNavigate={navigate} />
             )}
             {screen === 'founder-center' && (isAdmin || isFounder) && (
               <FounderControlCenterScreen onNavigate={navigate} />

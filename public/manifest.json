@@ -1,6 +1,6 @@
 {
-  "name": "Meet-Up",
-  "short_name": "Meet-Up",
+  "name": "MeetUp",
+  "short_name": "MeetUp",
   "description": "HD video conferencing and real-time collaboration with Picture-in-Picture support.",
   "start_url": "/",
   "display": "standalone",

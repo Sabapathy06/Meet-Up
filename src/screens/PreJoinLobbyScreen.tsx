@@ -772,7 +772,7 @@ export function PreJoinLobbyScreen({
                 </p>
               )}
               <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                <span>Host: {meeting.hostName || 'Meet-Up Host'}</span>
+                <span>Host: {meeting.hostName || 'MeetUp Host'}</span>
                 <span aria-hidden="true">·</span>
                 <span className="inline-flex items-center gap-1">
                   <Shield className="h-3.5 w-3.5 text-emerald-500" />

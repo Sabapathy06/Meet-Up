@@ -113,7 +113,7 @@ export function NewMeetingScreen({ onNavigate, onEnterLobby }: NewMeetingScreenP
       if (res.delivery.sent) {
         pushToast('Invite sent', 'success', targetEmail);
       } else if (res.delivery.inAppDelivered) {
-        pushToast('Invite sent in Meet-Up', 'success', targetEmail);
+        pushToast('Invite sent in MeetUp', 'success', targetEmail);
       } else {
         pushToast('Invite saved', 'info', 'Open Email App to send.');
       }
@@ -333,7 +333,7 @@ export function NewMeetingScreen({ onNavigate, onEnterLobby }: NewMeetingScreenP
                   {lastInviteDelivery.sent
                     ? 'Sent'
                     : lastInviteDelivery.inAppDelivered
-                      ? 'Sent in Meet-Up'
+                      ? 'Sent in MeetUp'
                       : 'Ready'}
                 </span>
                 {!lastInviteDelivery.sent && (

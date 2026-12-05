@@ -11,12 +11,11 @@ import {
   KeyRound,
   Link2,
   Loader2,
-  MessageSquarePlus,
   Play,
   Plus,
   RefreshCw,
+  SlidersHorizontal,
   Sparkles,
-  UserCheck,
   Video,
   X,
 } from 'lucide-react';
@@ -55,21 +54,24 @@ export function DashboardScreen({
     pushToast,
     t,
   } = useApp();
+
   const [schedules, setSchedules] = useState<ScheduledMeetingRecord[]>([]);
   const [history, setHistory] = useState<MeetingHistoryRecord[]>([]);
   const [recentMeetings, setRecentMeetings] = useState<MeetingRecord[]>([]);
   const [recordings, setRecordings] = useState<RecordingRecord[]>([]);
-  const [egressConfigured, setEgressConfigured] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [quickCode, setQuickCode] = useState('');
+  const [joinError, setJoinError] = useState<string | null>(null);
   const [copiedPersonal, setCopiedPersonal] = useState(false);
   const [startingInstant, setStartingInstant] = useState(false);
   const [startingPersonal, setStartingPersonal] = useState(false);
-  const [nowTime, setNowTime] = useState(new Date());
+  const [recapTab, setRecapTab] = useState<'notes' | 'recordings'>('notes');
+  const [nowTime, setNowTime] = useState(() => new Date());
 
+  // Update clock every 30s (minutes only) to avoid unnecessary per-second re-renders
   useEffect(() => {
-    const timer = window.setInterval(() => setNowTime(new Date()), 1000);
+    const timer = window.setInterval(() => setNowTime(new Date()), 30_000);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -87,7 +89,6 @@ export function DashboardScreen({
       setHistory(histRes.history);
       setRecentMeetings(meetRes.meetings);
       setRecordings(recRes.recordings);
-      setEgressConfigured(recRes.egressConfigured);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to load dashboard workspace data.';
       setLoadError(msg);
@@ -169,11 +170,13 @@ export function DashboardScreen({
 
   const handleQuickJoin = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!quickCode.trim()) {
-      onNavigate('join-meeting');
+    const cleaned = quickCode.trim();
+    if (!cleaned) {
+      setJoinError('Enter a meeting code or paste an invite link.');
       return;
     }
-    onQuickJoinCode(quickCode.trim());
+    setJoinError(null);
+    onQuickJoinCode(cleaned);
   };
 
   const handleJoinScheduled = async (code: string) => {
@@ -190,121 +193,74 @@ export function DashboardScreen({
     (s) => new Date(s.scheduledAt).getTime() >= Date.now() - 3600_000
   );
   const aiNotesHistory = history.filter((h) => Boolean(h.aiSummary?.executiveSummary));
+  const hasRecapsOrRecordings = aiNotesHistory.length > 0 || recordings.length > 0;
 
   return (
-    <div className="space-y-6 sm:space-y-8 min-w-0">
-      {/* Greeting, Summary Line & Live Clock */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4">
+    <div className="space-y-6 sm:space-y-7 min-w-0">
+      {/* 1. Simple Personalized Welcome Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div className="space-y-1 min-w-0">
-          <p className="text-xs font-semibold text-[#0891b2] dark:text-[#b4c5ff]">
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
             {nowTime.toLocaleDateString(undefined, {
               weekday: 'long',
               month: 'long',
               day: 'numeric',
             })}
           </p>
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0f2350] dark:text-white tracking-tight break-words">
               {isFounder
                 ? 'Welcome back, Sabapathy!'
                 : t('dashboard.welcomeBack', { name: displayName.split(' ')[0] })}
             </h2>
             {isFounder && <FounderBadge variant="profile" size="sm" />}
+            {isAdmin && <AdminActiveBadge />}
           </div>
           {!loading && !loadError && (
-            <p className="text-xs text-slate-600 dark:text-slate-400 tabular-nums leading-relaxed">
-              {upcomingSchedules.length} upcoming · {history.length} past{' '}
-              {history.length === 1 ? 'session' : 'sessions'} · {recordings.length}{' '}
-              {recordings.length === 1 ? 'recording' : 'recordings'} · {aiNotesHistory.length} AI{' '}
-              {aiNotesHistory.length === 1 ? 'note' : 'notes'}
+            <p className="text-xs text-slate-600 dark:text-slate-400 tabular-nums">
+              {upcomingSchedules.length} upcoming{' '}
+              {upcomingSchedules.length === 1 ? 'meeting' : 'meetings'} · {history.length} past{' '}
+              {history.length === 1 ? 'session' : 'sessions'}
+              {recordings.length > 0 &&
+                ` · ${recordings.length} ${recordings.length === 1 ? 'recording' : 'recordings'}`}
             </p>
           )}
         </div>
-        <div className="font-mono text-xl sm:text-2xl font-semibold text-[#0f2350]/85 dark:text-slate-200 tabular-nums shrink-0">
-          {nowTime.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
+
+        <div className="flex items-center gap-3 shrink-0">
+          {(isFounder || isAdmin) && (
+            <button
+              type="button"
+              onClick={() => onNavigate('founder-center')}
+              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-50/80 dark:bg-amber-500/12 px-3.5 py-2 text-xs font-semibold text-amber-900 dark:text-amber-200 hover:bg-amber-100/80 dark:hover:bg-amber-500/20 transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]"
+            >
+              <Crown className="h-3.5 w-3.5 text-amber-500 dark:text-amber-300 shrink-0" />
+              Founder Control Center
+            </button>
+          )}
+          <div className="font-mono text-lg sm:text-xl font-semibold text-[#0f2350]/80 dark:text-slate-300 tabular-nums">
+            {nowTime.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
+          </div>
         </div>
       </div>
 
-      {/* Personalized Founder Welcome Banner (dismissible for session; never shown to ordinary users) */}
+      {/* Subtle, Dismissible Founder Session Banner (verified Founder only; never shown to ordinary users) */}
       {isFounder && !founderWelcomeDismissed && (
-        <section
-          aria-label="Founder welcome"
-          className="relative rounded-2xl border border-amber-400/35 bg-gradient-to-r from-amber-50/90 via-white to-blue-50/80 dark:from-[#1b1f36] dark:via-[#121a30] dark:to-[#0f172a] p-5 sm:p-6 shadow-sm"
+        <div
+          role="region"
+          aria-label="Founder session status"
+          className="flex items-center justify-between gap-3 rounded-xl border border-amber-400/30 bg-amber-50/60 dark:bg-amber-500/8 px-4 py-3 text-xs text-slate-700 dark:text-slate-200"
         >
+          <p className="min-w-0 leading-relaxed">
+            Signed in as <strong className="font-semibold text-[#0f2350] dark:text-white">MeetUp Founder &amp; Administrator</strong>. Your verified meeting Founder badge and admin controls are active.
+          </p>
           <button
             type="button"
             onClick={dismissFounderWelcome}
-            aria-label="Dismiss welcome card"
-            className="absolute top-3.5 right-3.5 flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+            aria-label="Dismiss founder notice"
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 hover:text-[#0f2350] dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
           >
             <X className="h-4 w-4" />
-          </button>
-
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pr-8">
-            <div className="flex items-start gap-3.5 min-w-0">
-              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-amber-500/15 border border-amber-400/35 text-amber-600 dark:text-amber-300">
-                <Crown className="h-5 w-5" />
-              </div>
-              <div className="space-y-1.5 min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <FounderBadge
-                    variant="admin"
-                    size="sm"
-                    label="MeetUp Founder & Administrator"
-                  />
-                  <AdminActiveBadge />
-                </div>
-                <p className="font-display text-base sm:text-lg font-bold text-[#0f2350] dark:text-white">
-                  Welcome back, Sabapathy!
-                </p>
-                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                  You&apos;re signed in as the Founder &amp; Administrator of MeetUp. Full platform
-                  management, feedback triage, and your verified meeting Founder badge are active.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => onNavigate('founder-center')}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#2563eb] px-4 py-2.5 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-[#1d4ed8] transition-colors cursor-pointer"
-              >
-                <Crown className="h-3.5 w-3.5 text-amber-300" />
-                Open Founder Control Center
-                <ArrowRight className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('feedback')}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#0f2350]/14 dark:border-white/15 bg-white dark:bg-[#131b2e] px-3.5 py-2.5 text-xs font-semibold text-[#0f2350] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/8 transition-colors cursor-pointer"
-              >
-                <MessageSquarePlus className="h-3.5 w-3.5 text-[#2563eb] dark:text-[#93c5fd]" />
-                Feedback Queue
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* Compact Control Center quick bar when Founder dismissed welcome card */}
-      {(isFounder || isAdmin) && founderWelcomeDismissed && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/25 bg-amber-50/50 dark:bg-amber-500/8 px-4 py-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <FounderBadge
-              variant="admin"
-              size="sm"
-              label={isFounder ? 'MeetUp Founder & Administrator' : 'MeetUp Administrator'}
-            />
-            <AdminActiveBadge />
-          </div>
-          <button
-            type="button"
-            onClick={() => onNavigate('founder-center')}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors cursor-pointer"
-          >
-            Founder Control Center
-            <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
@@ -313,7 +269,7 @@ export function DashboardScreen({
       {loadError && (
         <div
           role="alert"
-          className="rounded-2xl border border-rose-300 dark:border-rose-500/35 bg-rose-50 dark:bg-rose-500/10 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          className="rounded-xl border border-rose-300 dark:border-rose-500/35 bg-rose-50 dark:bg-rose-500/10 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
         >
           <div className="flex items-start gap-2.5 text-xs text-rose-700 dark:text-rose-200">
             <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
@@ -325,7 +281,7 @@ export function DashboardScreen({
           <button
             type="button"
             onClick={() => void loadDashboard()}
-            className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             Retry
@@ -333,190 +289,160 @@ export function DashboardScreen({
         </div>
       )}
 
-      {/* 4 Primary Quick Actions */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* 1. New Instant Meeting */}
-        <div className="rounded-2xl border border-blue-500/20 bg-gradient-to-br from-[#2563eb] via-[#1d4ed8] to-[#0891b2] p-5 text-white shadow-lg shadow-blue-600/20 dark:shadow-none flex flex-col justify-between gap-4">
-          <button
-            type="button"
-            disabled={startingInstant}
-            onClick={handleNewInstantMeeting}
-            className="text-left focus-visible:outline-none cursor-pointer disabled:opacity-75"
-          >
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/18 ring-1 ring-white/20 mb-4">
-              {startingInstant ? (
-                <Loader2 className="h-5 w-5 animate-spin text-white" />
-              ) : (
-                <Video className="h-5 w-5 text-white" />
-              )}
+      {/* 2. Primary Actions: Start Meeting & Join Meeting */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-5">
+        {/* Primary CTA 1: Start Meeting */}
+        <section className="lg:col-span-6 rounded-2xl border border-[#2563eb]/20 bg-[#2563eb] p-5 sm:p-6 text-white flex flex-col justify-between gap-5">
+          <div className="space-y-2">
+            <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-white/15">
+              <Video className="h-5 w-5 text-white" aria-hidden="true" />
             </div>
-            <h3 className="font-display text-base font-semibold mb-1">
-              {startingInstant ? t('dashboard.launchingRoom') : t('dashboard.newInstantMeeting')}
-            </h3>
-            <p className="text-xs text-blue-50/90 leading-relaxed">
-              {t('dashboard.newInstantDesc')}
-            </p>
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('new-meeting')}
-            className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-100 hover:text-white transition-colors w-fit cursor-pointer"
-          >
-            {t('dashboard.customRoomOptions')}
-            <ArrowRight className="h-3 w-3" />
-          </button>
-        </div>
-
-        {/* 2. Join Meeting */}
-        <button
-          type="button"
-          onClick={() => onNavigate('join-meeting')}
-          className="text-left rounded-2xl surface-card surface-card-interactive p-5 flex flex-col justify-between gap-4 cursor-pointer"
-        >
-          <div>
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-50 dark:bg-[#7c3aed]/15 text-[#0891b2] dark:text-[#d2bbff] mb-4">
-              <KeyRound className="h-5 w-5" />
-            </div>
-            <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white mb-1">
-              {t('dashboard.joinMeeting')}
-            </h3>
-            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              {t('dashboard.joinMeetingDesc')}
+            <h3 className="font-display text-xl font-bold tracking-tight">Start a Meeting</h3>
+            <p className="text-sm text-blue-100 leading-relaxed max-w-md">
+              Open an HD video room immediately with a shareable invite link, or schedule one for later.
             </p>
           </div>
-          <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff]">
-            {t('dashboard.enterCodeOrLink')}
-            <ArrowRight className="h-3.5 w-3.5" />
-          </span>
-        </button>
 
-        {/* 3. Schedule Meeting */}
-        <button
-          type="button"
-          onClick={() => onNavigate('schedule')}
-          className="text-left rounded-2xl surface-card surface-card-interactive p-5 flex flex-col justify-between gap-4 cursor-pointer"
-        >
-          <div>
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-[#4edea3] mb-4">
-              <Calendar className="h-5 w-5" />
+          <div className="space-y-3">
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+              <button
+                type="button"
+                disabled={startingInstant}
+                onClick={handleNewInstantMeeting}
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-white px-5 py-2.5 text-sm font-semibold text-[#1d4ed8] hover:bg-blue-50 transition-colors disabled:opacity-75 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#2563eb]"
+              >
+                {startingInstant ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Video className="h-4 w-4" />
+                )}
+                {startingInstant ? t('dashboard.launchingRoom') : 'Start Instant Meeting'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onNavigate('schedule')}
+                className="min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-white/15 px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/22 transition-colors whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                <Calendar className="h-4 w-4" />
+                Schedule
+              </button>
             </div>
-            <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white mb-1">
-              {t('dashboard.scheduleMeeting')}
-            </h3>
-            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              {t('dashboard.scheduleMeetingDesc')}
-            </p>
-          </div>
-          <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff]">
-            {t('dashboard.openScheduler')}
-            <ArrowRight className="h-3.5 w-3.5" />
-          </span>
-        </button>
 
-        {/* 4. Personal Meeting Room */}
-        <button
-          type="button"
-          disabled={startingPersonal}
-          onClick={handleStartPersonalRoom}
-          className="text-left rounded-2xl surface-card surface-card-interactive p-5 flex flex-col justify-between gap-4 cursor-pointer disabled:opacity-70"
-        >
-          <div>
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 dark:bg-[#2563eb]/15 text-[#2563eb] dark:text-[#b4c5ff] mb-4">
-              {startingPersonal ? (
-                <Loader2 className="h-5 w-5 animate-spin" />
-              ) : (
-                <UserCheck className="h-5 w-5" />
-              )}
-            </div>
-            <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white mb-1">
-              {startingPersonal ? t('dashboard.openingRoom') : t('dashboard.personalRoom')}
-            </h3>
-            <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-              {t('dashboard.personalRoomId')}{' '}
-              <span className="font-mono text-[#2563eb] dark:text-[#b4c5ff]">{personalCode}</span>
-            </p>
-          </div>
-          <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff]">
-            {t('dashboard.startPersonalRoom')}
-            <Play className="h-3.5 w-3.5" />
-          </span>
-        </button>
-      </div>
-
-      {/* Quick Join + Personal Room Link Utility Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <form
-          onSubmit={handleQuickJoin}
-          className="lg:col-span-6 rounded-2xl surface-card p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center gap-3 min-w-0"
-        >
-          <div className="flex items-center gap-2.5 flex-1 min-w-0 min-h-[38px]">
-            <KeyRound className="h-4 w-4 text-slate-400 shrink-0" />
-            <input
-              type="text"
-              value={quickCode}
-              onChange={(e) => setQuickCode(e.target.value)}
-              placeholder={t('dashboard.quickJoinPlaceholder')}
-              aria-label={t('meeting.meetingIdOrLink')}
-              className="flex-1 min-w-0 bg-transparent text-xs font-mono text-[#0f2350] dark:text-white placeholder:font-sans placeholder:text-slate-400 focus:outline-none"
-            />
-          </div>
-          <button
-            type="submit"
-            className="min-h-[40px] sm:min-h-[36px] rounded-full bg-[#0f2350] dark:bg-white text-white dark:text-slate-900 px-4 py-2 text-xs font-semibold hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            {t('dashboard.joinNow')}
-          </button>
-        </form>
-
-        <div className="lg:col-span-6 rounded-2xl surface-card p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
-          <div className="flex items-center gap-3 min-w-0 flex-1">
-            <Link2 className="h-4 w-4 text-[#2563eb] dark:text-[#b4c5ff] shrink-0" />
-            <div className="min-w-0 flex-1">
-              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                {t('dashboard.personalMeetingLink')}
-              </p>
-              <p className="font-mono text-xs font-medium text-[#0f2350] dark:text-white truncate">
-                {personalLink}
-              </p>
-            </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={handleCopyPersonal}
-              className="flex-1 sm:flex-none min-h-[38px] sm:min-h-[34px] inline-flex items-center justify-center gap-1.5 rounded-full border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-transparent px-3.5 py-1.5 text-xs font-semibold text-[#0f2350] dark:text-slate-200 hover:bg-[#f1f5fb] dark:hover:bg-white/5 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => onNavigate('new-meeting')}
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-blue-100 hover:text-white transition-colors cursor-pointer"
             >
-              {copiedPersonal ? (
-                <Check className="h-3.5 w-3.5 text-emerald-500" />
-              ) : (
-                <Copy className="h-3.5 w-3.5" />
-              )}
-              {copiedPersonal ? t('dashboard.copied') : t('dashboard.copy')}
-            </button>
-            <button
-              type="button"
-              disabled={startingPersonal}
-              onClick={handleStartPersonalRoom}
-              className="flex-1 sm:flex-none min-h-[38px] sm:min-h-[34px] inline-flex items-center justify-center gap-1.5 rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Play className="h-3.5 w-3.5" />
-              {t('dashboard.start')}
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              {t('dashboard.customRoomOptions')}
+              <ArrowRight className="h-3 w-3" />
             </button>
           </div>
-        </div>
+        </section>
+
+        {/* Primary CTA 2: Join Meeting + Personal Room */}
+        <section className="lg:col-span-6 rounded-2xl surface-card p-5 sm:p-6 flex flex-col justify-between gap-5">
+          <div className="space-y-3">
+            <div className="flex items-center gap-3">
+              <div className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 dark:bg-[#2563eb]/15 text-[#2563eb] dark:text-[#93c5fd]">
+                <KeyRound className="h-5 w-5" aria-hidden="true" />
+              </div>
+              <div>
+                <h3 className="font-display text-lg font-bold text-[#0f2350] dark:text-white">
+                  {t('dashboard.joinMeeting')}
+                </h3>
+                <p className="text-xs text-slate-600 dark:text-slate-400">
+                  Enter a meeting code or paste a MeetUp invite link.
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleQuickJoin} className="space-y-1.5" noValidate>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                <input
+                  type="text"
+                  value={quickCode}
+                  onChange={(e) => {
+                    setQuickCode(e.target.value);
+                    if (joinError) setJoinError(null);
+                  }}
+                  placeholder={t('dashboard.quickJoinPlaceholder')}
+                  aria-label={t('meeting.meetingIdOrLink')}
+                  aria-invalid={Boolean(joinError)}
+                  className="min-h-[44px] flex-1 min-w-0 rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-slate-50/70 dark:bg-[#0b1326] px-3.5 py-2.5 text-sm font-mono text-[#0f2350] dark:text-white placeholder:font-sans placeholder:text-slate-400 focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/20"
+                />
+                <button
+                  type="submit"
+                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#0f2350] dark:bg-white px-5 py-2.5 text-sm font-semibold text-white dark:text-[#0f2350] hover:opacity-90 transition-opacity whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]"
+                >
+                  {t('dashboard.joinNow')}
+                </button>
+              </div>
+              {joinError && (
+                <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">
+                  {joinError}
+                </p>
+              )}
+            </form>
+          </div>
+
+          {/* Personal Meeting Room Compact Strip */}
+          <div className="pt-4 border-t border-[#0f2350]/8 dark:border-white/8 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Link2 className="h-4 w-4 text-[#2563eb] dark:text-[#93c5fd] shrink-0" aria-hidden="true" />
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  {t('dashboard.personalRoom')}
+                </p>
+                <p className="font-mono text-xs font-semibold text-[#0f2350] dark:text-white truncate">
+                  {personalCode}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleCopyPersonal}
+                className="min-h-[38px] flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#0f2350]/12 dark:border-white/12 px-3 py-1.5 text-xs font-semibold text-[#0f2350] dark:text-slate-200 hover:bg-[#f1f5fb] dark:hover:bg-white/6 transition-colors whitespace-nowrap cursor-pointer"
+              >
+                {copiedPersonal ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-500" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                {copiedPersonal ? t('dashboard.copied') : 'Copy link'}
+              </button>
+              <button
+                type="button"
+                disabled={startingPersonal}
+                onClick={handleStartPersonalRoom}
+                className="min-h-[38px] flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#2563eb]/10 dark:bg-[#2563eb]/20 px-3 py-1.5 text-xs font-semibold text-[#2563eb] dark:text-[#93c5fd] hover:bg-[#2563eb]/18 transition-colors disabled:opacity-60 whitespace-nowrap cursor-pointer"
+              >
+                {startingPersonal ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Play className="h-3.5 w-3.5" />
+                )}
+                {t('dashboard.start')}
+              </button>
+            </div>
+          </div>
+        </section>
       </div>
 
-      {/* Row 1: Upcoming Meetings + Recent Meetings & History */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
+      {/* 3. Upcoming Meetings & Recent Meetings */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         <section className="lg:col-span-7 rounded-2xl surface-card overflow-hidden min-w-0">
-          <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-4 border-b border-[#0f2350]/8 dark:border-white/8">
+          <div className="flex items-center justify-between gap-2 px-5 py-4 border-b border-[#0f2350]/8 dark:border-white/8">
             <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white truncate">
               {t('dashboard.upcomingMeetings')}
             </h3>
             <button
               type="button"
               onClick={() => onNavigate('schedule')}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[34px] inline-flex items-center gap-1 text-xs font-semibold text-[#2563eb] dark:text-[#93c5fd] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="h-3.5 w-3.5" />
               {t('nav.schedule')}
@@ -524,8 +450,8 @@ export function DashboardScreen({
           </div>
 
           {loading ? (
-            <div className="p-6 space-y-3">
-              {[1, 2, 3].map((i) => (
+            <div className="p-5 space-y-3" aria-busy="true">
+              {[1, 2].map((i) => (
                 <div
                   key={i}
                   className="h-14 rounded-xl bg-slate-100 dark:bg-white/5 animate-pulse"
@@ -533,18 +459,18 @@ export function DashboardScreen({
               ))}
             </div>
           ) : upcomingSchedules.length === 0 ? (
-            <div className="px-6 py-12 text-center">
-              <Calendar className="h-6 w-6 mx-auto text-slate-400 mb-2" />
+            <div className="px-5 py-10 text-center">
+              <Calendar className="h-6 w-6 mx-auto text-slate-400 mb-2.5" aria-hidden="true" />
               <p className="text-sm font-semibold text-[#0f2350] dark:text-slate-200 mb-1">
-                No upcoming scheduled meetings
+                No upcoming meetings
               </p>
-              <p className="text-xs text-slate-600 dark:text-slate-400 mb-4 max-w-sm mx-auto">
-                Schedule your next team standup or client walkthrough with shareable join links and email invitations.
+              <p className="text-xs text-slate-600 dark:text-slate-400 mb-4 max-w-xs mx-auto leading-relaxed">
+                Plan your next meeting with a join link and optional email invitations.
               </p>
               <button
                 type="button"
                 onClick={() => onNavigate('schedule')}
-                className="rounded-full bg-[#2563eb] px-4 py-2 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-[#1d4ed8] transition-colors cursor-pointer"
+                className="min-h-[40px] rounded-xl bg-[#2563eb] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors cursor-pointer"
               >
                 {t('dashboard.scheduleMeeting')}
               </button>
@@ -554,7 +480,7 @@ export function DashboardScreen({
               {upcomingSchedules.slice(0, 5).map((item) => (
                 <div
                   key={item.id}
-                  className="px-4 sm:px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#f6f9fe] dark:hover:bg-white/[0.02] transition-colors"
+                  className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-[#f6f9fe] dark:hover:bg-white/[0.02] transition-colors"
                 >
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[#0f2350] dark:text-white truncate">
@@ -568,12 +494,12 @@ export function DashboardScreen({
                         minute: '2-digit',
                       })}{' '}
                       · {item.duration} min ·{' '}
-                      <span className="font-mono text-[#2563eb] dark:text-[#b4c5ff]">
+                      <span className="font-mono text-[#2563eb] dark:text-[#93c5fd]">
                         {item.meetingCode}
                       </span>
                     </p>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -582,14 +508,14 @@ export function DashboardScreen({
                           .catch(() => {});
                         pushToast('Meeting link copied', 'success');
                       }}
-                      className="min-h-[36px] rounded-full border border-[#0f2350]/12 dark:border-white/12 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-[#edf2f9] dark:hover:bg-white/5 whitespace-nowrap shrink-0 cursor-pointer"
+                      className="min-h-[38px] rounded-lg border border-[#0f2350]/12 dark:border-white/12 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 hover:bg-[#edf2f9] dark:hover:bg-white/6 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       Copy Link
                     </button>
                     <button
                       type="button"
                       onClick={() => handleJoinScheduled(item.meetingCode)}
-                      className="min-h-[36px] rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      className="min-h-[38px] rounded-lg bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       Join
                     </button>
@@ -601,23 +527,23 @@ export function DashboardScreen({
         </section>
 
         <section className="lg:col-span-5 rounded-2xl surface-card overflow-hidden min-w-0">
-          <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-4 border-b border-[#0f2350]/8 dark:border-white/8">
+          <div className="flex items-center justify-between gap-2 px-5 py-4 border-b border-[#0f2350]/8 dark:border-white/8">
             <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white truncate">
               {t('dashboard.recentMeetings')}
             </h3>
             <button
               type="button"
               onClick={() => onNavigate('history')}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              className="min-h-[34px] inline-flex items-center gap-1 text-xs font-semibold text-[#2563eb] dark:text-[#93c5fd] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {t('dashboard.viewAll')}
+              History
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
 
           {loading ? (
-            <div className="p-6 space-y-3">
-              {[1, 2, 3].map((i) => (
+            <div className="p-5 space-y-3" aria-busy="true">
+              {[1, 2].map((i) => (
                 <div
                   key={i}
                   className="h-12 rounded-xl bg-slate-100 dark:bg-white/5 animate-pulse"
@@ -625,13 +551,13 @@ export function DashboardScreen({
               ))}
             </div>
           ) : history.length === 0 && recentMeetings.length === 0 ? (
-            <div className="px-6 py-12 text-center">
-              <Clock className="h-6 w-6 mx-auto text-slate-400 mb-2" />
+            <div className="px-5 py-10 text-center">
+              <Clock className="h-6 w-6 mx-auto text-slate-400 mb-2.5" aria-hidden="true" />
               <p className="text-sm font-semibold text-[#0f2350] dark:text-slate-200 mb-1">
-                No past sessions yet
+                No past meetings yet
               </p>
-              <p className="text-xs text-slate-600 dark:text-slate-400">
-                Meetings you create or join appear here with duration and recaps.
+              <p className="text-xs text-slate-600 dark:text-slate-400 max-w-xs mx-auto leading-relaxed">
+                Your completed calls, durations, and AI summaries will appear here.
               </p>
             </div>
           ) : (
@@ -654,7 +580,7 @@ export function DashboardScreen({
               ).map((row) => (
                 <div
                   key={row.key}
-                  className="px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3 hover:bg-[#f6f9fe] dark:hover:bg-white/[0.02] transition-colors"
+                  className="px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-[#f6f9fe] dark:hover:bg-white/[0.02] transition-colors"
                 >
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[#0f2350] dark:text-white truncate">
@@ -668,7 +594,7 @@ export function DashboardScreen({
                     <button
                       type="button"
                       onClick={() => handleJoinScheduled(row.code)}
-                      className="min-h-[34px] rounded-full border border-[#0f2350]/12 dark:border-white/12 px-3 py-1 text-xs font-semibold text-[#0f2350] dark:text-slate-200 hover:border-[#2563eb] hover:text-[#2563eb] whitespace-nowrap shrink-0 cursor-pointer"
+                      className="min-h-[36px] rounded-lg border border-[#0f2350]/12 dark:border-white/12 px-3 py-1 text-xs font-semibold text-[#0f2350] dark:text-slate-200 hover:border-[#2563eb] hover:text-[#2563eb] whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       Rejoin
                     </button>
@@ -676,7 +602,7 @@ export function DashboardScreen({
                     <button
                       type="button"
                       onClick={() => onNavigate('history')}
-                      className="min-h-[34px] px-2 text-xs font-semibold text-slate-600 hover:text-[#0f2350] dark:text-slate-400 dark:hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
+                      className="min-h-[36px] px-2 text-xs font-semibold text-slate-600 hover:text-[#0f2350] dark:text-slate-400 dark:hover:text-white whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       Details
                     </button>
@@ -688,126 +614,104 @@ export function DashboardScreen({
         </section>
       </div>
 
-      {/* Row 2: AI Meeting Notes + Recent Recordings */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 sm:gap-6">
-        <section className="lg:col-span-7 rounded-2xl surface-card overflow-hidden min-w-0">
-          <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-4 border-b border-[#0f2350]/8 dark:border-white/8">
-            <div className="flex items-center gap-2 min-w-0">
-              <Sparkles className="h-4 w-4 text-[#7c3aed] dark:text-[#d2bbff] shrink-0" />
-              <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white truncate">
-                AI Meeting Notes
-              </h3>
+      {/* 4. Compact AI Notes & Recordings Section (only expanded when user has items; clean shortcuts otherwise) */}
+      {!loading && hasRecapsOrRecordings ? (
+        <section className="rounded-2xl surface-card overflow-hidden min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 border-b border-[#0f2350]/8 dark:border-white/8">
+            <div
+              role="tablist"
+              aria-label="Meeting recaps and recordings"
+              className="inline-flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-[#0e162a] p-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={recapTab === 'notes'}
+                onClick={() => setRecapTab('notes')}
+                className={`min-h-[32px] inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                  recapTab === 'notes'
+                    ? 'bg-white dark:bg-[#1a2540] text-[#0f2350] dark:text-white shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-[#0f2350] dark:hover:text-white'
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                AI Notes ({aiNotesHistory.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={recapTab === 'recordings'}
+                onClick={() => setRecapTab('recordings')}
+                className={`min-h-[32px] inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-semibold transition-colors cursor-pointer ${
+                  recapTab === 'recordings'
+                    ? 'bg-white dark:bg-[#1a2540] text-[#0f2350] dark:text-white shadow-2xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-[#0f2350] dark:hover:text-white'
+                }`}
+              >
+                <Film className="h-3.5 w-3.5" aria-hidden="true" />
+                Recordings ({recordings.length})
+              </button>
             </div>
+
             <button
               type="button"
-              onClick={() => onNavigate('history')}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+              onClick={() => onNavigate(recapTab === 'notes' ? 'history' : 'recordings')}
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563eb] dark:text-[#93c5fd] hover:underline whitespace-nowrap cursor-pointer"
             >
-              All notes
+              {recapTab === 'notes' ? 'All meeting history' : 'Open recordings library'}
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          {loading ? (
-            <div className="p-6 space-y-3">
-              {[1, 2].map((i) => (
-                <div
-                  key={i}
-                  className="h-16 rounded-xl bg-slate-100 dark:bg-white/5 animate-pulse"
-                />
-              ))}
-            </div>
-          ) : aiNotesHistory.length === 0 ? (
-            <div className="px-6 py-10 text-center">
-              <Sparkles className="h-6 w-6 mx-auto text-slate-400 mb-2" />
-              <p className="text-sm font-semibold text-[#0f2350] dark:text-slate-200 mb-1">
-                No AI meeting notes saved yet
-              </p>
-              <p className="text-xs text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-                After any meeting with live captions, chat messages, or manual notes, generate a structured summary in History or right when the call ends.
-              </p>
-            </div>
-          ) : (
-            <div className="divide-y divide-slate-100 dark:divide-white/6">
-              {aiNotesHistory.slice(0, 4).map((item) => {
-                const actionCount = item.aiSummary?.actionItems?.length || 0;
-                const decisionCount = item.aiSummary?.decisionsMade?.length || 0;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onNavigate('history')}
-                    className="w-full text-left px-4 sm:px-6 py-4 hover:bg-[#f6f9fe] dark:hover:bg-white/[0.02] transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-sm font-semibold text-[#0f2350] dark:text-white truncate">
-                        {item.meetingTitle}
+          {recapTab === 'notes' ? (
+            aiNotesHistory.length === 0 ? (
+              <div className="px-5 py-6 text-xs text-slate-600 dark:text-slate-400">
+                No AI meeting summaries saved yet. Generate one from any session in Meeting History.
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100 dark:divide-white/6">
+                {aiNotesHistory.slice(0, 3).map((item) => {
+                  const actionCount = item.aiSummary?.actionItems?.length || 0;
+                  const decisionCount = item.aiSummary?.decisionsMade?.length || 0;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => onNavigate('history')}
+                      className="w-full text-left px-5 py-3.5 hover:bg-[#f6f9fe] dark:hover:bg-white/[0.02] transition-colors cursor-pointer"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-sm font-semibold text-[#0f2350] dark:text-white truncate">
+                          {item.meetingTitle}
+                        </p>
+                        <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                          {new Date(item.joinedAt).toLocaleDateString()}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 line-clamp-2 leading-relaxed">
+                        {item.aiSummary?.executiveSummary}
                       </p>
-                      <span className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
-                        {new Date(item.joinedAt).toLocaleDateString()}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 line-clamp-2 leading-relaxed">
-                      {item.aiSummary?.executiveSummary}
-                    </p>
-                    <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1.5 tabular-nums">
-                      {decisionCount} {decisionCount === 1 ? 'decision' : 'decisions'} ·{' '}
-                      {actionCount} action {actionCount === 1 ? 'item' : 'items'}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </section>
-
-        <section className="lg:col-span-5 rounded-2xl surface-card overflow-hidden min-w-0">
-          <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-4 border-b border-[#0f2350]/8 dark:border-white/8">
-            <div className="flex items-center gap-2 min-w-0">
-              <Film className="h-4 w-4 text-[#0891b2] dark:text-[#b4c5ff] shrink-0" />
-              <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white truncate">
-                Recent Recordings
-              </h3>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('recordings')}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#2563eb] dark:text-[#b4c5ff] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Library
-              <ArrowRight className="h-3.5 w-3.5" />
-            </button>
-          </div>
-
-          {loading ? (
-            <div className="p-4 sm:p-6 space-y-3">
-              {[1, 2].map((i) => (
-                <div
-                  key={i}
-                  className="h-14 rounded-xl bg-slate-100 dark:bg-white/5 animate-pulse"
-                />
-              ))}
-            </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 tabular-nums">
+                        {decisionCount} {decisionCount === 1 ? 'decision' : 'decisions'} · {actionCount}{' '}
+                        action {actionCount === 1 ? 'item' : 'items'}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+            )
           ) : recordings.length === 0 ? (
-            <div className="px-4 sm:px-6 py-10 text-center">
-              <Film className="h-6 w-6 mx-auto text-slate-400 mb-2" />
-              <p className="text-sm font-semibold text-[#0f2350] dark:text-slate-200 mb-1">
-                No cloud recordings yet
-              </p>
-              <p className="text-xs text-slate-600 dark:text-slate-400">
-                {egressConfigured
-                  ? 'Start a LiveKit Cloud Recording from the More Options menu inside any hosted meeting.'
-                  : 'Connect LiveKit Egress with cloud storage to capture and replay MP4 meeting recordings.'}
-              </p>
+            <div className="px-5 py-6 text-xs text-slate-600 dark:text-slate-400">
+              No recordings saved yet. Record hosted calls from the More Options menu inside a meeting.
             </div>
           ) : (
             <div className="divide-y divide-slate-100 dark:divide-white/6">
-              {recordings.slice(0, 4).map((rec) => (
+              {recordings.slice(0, 3).map((rec) => (
                 <button
                   key={rec.id}
                   type="button"
                   onClick={() => onNavigate('recordings')}
-                  className="w-full text-left px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3 hover:bg-[#f6f9fe] dark:hover:bg-white/[0.02] transition-colors cursor-pointer"
+                  className="w-full text-left px-5 py-3.5 flex items-center justify-between gap-3 hover:bg-[#f6f9fe] dark:hover:bg-white/[0.02] transition-colors cursor-pointer"
                 >
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-[#0f2350] dark:text-white truncate">
@@ -824,7 +728,28 @@ export function DashboardScreen({
             </div>
           )}
         </section>
-      </div>
+      ) : (
+        !loading && (
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <button
+              type="button"
+              onClick={() => onNavigate('history')}
+              className="min-h-[38px] inline-flex items-center gap-2 rounded-xl surface-card px-4 py-2 font-semibold text-[#0f2350] dark:text-slate-200 hover:border-[#2563eb]/40 transition-colors cursor-pointer"
+            >
+              <Clock className="h-4 w-4 text-slate-400" aria-hidden="true" />
+              Meeting History
+            </button>
+            <button
+              type="button"
+              onClick={() => onNavigate('recordings')}
+              className="min-h-[38px] inline-flex items-center gap-2 rounded-xl surface-card px-4 py-2 font-semibold text-[#0f2350] dark:text-slate-200 hover:border-[#2563eb]/40 transition-colors cursor-pointer"
+            >
+              <Film className="h-4 w-4 text-slate-400" aria-hidden="true" />
+              Recordings Library
+            </button>
+          </div>
+        )
+      )}
     </div>
   );
 }

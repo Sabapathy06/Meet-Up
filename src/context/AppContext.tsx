@@ -66,6 +66,8 @@ interface AppContextValue {
   applyProfileUpdate: (nextProfile: UserProfile) => void;
   refreshNotifications: () => Promise<void>;
   markAllNotificationsRead: () => Promise<void>;
+  markNotificationRead: (id: number) => Promise<void>;
+  deleteNotification: (id: number) => Promise<void>;
   toasts: ToastItem[];
   pushToast: (title: string, variant?: ToastItem['variant'], description?: string) => void;
   dismissToast: (id: string) => void;
@@ -276,6 +278,42 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [pushToast]);
 
+  const markNotificationRead = useCallback(
+    async (id: number) => {
+      if (!auth.currentUser) return;
+      setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
+      try {
+        await api.markNotificationRead(id);
+      } catch (err) {
+        pushToast(
+          'Could not mark notification as read',
+          'error',
+          err instanceof Error ? err.message : undefined
+        );
+      }
+    },
+    [pushToast]
+  );
+
+  const deleteNotification = useCallback(
+    async (id: number) => {
+      if (!auth.currentUser) return;
+      const previous = notifications;
+      setNotifications((prev) => prev.filter((n) => n.id !== id));
+      try {
+        await api.deleteNotification(id);
+      } catch (err) {
+        setNotifications(previous);
+        pushToast(
+          'Could not dismiss notification',
+          'error',
+          err instanceof Error ? err.message : undefined
+        );
+      }
+    },
+    [notifications, pushToast]
+  );
+
   useEffect(() => {
     api
       .getConfigStatus()
@@ -468,6 +506,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         applyProfileUpdate,
         refreshNotifications,
         markAllNotificationsRead,
+        markNotificationRead,
+        deleteNotification,
         toasts,
         pushToast,
         dismissToast,

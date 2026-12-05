@@ -40,6 +40,7 @@ import type { AppScreen, CreatorProfileData } from '../types/connectmeet';
 
 interface PublicPageProps {
   isAuthenticated: boolean;
+  embeddedInWorkspace?: boolean;
   onNavigate: (screen: AppScreen) => void;
 }
 
@@ -301,7 +302,11 @@ const FALLBACK_CREATOR: CreatorProfileData = {
   updatedAt: '',
 };
 
-export function AboutPage({ isAuthenticated, onNavigate }: PublicPageProps) {
+export function AboutPage({
+  isAuthenticated,
+  embeddedInWorkspace = false,
+  onNavigate,
+}: PublicPageProps) {
   const { isAdmin, pushToast } = useApp();
   const [creator, setCreator] = useState<CreatorProfileData>(FALLBACK_CREATOR);
   const [editingCreator, setEditingCreator] = useState(false);
@@ -437,27 +442,6 @@ export function AboutPage({ isAuthenticated, onNavigate }: PublicPageProps) {
     },
   ];
 
-  const techHighlights = [
-    {
-      icon: Code2,
-      title: 'Browser-First Real-Time Media',
-      description:
-        'Designed to work directly in modern desktop and mobile browsers without requiring native installers, paired with pre-join audio/video checks and Picture-in-Picture multitasking.',
-    },
-    {
-      icon: Lock,
-      title: 'Server-Verified Security Architecture',
-      description:
-        'Protected APIs verify signed Firebase Authentication tokens on the server, while hosts safeguard meetings with salted-hash passcodes, waiting rooms, room locks, and media permissions.',
-    },
-    {
-      icon: Mic,
-      title: 'Grounded Meeting Intelligence',
-      description:
-        'AI summaries, action items, and optional spoken audio recaps are generated on demand strictly from your actual session captions, notes, and chat context.',
-    },
-  ];
-
   const initials = creator.fullName
     .split(/\s+/)
     .filter(Boolean)
@@ -465,90 +449,82 @@ export function AboutPage({ isAuthenticated, onNavigate }: PublicPageProps) {
     .map((p) => p[0]?.toUpperCase())
     .join('');
 
-  return (
-    <PublicPageLayout
-      activeScreen="about"
-      isAuthenticated={isAuthenticated}
-      onNavigate={onNavigate}
-      showBreadcrumbs
-    >
-      {/* 1. Hero — What is MeetUp? */}
-      <section className="mx-auto max-w-6xl px-4 sm:px-6 pt-12 pb-14 lg:pt-16">
-        <p className="text-xs sm:text-sm font-semibold uppercase tracking-wider text-[#2563eb] dark:text-[#93c5fd] mb-3">
-          About MeetUp
-        </p>
-        <h1
-          className="font-display text-3xl sm:text-5xl font-bold tracking-tight text-[#0f2350] dark:text-white leading-[1.1] mb-6 max-w-4xl"
-          style={{ textWrap: 'balance' }}
-        >
-          Accessible, collaborative, and intelligent online meetings in your browser.
-        </h1>
-        <div className="max-w-3xl space-y-4 text-base sm:text-lg text-slate-600 dark:text-slate-300 leading-relaxed">
-          <p>
+  const aboutBody = (
+    <div className={embeddedInWorkspace ? 'space-y-8 min-w-0' : ''}>
+      {/* 1. What is MeetUp? + Vision & Mission */}
+      <section className={embeddedInWorkspace ? 'space-y-6' : 'mx-auto max-w-6xl px-4 sm:px-6 pt-12 pb-14 lg:pt-16 space-y-8'}>
+        <div className="max-w-3xl space-y-3">
+          <h1
+            className={`font-display font-bold tracking-tight text-[#0f2350] dark:text-white leading-[1.12] ${
+              embeddedInWorkspace ? 'text-2xl sm:text-3xl' : 'text-3xl sm:text-5xl'
+            }`}
+            style={{ textWrap: 'balance' }}
+          >
+            What is MeetUp?
+          </h1>
+          <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed">
             <strong className="text-[#0f2350] dark:text-white">MeetUp</strong> is an AI-powered
-            video conferencing and real-time collaboration platform built for modern browser-based
-            communication. Whether you are leading a quick team check-in, sharing slides across
-            time zones, or organizing a structured workshop, MeetUp brings live video, room
-            collaboration, scheduling, and AI-assisted follow-through into one unified workspace.
+            video conferencing and real-time collaboration platform that runs directly in your
+            browser. Host HD video calls, share screens, schedule recurring meetings, collaborate in
+            chat and shared notes, and generate clear post-meeting summaries — without downloads.
           </p>
         </div>
 
         {/* Vision & Mission */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mt-10">
-          <article className="rounded-2xl surface-card p-6 sm:p-7">
-            <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 dark:bg-[#2563eb]/15 text-[#2563eb] dark:text-[#93c5fd] mb-4">
-              <Compass className="h-5 w-5" aria-hidden="true" />
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
+          <article className="rounded-2xl surface-card p-6">
+            <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 dark:bg-[#2563eb]/15 text-[#2563eb] dark:text-[#93c5fd] mb-3">
+              <Compass className="h-4 w-4" aria-hidden="true" />
             </div>
-            <h2 className="font-display text-xl font-bold text-[#0f2350] dark:text-white mb-2">
-              Our Vision
+            <h2 className="font-display text-lg font-bold text-[#0f2350] dark:text-white mb-1.5">
+              Vision
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              To make high-quality online meetings effortless to join, deeply collaborative during
-              the conversation, and genuinely useful afterward — without bloated downloads or
-              fragmented toolchains.
+              Make high-quality online meetings effortless to join, collaborative during the call,
+              and genuinely actionable afterward across desktop and mobile browsers.
             </p>
           </article>
 
-          <article className="rounded-2xl surface-card p-6 sm:p-7">
-            <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 mb-4">
-              <Target className="h-5 w-5" aria-hidden="true" />
+          <article className="rounded-2xl surface-card p-6">
+            <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 mb-3">
+              <Target className="h-4 w-4" aria-hidden="true" />
             </div>
-            <h2 className="font-display text-xl font-bold text-[#0f2350] dark:text-white mb-2">
-              Our Mission
+            <h2 className="font-display text-lg font-bold text-[#0f2350] dark:text-white mb-1.5">
+              Mission
             </h2>
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
               Deliver reliable browser-first video conferencing, practical host security controls,
-              and grounded AI meeting assistance that helps teams turn every discussion into clear
-              decisions and actionable next steps.
+              and grounded AI meeting summaries that turn discussions into clear next steps.
             </p>
           </article>
         </div>
       </section>
 
-      {/* 2. Key Platform Capabilities */}
-      <section className="border-t border-[#0f2350]/8 dark:border-white/8 bg-white/50 dark:bg-transparent py-14 sm:py-16">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6">
-          <div className="max-w-2xl mb-8">
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#0891b2] dark:text-[#93c5fd] mb-2">
-              Key Platform Capabilities
-            </p>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0f2350] dark:text-white">
-              What MeetUp Delivers Today
-            </h2>
-          </div>
+      {/* 2. Key Features */}
+      <section
+        className={
+          embeddedInWorkspace
+            ? 'space-y-4'
+            : 'border-t border-[#0f2350]/8 dark:border-white/8 bg-white/50 dark:bg-transparent py-14'
+        }
+      >
+        <div className={embeddedInWorkspace ? '' : 'mx-auto max-w-6xl px-4 sm:px-6'}>
+          <h2 className="font-display text-xl sm:text-2xl font-bold text-[#0f2350] dark:text-white mb-5">
+            Key Features
+          </h2>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {capabilities.map((cap) => {
               const Icon = cap.icon;
               return (
-                <article key={cap.title} className="rounded-2xl surface-card p-6">
-                  <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 dark:bg-[#2563eb]/15 text-[#2563eb] dark:text-[#60a5fa] mb-4">
-                    <Icon className="h-5 w-5" aria-hidden="true" />
+                <article key={cap.title} className="rounded-2xl surface-card p-5">
+                  <div className="inline-flex h-9 w-9 items-center justify-center rounded-xl bg-blue-50 dark:bg-[#2563eb]/15 text-[#2563eb] dark:text-[#60a5fa] mb-3">
+                    <Icon className="h-4 w-4" aria-hidden="true" />
                   </div>
-                  <h3 className="font-display text-base font-bold text-[#0f2350] dark:text-white mb-2">
+                  <h3 className="font-display text-sm sm:text-base font-bold text-[#0f2350] dark:text-white mb-1.5">
                     {cap.title}
                   </h3>
-                  <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                  <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
                     {cap.description}
                   </p>
                 </article>
@@ -558,72 +534,26 @@ export function AboutPage({ isAuthenticated, onNavigate }: PublicPageProps) {
         </div>
       </section>
 
-      {/* 3. Why MeetUp Was Created + Technology & Innovation */}
-      <section className="border-t border-[#0f2350]/8 dark:border-white/8 py-14 sm:py-16">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6 space-y-10">
-          <div className="rounded-2xl surface-card p-6 sm:p-8">
-            <h2 className="font-display text-2xl font-bold text-[#0f2350] dark:text-white mb-3">
-              Why MeetUp Was Created
-            </h2>
-            <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed max-w-4xl">
-              Too many online meetings force people to jump between a video app, a separate chat
-              channel, a note-taking document, and manual follow-up emails. MeetUp was created to
-              bring the complete meeting lifecycle — from pre-join audio/video setup and secure
-              live collaboration to post-meeting summaries and organized history — into one clean,
-              responsive web application that works smoothly on both desktop and mobile browsers.
-            </p>
-          </div>
-
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-wider text-[#0891b2] dark:text-[#93c5fd] mb-2">
-              Technology &amp; Innovation
-            </p>
-            <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0f2350] dark:text-white mb-6">
-              Engineered for Clarity, Speed &amp; Control
-            </h2>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-              {techHighlights.map((item) => {
-                const Icon = item.icon;
-                return (
-                  <article key={item.title} className="rounded-2xl surface-card p-6">
-                    <div className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 dark:bg-white/8 text-[#2563eb] dark:text-[#93c5fd] mb-4">
-                      <Icon className="h-5 w-5" aria-hidden="true" />
-                    </div>
-                    <h3 className="font-display text-base font-bold text-[#0f2350] dark:text-white mb-2">
-                      {item.title}
-                    </h3>
-                    <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                      {item.description}
-                    </p>
-                  </article>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 4. Meet the Creator Section (Verified Profile Only — Configurable by Admin) */}
+      {/* 3. Meet the Creator */}
       <section
         id="meet-the-creator"
-        className="border-t border-[#0f2350]/8 dark:border-white/8 bg-white/50 dark:bg-transparent py-14 sm:py-16"
+        className={
+          embeddedInWorkspace
+            ? 'space-y-4'
+            : 'border-t border-[#0f2350]/8 dark:border-white/8 py-14'
+        }
       >
-        <div className="mx-auto max-w-6xl px-4 sm:px-6">
-          <div className="flex flex-wrap items-end justify-between gap-4 mb-8">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-wider text-[#2563eb] dark:text-[#93c5fd] mb-2">
-                Meet the Creator
-              </p>
-              <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0f2350] dark:text-white">
-                Built with Care for Seamless Communication
-              </h2>
-            </div>
+        <div className={embeddedInWorkspace ? '' : 'mx-auto max-w-6xl px-4 sm:px-6'}>
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+            <h2 className="font-display text-xl sm:text-2xl font-bold text-[#0f2350] dark:text-white">
+              Meet the Creator
+            </h2>
 
             {isAdmin && (
               <button
                 type="button"
                 onClick={openCreatorEditor}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] px-3.5 py-2 text-xs font-semibold text-[#0f2350] dark:text-slate-200 hover:bg-[#edf2f9] dark:hover:bg-[#1e2942] transition-colors cursor-pointer"
+                className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] px-3.5 py-2 text-xs font-semibold text-[#0f2350] dark:text-slate-200 hover:bg-[#edf2f9] dark:hover:bg-[#1e2942] transition-colors cursor-pointer"
               >
                 <Edit3 className="h-3.5 w-3.5" />
                 Edit Creator Profile
@@ -631,40 +561,41 @@ export function AboutPage({ isAuthenticated, onNavigate }: PublicPageProps) {
             )}
           </div>
 
-          <div className="rounded-3xl surface-card p-6 sm:p-9 lg:p-10">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          <div className="rounded-2xl surface-card p-6 sm:p-8">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start">
               {/* Portrait & Links Column */}
               <div className="lg:col-span-4 flex flex-col items-center lg:items-start text-center lg:text-left">
-                <div className="relative h-28 w-28 sm:h-32 sm:w-32 rounded-3xl overflow-hidden border border-[#0f2350]/12 dark:border-white/15 bg-gradient-to-br from-[#2563eb] via-[#1d4ed8] to-[#0891b2] flex items-center justify-center shadow-lg shadow-blue-900/15 mb-5">
+                <div className="relative h-24 w-24 sm:h-28 sm:w-28 rounded-2xl overflow-hidden border border-[#0f2350]/12 dark:border-white/15 bg-[#2563eb] flex items-center justify-center mb-4">
                   {creator.photoUrl ? (
                     <img
                       src={creator.photoUrl}
                       alt={creator.fullName}
+                      referrerPolicy="no-referrer"
                       className="h-full w-full object-cover"
                     />
                   ) : (
-                    <span className="font-display text-3xl font-extrabold text-white tracking-tight">
+                    <span className="font-display text-2xl font-bold text-white tracking-tight">
                       {initials || 'SS'}
                     </span>
                   )}
                 </div>
 
-                <h3 className="font-display text-2xl font-bold text-[#0f2350] dark:text-white">
+                <h3 className="font-display text-xl font-bold text-[#0f2350] dark:text-white">
                   {creator.fullName}
                 </h3>
-                <div className="mt-2 flex flex-wrap items-center justify-center lg:justify-start gap-2">
+                <div className="mt-1.5 flex flex-wrap items-center justify-center lg:justify-start gap-2">
                   <FounderBadge variant="profile" size="sm" label="Founder & Creator" />
                 </div>
-                <p className="text-sm font-medium text-[#2563eb] dark:text-[#93c5fd] mt-1.5">
+                <p className="text-xs sm:text-sm font-medium text-slate-600 dark:text-slate-300 mt-1.5">
                   {creator.designation}
                 </p>
 
-                <div className="flex flex-wrap justify-center lg:justify-start gap-2.5 mt-5 w-full">
+                <div className="flex flex-wrap justify-center lg:justify-start gap-2 mt-4 w-full">
                   <a
                     href={creator.portfolioUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 rounded-full bg-[#2563eb] px-4 py-2.5 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-[#1d4ed8] transition-colors"
+                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-[#2563eb] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors"
                   >
                     <Globe className="h-3.5 w-3.5" aria-hidden="true" />
                     Portfolio
@@ -674,7 +605,7 @@ export function AboutPage({ isAuthenticated, onNavigate }: PublicPageProps) {
                     href={creator.linkedinUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 rounded-full border border-[#0f2350]/15 dark:border-white/15 bg-white dark:bg-[#0d1527] px-4 py-2.5 text-xs font-semibold text-[#0f2350] dark:text-slate-100 hover:bg-[#edf2f9] dark:hover:bg-[#1e2942] transition-colors"
+                    className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-[#0f2350]/15 dark:border-white/15 bg-white dark:bg-[#0d1527] px-4 py-2 text-xs font-semibold text-[#0f2350] dark:text-slate-100 hover:bg-[#edf2f9] dark:hover:bg-[#1e2942] transition-colors"
                   >
                     <Linkedin className="h-3.5 w-3.5 text-[#0a66c2] dark:text-[#60a5fa]" aria-hidden="true" />
                     LinkedIn
@@ -683,50 +614,25 @@ export function AboutPage({ isAuthenticated, onNavigate }: PublicPageProps) {
                 </div>
               </div>
 
-              {/* Bio, Message & Technical Interests Column */}
-              <div className="lg:col-span-8 space-y-6">
-                <blockquote className="rounded-2xl border-l-4 border-[#2563eb] bg-blue-50/60 dark:bg-[#2563eb]/12 px-5 py-4 text-sm sm:text-base text-[#0f2350] dark:text-slate-100 leading-relaxed italic">
+              {/* Concise Bio & Message Column */}
+              <div className="lg:col-span-8 space-y-5">
+                <blockquote className="rounded-xl border border-[#0f2350]/8 dark:border-white/10 bg-slate-50/80 dark:bg-[#0b1326]/70 px-5 py-4 text-sm sm:text-base text-[#0f2350] dark:text-slate-100 leading-relaxed">
                   “{creator.creatorMessage}”
                 </blockquote>
 
                 {creator.shortBio && (
-                  <div>
-                    <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
-                      About the Creator
-                    </h4>
-                    <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 leading-relaxed">
-                      {creator.shortBio}
-                    </p>
-                  </div>
-                )}
-
-                {creator.visionText && (
-                  <div>
-                    <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
-                      Product Vision
-                    </h4>
-                    <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                      {creator.visionText}
-                    </p>
-                  </div>
+                  <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {creator.shortBio}
+                  </p>
                 )}
 
                 {creator.technicalInterests.length > 0 && (
-                  <div>
-                    <h4 className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
-                      Focus &amp; Technical Interests
-                    </h4>
-                    <div className="flex flex-wrap gap-2">
-                      {creator.technicalInterests.map((interest) => (
-                        <span
-                          key={interest}
-                          className="rounded-lg border border-[#0f2350]/10 dark:border-white/12 bg-slate-50 dark:bg-[#0d1527] px-3 py-1.5 text-xs font-medium text-[#0f2350] dark:text-slate-200"
-                        >
-                          {interest}
-                        </span>
-                      ))}
-                    </div>
-                  </div>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                    <span className="font-semibold text-[#0f2350] dark:text-slate-200">
+                      Focus areas:{' '}
+                    </span>
+                    {creator.technicalInterests.join(' · ')}
+                  </p>
                 )}
               </div>
             </div>
@@ -904,54 +810,60 @@ export function AboutPage({ isAuthenticated, onNavigate }: PublicPageProps) {
         </div>
       </section>
 
-      {/* 5. Community, Feedback & Support Links */}
-      <section className="border-t border-[#0f2350]/8 dark:border-white/8 py-14 sm:py-16">
-        <div className="mx-auto max-w-6xl px-4 sm:px-6">
-          <div className="rounded-2xl surface-card p-7 sm:p-10 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6">
+      {/* 4. Support & Updates */}
+      <section className={embeddedInWorkspace ? '' : 'border-t border-[#0f2350]/8 dark:border-white/8 py-14'}>
+        <div className={embeddedInWorkspace ? '' : 'mx-auto max-w-6xl px-4 sm:px-6'}>
+          <div className="rounded-2xl surface-card p-6 sm:p-7 flex flex-col md:flex-row items-start md:items-center justify-between gap-5">
             <div className="max-w-xl">
-              <h2 className="font-display text-2xl font-bold text-[#0f2350] dark:text-white mb-2">
-                Explore, vote, and share your thoughts
+              <h2 className="font-display text-lg sm:text-xl font-bold text-[#0f2350] dark:text-white mb-1">
+                Need help or have a suggestion?
               </h2>
               <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                Follow our public roadmap, suggest features, read recent release notes, or submit
-                feedback directly through the MeetUp Feedback Center.
+                Send feedback directly to the MeetUp team, explore What&apos;s New, or reach out to support.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              <PublicLink
-                screen="feedback"
-                onNavigate={onNavigate}
-                className="inline-flex items-center gap-2 rounded-full bg-[#2563eb] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#1d4ed8] transition-colors"
+              <button
+                type="button"
+                onClick={() => onNavigate('feedback')}
+                className="min-h-[40px] inline-flex items-center gap-2 rounded-xl bg-[#2563eb] px-4 py-2 text-xs sm:text-sm font-semibold text-white hover:bg-[#1d4ed8] transition-colors cursor-pointer"
               >
                 <MessageSquarePlus className="h-4 w-4" />
                 Feedback Center
-              </PublicLink>
-              <PublicLink
-                screen="roadmap"
-                onNavigate={onNavigate}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#0f2350]/14 dark:border-white/15 bg-white dark:bg-[#131b2e] px-4 py-2.5 text-sm font-semibold text-[#0f2350] dark:text-white hover:bg-[#edf2f9] dark:hover:bg-[#1d2740] transition-colors"
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('whats-new')}
+                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-[#0f2350]/14 dark:border-white/15 bg-white dark:bg-[#131b2e] px-4 py-2 text-xs sm:text-sm font-semibold text-[#0f2350] dark:text-white hover:bg-[#edf2f9] dark:hover:bg-[#1d2740] transition-colors cursor-pointer"
               >
-                Product Roadmap
-              </PublicLink>
-              <PublicLink
-                screen="feature-requests"
-                onNavigate={onNavigate}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#0f2350]/14 dark:border-white/15 bg-white dark:bg-[#131b2e] px-4 py-2.5 text-sm font-semibold text-[#0f2350] dark:text-white hover:bg-[#edf2f9] dark:hover:bg-[#1d2740] transition-colors"
-              >
-                <Lightbulb className="h-4 w-4" />
-                Feature Voting
-              </PublicLink>
-              <PublicLink
-                screen="contact"
-                onNavigate={onNavigate}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#0f2350]/14 dark:border-white/15 bg-white dark:bg-[#131b2e] px-4 py-2.5 text-sm font-semibold text-[#0f2350] dark:text-white hover:bg-[#edf2f9] dark:hover:bg-[#1d2740] transition-colors"
+                What&apos;s New
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('contact')}
+                className="min-h-[40px] inline-flex items-center gap-1.5 rounded-xl border border-[#0f2350]/14 dark:border-white/15 bg-white dark:bg-[#131b2e] px-4 py-2 text-xs sm:text-sm font-semibold text-[#0f2350] dark:text-white hover:bg-[#edf2f9] dark:hover:bg-[#1d2740] transition-colors cursor-pointer"
               >
                 Contact Support
-              </PublicLink>
+              </button>
             </div>
           </div>
         </div>
       </section>
+    </div>
+  );
+
+  if (embeddedInWorkspace) {
+    return aboutBody;
+  }
+
+  return (
+    <PublicPageLayout
+      activeScreen="about"
+      isAuthenticated={isAuthenticated}
+      onNavigate={onNavigate}
+      showBreadcrumbs
+    >
+      {aboutBody}
     </PublicPageLayout>
   );
 }

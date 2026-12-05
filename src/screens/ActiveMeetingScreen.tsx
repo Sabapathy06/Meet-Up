@@ -1399,7 +1399,7 @@ export function ActiveMeetingScreen({
         : remainingIds[0] === userId;
 
       if (isDesignatedWriter) {
-        sendRoomChat(roomId, userId, 'Meet-Up', `${displayName} left the meeting`, 'system').catch(
+        sendRoomChat(roomId, userId, 'MeetUp', `${displayName} left the meeting`, 'system').catch(
           () => {}
         );
       }
@@ -3249,7 +3249,7 @@ export function ActiveMeetingScreen({
       await sendRoomChat(
         roomId,
         userId,
-        'Meet-Up',
+        'MeetUp',
         `${target.displayName} is now the meeting host.`,
         'system'
       ).catch(() => {});
@@ -3382,7 +3382,7 @@ export function ActiveMeetingScreen({
       } else if (isAccepted) {
         pushToast('Invite accepted by Resend', 'success', targetEmail);
       } else if (res.delivery.inAppDelivered) {
-        pushToast('Invite sent in Meet-Up', 'success', res.delivery.note || targetEmail);
+        pushToast('Invite sent in MeetUp', 'success', res.delivery.note || targetEmail);
       } else {
         pushToast(
           'Email not sent',
@@ -5642,7 +5642,7 @@ export function ActiveMeetingScreen({
                             : lastInviteDelivery.accepted ?? lastInviteDelivery.sent
                               ? 'Accepted by Resend'
                               : lastInviteDelivery.inAppDelivered
-                                ? 'Sent in Meet-Up'
+                                ? 'Sent in MeetUp'
                                 : 'Email not sent'}
                         </p>
                         {!(lastInviteDelivery.accepted ?? lastInviteDelivery.sent) && (
@@ -6042,11 +6042,95 @@ export function ActiveMeetingScreen({
 
         {/* More Options Popover */}
         {moreOpen && (
-          <div className="mb-2.5 mx-auto w-72 max-w-[calc(100vw-24px)] max-h-[65dvh] overflow-y-auto rounded-2xl glass-dock border border-white/15 p-4 space-y-3 text-xs text-white">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold">More Controls</span>
-              <button type="button" onClick={() => setMoreOpen(false)} className="cursor-pointer">
+          <div className="mb-2.5 mx-auto w-[min(92vw,312px)] max-h-[66dvh] overflow-y-auto rounded-2xl glass-dock border border-white/15 p-3.5 sm:p-4 space-y-2.5 text-xs text-white">
+            <div className="flex items-center justify-between pb-1 border-b border-white/10">
+              <span className="font-semibold text-sm">More Options</span>
+              <button
+                type="button"
+                onClick={() => setMoreOpen(false)}
+                aria-label="Close more options"
+                className="flex h-8 w-8 items-center justify-center rounded-lg hover:bg-white/10 cursor-pointer"
+              >
                 <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Mobile & tablet quick access for secondary meeting actions */}
+            <div className="grid grid-cols-2 gap-2 lg:hidden">
+              <button
+                type="button"
+                onClick={() => {
+                  setCaptionsEnabled((v) => !v);
+                  setMoreOpen(false);
+                }}
+                className={`min-h-[42px] flex items-center gap-2 rounded-xl px-3 py-2 font-medium transition-colors cursor-pointer md:hidden ${
+                  captionsEnabled
+                    ? 'bg-[#2563eb] text-white'
+                    : 'bg-white/8 hover:bg-white/15 text-white'
+                }`}
+              >
+                <Subtitles className="h-4 w-4 shrink-0" />
+                <span className="truncate">{captionsEnabled ? 'Captions On' : 'Captions'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  toggleHandRaise();
+                  setMoreOpen(false);
+                }}
+                className={`min-h-[42px] flex items-center gap-2 rounded-xl px-3 py-2 font-medium transition-colors cursor-pointer md:hidden ${
+                  handRaised
+                    ? 'bg-[#2563eb] text-white'
+                    : 'bg-white/8 hover:bg-white/15 text-white'
+                }`}
+              >
+                <Hand className="h-4 w-4 shrink-0" />
+                <span className="truncate">{handRaised ? 'Lower Hand' : 'Raise Hand'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  setReactionsOpen(true);
+                }}
+                className="min-h-[42px] flex items-center gap-2 rounded-xl bg-white/8 hover:bg-white/15 px-3 py-2 font-medium cursor-pointer"
+              >
+                <Smile className="h-4 w-4 text-[#93c5fd] shrink-0" />
+                <span className="truncate">Reactions</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  setSidebarTab((t) => (t === 'activities' ? null : 'activities'));
+                }}
+                className={`min-h-[42px] flex items-center gap-2 rounded-xl px-3 py-2 font-medium transition-colors cursor-pointer md:hidden ${
+                  sidebarTab === 'activities'
+                    ? 'bg-[#7c3aed] text-white'
+                    : 'bg-white/8 hover:bg-white/15 text-white'
+                }`}
+              >
+                <Sparkles className="h-4 w-4 shrink-0" />
+                <span className="truncate">AI &amp; Tools</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  setSidebarTab((t) => (t === 'info' ? null : 'info'));
+                }}
+                className={`min-h-[42px] flex items-center gap-2 rounded-xl px-3 py-2 font-medium transition-colors cursor-pointer ${
+                  sidebarTab === 'info'
+                    ? 'bg-[#2563eb] text-white'
+                    : 'bg-white/8 hover:bg-white/15 text-white'
+                }`}
+              >
+                <Info className="h-4 w-4 text-[#93c5fd] shrink-0" />
+                <span className="truncate">Meeting Info</span>
               </button>
             </div>
 
@@ -6056,7 +6140,7 @@ export function ActiveMeetingScreen({
                 setMoreOpen(false);
                 setEffectsOpen(true);
               }}
-              className="w-full flex items-center justify-between gap-2 rounded-xl bg-white/8 hover:bg-white/15 px-3 py-2 font-medium cursor-pointer"
+              className="w-full min-h-[42px] flex items-center justify-between gap-2 rounded-xl bg-white/8 hover:bg-white/15 px-3 py-2 font-medium cursor-pointer"
             >
               <span className="flex items-center gap-2 min-w-0">
                 <Wand2 className="h-4 w-4 text-[#93c5fd] shrink-0" />
@@ -6071,7 +6155,7 @@ export function ActiveMeetingScreen({
               type="button"
               disabled={localRecordingState === 'saving'}
               onClick={handleToggleRecording}
-              className="w-full flex items-center justify-between gap-2 rounded-xl bg-white/8 hover:bg-white/15 px-3 py-2 font-medium disabled:opacity-50 cursor-pointer"
+              className="w-full min-h-[42px] flex items-center justify-between gap-2 rounded-xl bg-white/8 hover:bg-white/15 px-3 py-2 font-medium disabled:opacity-50 cursor-pointer"
             >
               <span className="flex items-center gap-2">
                 <Disc
@@ -6100,7 +6184,7 @@ export function ActiveMeetingScreen({
                 setMoreOpen(false);
                 void handleOpenOsPopout();
               }}
-              className="w-full flex items-center justify-between gap-2 rounded-xl bg-white/8 hover:bg-white/15 px-3 py-2 font-medium cursor-pointer"
+              className="w-full min-h-[42px] flex items-center justify-between gap-2 rounded-xl bg-white/8 hover:bg-white/15 px-3 py-2 font-medium cursor-pointer"
             >
               <span className="flex items-center gap-2">
                 <PictureInPicture2 className="h-4 w-4 text-[#93c5fd]" />
@@ -6112,13 +6196,13 @@ export function ActiveMeetingScreen({
             <button
               type="button"
               onClick={handleMinimizeToPopup}
-              className="w-full flex items-center gap-2 rounded-xl bg-white/8 hover:bg-white/15 px-3 py-2 font-medium cursor-pointer"
+              className="w-full min-h-[42px] flex items-center gap-2 rounded-xl bg-white/8 hover:bg-white/15 px-3 py-2 font-medium cursor-pointer"
             >
               <Minimize2 className="h-4 w-4 text-[#93c5fd]" />
               Minimize to Pop-Up Screen
             </button>
 
-            <label className="w-full flex items-center justify-between gap-2 rounded-xl bg-white/5 px-3 py-2 cursor-pointer">
+            <label className="w-full min-h-[40px] flex items-center justify-between gap-2 rounded-xl bg-white/5 px-3 py-2 cursor-pointer">
               <span className="text-[11px] text-slate-200">Auto Pop-Up when leaving tab</span>
               <input
                 type="checkbox"
@@ -6134,7 +6218,7 @@ export function ActiveMeetingScreen({
                 setMoreOpen(false);
                 setMobileShareModalOpen(true);
               }}
-              className="w-full flex items-center gap-2 rounded-xl bg-white/8 hover:bg-white/15 px-3 py-2 font-medium cursor-pointer"
+              className="w-full min-h-[42px] flex items-center gap-2 rounded-xl bg-white/8 hover:bg-white/15 px-3 py-2 font-medium cursor-pointer"
             >
               <ImageIcon className="h-4 w-4 text-[#93c5fd]" />
               Present Image Slides
@@ -6146,7 +6230,7 @@ export function ActiveMeetingScreen({
                 <select
                   value={cameraDeviceId}
                   onChange={(e) => switchHardware(e.target.value, micDeviceId)}
-                  className="w-full rounded-lg bg-[#0b1326] border border-white/15 px-2 py-1.5 text-[11px]"
+                  className="w-full rounded-lg bg-[#0b1326] border border-white/15 px-2.5 py-2 text-xs"
                 >
                   {devices.cameras.map((d, i) => (
                     <option key={d.deviceId || i} value={d.deviceId}>
@@ -6163,7 +6247,7 @@ export function ActiveMeetingScreen({
                 <select
                   value={micDeviceId}
                   onChange={(e) => switchHardware(cameraDeviceId, e.target.value)}
-                  className="w-full rounded-lg bg-[#0b1326] border border-white/15 px-2 py-1.5 text-[11px]"
+                  className="w-full rounded-lg bg-[#0b1326] border border-white/15 px-2.5 py-2 text-xs"
                 >
                   {devices.microphones.map((d, i) => (
                     <option key={d.deviceId || i} value={d.deviceId}>
@@ -6182,7 +6266,7 @@ export function ActiveMeetingScreen({
             <button
               type="button"
               onClick={() => finishAndExit(false)}
-              className="w-full rounded-xl px-3 py-2.5 text-left font-medium text-white hover:bg-white/10 cursor-pointer"
+              className="w-full min-h-[42px] rounded-xl px-3 py-2.5 text-left font-medium text-white hover:bg-white/10 cursor-pointer"
             >
               Leave call only
             </button>
@@ -6192,15 +6276,20 @@ export function ActiveMeetingScreen({
                 setLeaveMenuOpen(false);
                 setConfirmEndOpen(true);
               }}
-              className="w-full rounded-xl bg-rose-600 px-3 py-2.5 text-left font-semibold text-white hover:bg-rose-700 cursor-pointer"
+              className="w-full min-h-[42px] rounded-xl bg-rose-600 px-3 py-2.5 text-left font-semibold text-white hover:bg-rose-700 cursor-pointer"
             >
               End meeting for everyone
             </button>
           </div>
         )}
 
-        {/* Control Bar Pill */}
-        <div className="glass-dock rounded-full border border-white/12 px-3 py-2 flex items-center gap-1.5 sm:gap-2.5 overflow-x-auto max-w-full">
+        {/* Simplified Responsive Meeting Control Bar */}
+        <div
+          role="toolbar"
+          aria-label="Meeting controls"
+          className="glass-dock rounded-2xl sm:rounded-full border border-white/12 px-2 py-1.5 sm:px-3.5 sm:py-2 flex items-center gap-1 sm:gap-1.5 max-w-full"
+        >
+          {/* 1. Microphone */}
           <button
             type="button"
             onClick={toggleMic}
@@ -6218,15 +6307,19 @@ export function ActiveMeetingScreen({
                   ? 'Mute microphone'
                   : 'Unmute microphone'
             }
-            className={`relative flex h-11 w-11 sm:h-12 sm:w-12 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
+            aria-pressed={!micEnabled}
+            className={`relative flex h-11 w-11 sm:h-12 sm:w-auto sm:min-w-[54px] sm:px-2.5 shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl sm:rounded-2xl transition-colors cursor-pointer ${
               !micAllowedByHost && !isHost
                 ? 'bg-[#ef4444]/85 text-white ring-2 ring-amber-400/80'
                 : micEnabled
                   ? 'bg-white/10 text-white hover:bg-white/20'
-                  : 'bg-[#ef4444] text-white'
+                  : 'bg-[#ef4444] text-white hover:bg-rose-600'
             }`}
           >
-            {micEnabled ? <Mic className="h-5 w-5" /> : <MicOff className="h-5 w-5" />}
+            {micEnabled ? <Mic className="h-[18px] w-[18px]" /> : <MicOff className="h-[18px] w-[18px]" />}
+            <span className="hidden sm:block text-[10px] font-medium leading-none">
+              {micEnabled ? 'Mic' : 'Muted'}
+            </span>
             {!micAllowedByHost && !isHost && (
               <span
                 className="absolute -top-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-amber-400 text-slate-950 shadow"
@@ -6237,6 +6330,7 @@ export function ActiveMeetingScreen({
             )}
           </button>
 
+          {/* 2. Camera */}
           <button
             type="button"
             onClick={toggleCamera}
@@ -6254,15 +6348,19 @@ export function ActiveMeetingScreen({
                   ? 'Turn camera off'
                   : 'Turn camera on'
             }
-            className={`relative flex h-11 w-11 sm:h-12 sm:w-12 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
+            aria-pressed={!cameraEnabled}
+            className={`relative flex h-11 w-11 sm:h-12 sm:w-auto sm:min-w-[54px] sm:px-2.5 shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl sm:rounded-2xl transition-colors cursor-pointer ${
               !cameraAllowedByHost && !isHost
                 ? 'bg-[#ef4444]/85 text-white ring-2 ring-amber-400/80'
                 : cameraEnabled
                   ? 'bg-white/10 text-white hover:bg-white/20'
-                  : 'bg-[#ef4444] text-white'
+                  : 'bg-[#ef4444] text-white hover:bg-rose-600'
             }`}
           >
-            {cameraEnabled ? <Camera className="h-5 w-5" /> : <CameraOff className="h-5 w-5" />}
+            {cameraEnabled ? <Camera className="h-[18px] w-[18px]" /> : <CameraOff className="h-[18px] w-[18px]" />}
+            <span className="hidden sm:block text-[10px] font-medium leading-none">
+              {cameraEnabled ? 'Camera' : 'Cam off'}
+            </span>
             {!cameraAllowedByHost && !isHost && (
               <span
                 className="absolute -top-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-amber-400 text-slate-950 shadow"
@@ -6273,47 +6371,7 @@ export function ActiveMeetingScreen({
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setEffectsOpen((v) => !v);
-              setMoreOpen(false);
-              setReactionsOpen(false);
-              setLeaveMenuOpen(false);
-              setPresentMenuOpen(false);
-            }}
-            aria-label="Visual Effects"
-            title={
-              cameraEnabled && isVisualEffectsActive(visualEffects)
-                ? `Visual Effects (${getActiveEffectLabel(visualEffects)})`
-                : 'Visual Effects & Virtual Backgrounds'
-            }
-            className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
-              effectsOpen || (cameraEnabled && isVisualEffectsActive(visualEffects))
-                ? 'bg-[#2563eb] text-white hover:bg-blue-600'
-                : 'bg-white/10 text-white hover:bg-white/20'
-            }`}
-          >
-            <Wand2 className="h-4 w-4" />
-            {cameraEnabled && isVisualEffectsActive(visualEffects) && !effectsOpen && (
-              <span
-                className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-emerald-300 ring-2 ring-[#2563eb]"
-                aria-hidden="true"
-              />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setCaptionsEnabled((v) => !v)}
-            title="Toggle Live Captions"
-            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
-              captionsEnabled ? 'bg-[#2563eb] text-white' : 'bg-white/10 text-white hover:bg-white/20'
-            }`}
-          >
-            <Subtitles className="h-4 w-4" />
-          </button>
-
+          {/* 3. Present Screen */}
           <button
             type="button"
             onClick={() => void toggleScreenShare()}
@@ -6334,30 +6392,28 @@ export function ActiveMeetingScreen({
                   ? 'Stop presenting screen'
                   : 'Present screen'
             }
-            className={`relative flex h-11 sm:h-12 shrink-0 items-center justify-center gap-1.5 rounded-full transition-colors cursor-pointer disabled:opacity-60 ${
-              screenStream ? 'px-3.5 sm:px-4' : 'w-11 sm:w-12'
-            } ${
-              !canLocalUserPresent
-                ? 'bg-[#ef4444]/80 text-white ring-2 ring-amber-400/80'
-                : screenStream
-                  ? 'bg-[#ef4444] hover:bg-rose-600 text-white shadow-md'
+            className={`relative flex h-11 sm:h-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl sm:rounded-2xl transition-colors cursor-pointer disabled:opacity-60 ${
+              screenStream
+                ? 'px-3 sm:min-w-[60px] bg-[#ef4444] hover:bg-rose-600 text-white'
+                : !canLocalUserPresent
+                  ? 'w-11 sm:w-auto sm:min-w-[58px] sm:px-2.5 bg-[#ef4444]/80 text-white ring-2 ring-amber-400/80'
                   : presentMenuOpen
-                    ? 'bg-[#2563eb] text-white'
-                    : 'bg-white/10 text-white hover:bg-white/20'
+                    ? 'w-11 sm:w-auto sm:min-w-[58px] sm:px-2.5 bg-[#2563eb] text-white'
+                    : 'w-11 sm:w-auto sm:min-w-[58px] sm:px-2.5 bg-white/10 text-white hover:bg-white/20'
             }`}
           >
             {screenShareStarting ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 className="h-[18px] w-[18px] animate-spin" />
             ) : !canLocalUserPresent ? (
-              <MonitorOff className="h-4 w-4" />
+              <MonitorOff className="h-[18px] w-[18px]" />
             ) : screenStream ? (
-              <>
-                <MonitorOff className="h-4 w-4 shrink-0" />
-                <span className="text-xs font-semibold whitespace-nowrap">Stop</span>
-              </>
+              <MonitorOff className="h-[18px] w-[18px]" />
             ) : (
-              <MonitorUp className="h-4 w-4" />
+              <MonitorUp className="h-[18px] w-[18px]" />
             )}
+            <span className={screenStream ? 'text-[10px] font-semibold leading-none' : 'hidden sm:block text-[10px] font-medium leading-none'}>
+              {screenStream ? 'Stop' : 'Present'}
+            </span>
             {!canLocalUserPresent && (
               <span
                 className="absolute -top-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-amber-400 text-slate-950 shadow"
@@ -6368,15 +6424,64 @@ export function ActiveMeetingScreen({
             )}
           </button>
 
+          {/* Secondary Desktop Controls (also available in More Options on mobile) */}
+          <button
+            type="button"
+            onClick={() => {
+              setEffectsOpen((v) => !v);
+              setMoreOpen(false);
+              setReactionsOpen(false);
+              setLeaveMenuOpen(false);
+              setPresentMenuOpen(false);
+            }}
+            aria-label="Visual Effects"
+            title={
+              cameraEnabled && isVisualEffectsActive(visualEffects)
+                ? `Visual Effects (${getActiveEffectLabel(visualEffects)})`
+                : 'Visual Effects & Virtual Backgrounds'
+            }
+            className={`hidden lg:flex relative h-12 min-w-[54px] px-2.5 shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl transition-colors cursor-pointer ${
+              effectsOpen || (cameraEnabled && isVisualEffectsActive(visualEffects))
+                ? 'bg-[#2563eb] text-white hover:bg-blue-600'
+                : 'bg-white/10 text-white hover:bg-white/20'
+            }`}
+          >
+            <Wand2 className="h-[18px] w-[18px]" />
+            <span className="text-[10px] font-medium leading-none">Effects</span>
+            {cameraEnabled && isVisualEffectsActive(visualEffects) && !effectsOpen && (
+              <span
+                className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-emerald-300 ring-2 ring-[#2563eb]"
+                aria-hidden="true"
+              />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCaptionsEnabled((v) => !v)}
+            title="Toggle Live Captions"
+            aria-label={captionsEnabled ? 'Disable live captions' : 'Enable live captions'}
+            aria-pressed={captionsEnabled}
+            className={`hidden md:flex h-12 min-w-[58px] px-2.5 shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl transition-colors cursor-pointer ${
+              captionsEnabled ? 'bg-[#2563eb] text-white' : 'bg-white/10 text-white hover:bg-white/20'
+            }`}
+          >
+            <Subtitles className="h-[18px] w-[18px]" />
+            <span className="text-[10px] font-medium leading-none">Captions</span>
+          </button>
+
           <button
             type="button"
             onClick={toggleHandRaise}
             title={handRaised ? 'Lower hand' : 'Raise hand'}
-            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
+            aria-label={handRaised ? 'Lower hand' : 'Raise hand'}
+            aria-pressed={handRaised}
+            className={`hidden md:flex h-12 min-w-[52px] px-2.5 shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl transition-colors cursor-pointer ${
               handRaised ? 'bg-[#2563eb] text-white' : 'bg-white/10 text-white hover:bg-white/20'
             }`}
           >
-            <Hand className="h-4 w-4" />
+            <Hand className="h-[18px] w-[18px]" />
+            <span className="text-[10px] font-medium leading-none">Hand</span>
           </button>
 
           <button
@@ -6389,47 +6494,31 @@ export function ActiveMeetingScreen({
               setPresentMenuOpen(false);
             }}
             title="Send Reaction"
-            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
+            aria-label="Send reaction"
+            className={`hidden lg:flex h-12 min-w-[52px] px-2.5 shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl transition-colors cursor-pointer ${
               reactionsOpen ? 'bg-[#2563eb] text-white' : 'bg-white/10 text-white hover:bg-white/20'
             }`}
           >
-            <Smile className="h-4 w-4" />
+            <Smile className="h-[18px] w-[18px]" />
+            <span className="text-[10px] font-medium leading-none">React</span>
           </button>
 
-          <div className="h-6 w-px bg-white/15 mx-0.5 shrink-0" />
+          <div className="hidden sm:block h-7 w-px bg-white/15 mx-0.5 shrink-0" />
 
-          <button
-            type="button"
-            onClick={() => {
-              setSidebarTab((t) => (t === 'chat' ? null : 'chat'));
-              setUnreadChat(0);
-            }}
-            title="Meeting Chat"
-            className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
-              sidebarTab === 'chat'
-                ? 'bg-[#2563eb] text-white'
-                : 'bg-white/10 text-white hover:bg-white/20'
-            }`}
-          >
-            <MessageSquare className="h-4 w-4" />
-            {unreadChat > 0 && (
-              <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#2563eb] px-1 text-[10px] font-bold text-white tabular-nums">
-                {unreadChat}
-              </span>
-            )}
-          </button>
-
+          {/* 4. Participants */}
           <button
             type="button"
             onClick={() => setSidebarTab((t) => (t === 'participants' ? null : 'participants'))}
             title={`Participants (${allMembers.length})`}
-            className={`relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
+            aria-label={`Participants (${allMembers.length})`}
+            className={`relative flex h-11 w-11 sm:h-12 sm:w-auto sm:min-w-[54px] sm:px-2.5 shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl sm:rounded-2xl transition-colors cursor-pointer ${
               sidebarTab === 'participants'
                 ? 'bg-[#2563eb] text-white'
                 : 'bg-white/10 text-white hover:bg-white/20'
             }`}
           >
-            <Users className="h-4 w-4" />
+            <Users className="h-[18px] w-[18px]" />
+            <span className="hidden sm:block text-[10px] font-medium leading-none">People</span>
             {isHostOrCoHost && allWaitingRequests.length > 0 ? (
               <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold text-white tabular-nums">
                 {allWaitingRequests.length}
@@ -6441,32 +6530,63 @@ export function ActiveMeetingScreen({
             )}
           </button>
 
+          {/* 5. Chat */}
+          <button
+            type="button"
+            onClick={() => {
+              setSidebarTab((t) => (t === 'chat' ? null : 'chat'));
+              setUnreadChat(0);
+            }}
+            title="Meeting Chat"
+            aria-label={unreadChat > 0 ? `Meeting chat (${unreadChat} unread)` : 'Meeting chat'}
+            className={`relative flex h-11 w-11 sm:h-12 sm:w-auto sm:min-w-[52px] sm:px-2.5 shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl sm:rounded-2xl transition-colors cursor-pointer ${
+              sidebarTab === 'chat'
+                ? 'bg-[#2563eb] text-white'
+                : 'bg-white/10 text-white hover:bg-white/20'
+            }`}
+          >
+            <MessageSquare className="h-[18px] w-[18px]" />
+            <span className="hidden sm:block text-[10px] font-medium leading-none">Chat</span>
+            {unreadChat > 0 && (
+              <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#2563eb] px-1 text-[10px] font-bold text-white tabular-nums">
+                {unreadChat}
+              </span>
+            )}
+          </button>
+
+          {/* AI & Activities (Desktop) */}
           <button
             type="button"
             onClick={() => setSidebarTab((t) => (t === 'activities' ? null : 'activities'))}
             title="Activities & AI Co-Pilot"
-            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
+            aria-label="Activities and AI Co-Pilot"
+            className={`hidden md:flex h-12 min-w-[52px] px-2.5 shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl transition-colors cursor-pointer ${
               sidebarTab === 'activities'
                 ? 'bg-[#7c3aed] text-white'
                 : 'bg-white/10 text-white hover:bg-white/20'
             }`}
           >
-            <Sparkles className="h-4 w-4" />
+            <Sparkles className="h-[18px] w-[18px]" />
+            <span className="text-[10px] font-medium leading-none">AI</span>
           </button>
 
+          {/* Meeting Info (Wide Desktop) */}
           <button
             type="button"
             onClick={() => setSidebarTab((t) => (t === 'info' ? null : 'info'))}
             title="Meeting Info & Security"
-            className={`hidden sm:flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
+            aria-label="Meeting info and security"
+            className={`hidden xl:flex h-12 min-w-[52px] px-2.5 shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl transition-colors cursor-pointer ${
               sidebarTab === 'info'
                 ? 'bg-[#2563eb] text-white'
                 : 'bg-white/10 text-white hover:bg-white/20'
             }`}
           >
-            <Info className="h-4 w-4" />
+            <Info className="h-[18px] w-[18px]" />
+            <span className="text-[10px] font-medium leading-none">Info</span>
           </button>
 
+          {/* 6. More Options */}
           <button
             type="button"
             onClick={() => {
@@ -6477,13 +6597,23 @@ export function ActiveMeetingScreen({
               setPresentMenuOpen(false);
             }}
             title="More Options"
-            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full transition-colors cursor-pointer ${
+            aria-label="More options"
+            aria-expanded={moreOpen}
+            className={`relative flex h-11 w-11 sm:h-12 sm:w-auto sm:min-w-[52px] sm:px-2.5 shrink-0 flex-col items-center justify-center gap-0.5 rounded-xl sm:rounded-2xl transition-colors cursor-pointer ${
               moreOpen ? 'bg-[#2563eb] text-white' : 'bg-white/10 text-white hover:bg-white/20'
             }`}
           >
-            <MoreHorizontal className="h-4 w-4" />
+            <MoreHorizontal className="h-[18px] w-[18px]" />
+            <span className="hidden sm:block text-[10px] font-medium leading-none">More</span>
+            {(captionsEnabled || handRaised || localRecordingState !== 'idle' || activeRecordingEgressId) && !moreOpen && (
+              <span
+                className="md:hidden absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-emerald-400"
+                aria-hidden="true"
+              />
+            )}
           </button>
 
+          {/* 7. Leave Meeting */}
           <button
             type="button"
             onClick={() => {
@@ -6497,11 +6627,12 @@ export function ActiveMeetingScreen({
                 void finishAndExit(false);
               }
             }}
-            title="Leave Call"
-            className="ml-1 flex h-11 sm:h-12 px-4 sm:px-5 shrink-0 items-center justify-center gap-2 rounded-full bg-[#ef4444] text-white font-semibold text-xs hover:bg-rose-600 transition-colors cursor-pointer"
+            title="Leave Meeting"
+            aria-label="Leave meeting"
+            className="ml-0.5 sm:ml-1 flex h-11 sm:h-12 px-3.5 sm:px-4 shrink-0 items-center justify-center gap-1.5 rounded-xl sm:rounded-full bg-[#ef4444] text-white font-semibold text-xs hover:bg-rose-600 transition-colors cursor-pointer"
           >
-            <PhoneOff className="h-4 w-4" />
-            <span className="hidden sm:inline">Leave</span>
+            <PhoneOff className="h-4 w-4 shrink-0" />
+            <span className="hidden min-[420px]:inline">Leave</span>
           </button>
         </div>
       </div>

@@ -956,10 +956,14 @@ const DEFAULT_AI_PREFS: AiPreferences = {
 };
 
 export function SettingsScreen({
+  initialSection,
+  initialSectionSeq,
   onSignedOut,
   onQuickJoinCode,
   onNavigate,
 }: {
+  initialSection?: SettingsSectionId;
+  initialSectionSeq?: number;
   onSignedOut?: () => void;
   onQuickJoinCode?: (code: string) => void;
   onNavigate?: (screen: AppScreen) => void;
@@ -978,6 +982,8 @@ export function SettingsScreen({
     notifications,
     refreshNotifications,
     markAllNotificationsRead,
+    markNotificationRead,
+    deleteNotification,
     refreshProfile,
     applyProfileUpdate,
     requestPasswordReset,
@@ -985,7 +991,15 @@ export function SettingsScreen({
     logout,
     pushToast,
   } = useApp();
-  const [activeSection, setActiveSection] = useState<SettingsSectionId>('profile');
+  const [activeSection, setActiveSection] = useState<SettingsSectionId>(
+    initialSection || 'profile'
+  );
+
+  useEffect(() => {
+    if (initialSection) {
+      setActiveSection(initialSection);
+    }
+  }, [initialSection, initialSectionSeq]);
   const [signingOut, setSigningOut] = useState(false);
   const [resendingVerification, setResendingVerification] = useState(false);
   const [copiedPersonalLink, setCopiedPersonalLink] = useState(false);
@@ -2432,16 +2446,42 @@ export function SettingsScreen({
                                 {n.message}
                               </p>
                             </div>
-                            {inviteCode && onQuickJoinCode && (
+                            <div className="flex flex-wrap items-center gap-2 shrink-0">
+                              {inviteCode && onQuickJoinCode && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (!n.isRead) void markNotificationRead(n.id);
+                                    onQuickJoinCode(inviteCode);
+                                  }}
+                                  className="min-h-[34px] inline-flex items-center gap-1.5 rounded-lg bg-[#2563eb] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                                >
+                                  <LogIn className="h-3.5 w-3.5" />
+                                  {t('header.joinMeetingCode', { code: inviteCode })}
+                                </button>
+                              )}
+                              {!n.isRead && (
+                                <button
+                                  type="button"
+                                  onClick={() => void markNotificationRead(n.id)}
+                                  title="Mark as read"
+                                  aria-label={`Mark "${n.title}" as read`}
+                                  className="min-h-[34px] inline-flex items-center gap-1 rounded-lg border border-[#0f2350]/12 dark:border-white/12 px-2.5 py-1 text-xs font-medium text-[#2563eb] dark:text-[#93c5fd] hover:bg-blue-50 dark:hover:bg-[#2563eb]/15 transition-colors cursor-pointer"
+                                >
+                                  <Check className="h-3.5 w-3.5" />
+                                  Read
+                                </button>
+                              )}
                               <button
                                 type="button"
-                                onClick={() => onQuickJoinCode(inviteCode)}
-                                className="inline-flex items-center gap-1.5 rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                                onClick={() => void deleteNotification(n.id)}
+                                title="Dismiss notification"
+                                aria-label={`Dismiss "${n.title}"`}
+                                className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 transition-colors cursor-pointer"
                               >
-                                <LogIn className="h-3.5 w-3.5" />
-                                {t('header.joinMeetingCode', { code: inviteCode })}
+                                <Trash2 className="h-3.5 w-3.5" />
                               </button>
-                            )}
+                            </div>
                           </div>
                         );
                       })

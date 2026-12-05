@@ -543,7 +543,7 @@ export class MeetingSessionRecorder {
         this.drawLabelBadge(x + 12, y + cellH - 38, src.label);
       });
     } else {
-      this.drawTilePlaceholder(pad, stageY, stageW, stageH, snap.meetingTitle || 'Meet-Up');
+      this.drawTilePlaceholder(pad, stageY, stageW, stageH, snap.meetingTitle || 'MeetUp');
     }
 
     // Subtle top recording bar metadata
@@ -566,6 +566,6 @@ export class MeetingSessionRecorder {
     ctx.fillStyle = '#94a3b8';
     ctx.font = '500 13px monospace';
     ctx.textAlign = 'right';
-    ctx.fillText(`Meet-Up  ·  ${snap.meetingCode}`, CANVAS_W - 20, headerH / 2);
+    ctx.fillText(`MeetUp  ·  ${snap.meetingCode}`, CANVAS_W - 20, headerH / 2);
   }
 }

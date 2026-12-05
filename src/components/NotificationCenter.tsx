@@ -5,11 +5,14 @@ import {
   Bell,
   BellOff,
   CalendarClock,
+  Check,
   CheckCheck,
   Film,
+  History,
   LogIn,
   RefreshCw,
   ShieldAlert,
+  Trash2,
   Video,
   X,
 } from 'lucide-react';
@@ -25,6 +28,9 @@ interface NotificationCenterProps {
   error: string | null;
   onRefresh: () => Promise<void>;
   onMarkAllRead: () => Promise<void>;
+  onMarkRead?: (id: number) => Promise<void>;
+  onDeleteNotification?: (id: number) => Promise<void>;
+  onOpenHistory?: () => void;
   onNavigate: (screen: AppScreen) => void;
   onQuickJoinCode?: (code: string) => void;
   t: (key: TranslationKey, vars?: Record<string, string | number>) => string;
@@ -57,7 +63,6 @@ function formatRelativeTime(isoDate: string): string {
 function getNotificationMeta(type: string): {
   icon: React.ComponentType<{ className?: string }>;
   iconContainerClass: string;
-  important: boolean;
   targetScreen: AppScreen;
 } {
   const normalized = (type || '').toLowerCase();
@@ -66,7 +71,6 @@ function getNotificationMeta(type: string): {
       icon: Video,
       iconContainerClass:
         'bg-blue-50 text-[#2563eb] dark:bg-[#2563eb]/20 dark:text-[#93c5fd]',
-      important: true,
       targetScreen: 'schedule',
     };
   }
@@ -74,8 +78,7 @@ function getNotificationMeta(type: string): {
     return {
       icon: CalendarClock,
       iconContainerClass:
-        'bg-amber-50 text-amber-600 dark:bg-amber-500/20 dark:text-amber-300',
-      important: true,
+        'bg-amber-50 text-amber-700 dark:bg-amber-500/20 dark:text-amber-300',
       targetScreen: 'schedule',
     };
   }
@@ -84,7 +87,6 @@ function getNotificationMeta(type: string): {
       icon: Film,
       iconContainerClass:
         'bg-cyan-50 text-[#0891b2] dark:bg-cyan-500/20 dark:text-cyan-300',
-      important: false,
       targetScreen: 'recordings',
     };
   }
@@ -93,7 +95,6 @@ function getNotificationMeta(type: string): {
       icon: ShieldAlert,
       iconContainerClass:
         'bg-rose-50 text-rose-600 dark:bg-rose-500/20 dark:text-rose-300',
-      important: true,
       targetScreen: 'settings',
     };
   }
@@ -101,7 +102,6 @@ function getNotificationMeta(type: string): {
     icon: Bell,
     iconContainerClass:
       'bg-slate-100 text-slate-600 dark:bg-white/10 dark:text-slate-300',
-    important: false,
     targetScreen: 'dashboard',
   };
 }
@@ -115,6 +115,9 @@ export function NotificationCenter({
   error,
   onRefresh,
   onMarkAllRead,
+  onMarkRead,
+  onDeleteNotification,
+  onOpenHistory,
   onNavigate,
   onQuickJoinCode,
   t,
@@ -123,10 +126,10 @@ export function NotificationCenter({
   const [markingAll, setMarkingAll] = useState(false);
   const [position, setPosition] = useState<PanelPosition>({
     mode: 'floating',
-    top: 72,
+    top: 68,
     left: 12,
     width: 360,
-    maxHeight: 480,
+    maxHeight: 460,
   });
 
   const unreadCount = notifications.filter((n) => !n.isRead).length;
@@ -138,10 +141,10 @@ export function NotificationCenter({
     const rect = anchorRef.current?.getBoundingClientRect();
 
     if (vw < 768) {
-      const margin = 12;
-      const top = rect ? Math.max(68, Math.min(Math.round(rect.bottom + 12), 88)) : 70;
+      const margin = 10;
+      const top = rect ? Math.max(60, Math.min(Math.round(rect.bottom + 8), 78)) : 64;
       const width = Math.max(240, vw - margin * 2);
-      const maxHeight = Math.max(240, Math.min(540, vh - top - 16));
+      const maxHeight = Math.max(220, Math.min(480, vh - top - 16));
       setPosition({
         mode: 'mobile',
         top,
@@ -153,14 +156,14 @@ export function NotificationCenter({
     }
 
     const margin = 12;
-    const preferredWidth = vw < 1024 ? 380 : 408;
+    const preferredWidth = vw < 1024 ? 368 : 396;
     const width = Math.min(preferredWidth, vw - margin * 2);
     const anchorRight = rect ? rect.right : vw - margin;
-    const anchorBottom = rect ? rect.bottom : 64;
+    const anchorBottom = rect ? rect.bottom : 60;
     const desiredLeft = anchorRight - width;
     const left = Math.round(Math.max(margin, Math.min(desiredLeft, vw - width - margin)));
-    const top = Math.round(Math.max(68, Math.min(anchorBottom + 12, vh - 220)));
-    const maxHeight = Math.max(240, Math.min(520, vh - top - 16));
+    const top = Math.round(Math.max(62, Math.min(anchorBottom + 10, vh - 220)));
+    const maxHeight = Math.max(240, Math.min(480, vh - top - 16));
 
     setPosition({
       mode: 'floating',
@@ -241,18 +244,16 @@ export function NotificationCenter({
 
   return createPortal(
     <>
-      {/* Backdrop: subtle dim scrim on mobile, transparent click-outside trap on tablet/desktop */}
       <div
         aria-hidden="true"
         onClick={onClose}
         className={
           isMobile
-            ? 'fixed inset-0 z-[80] bg-[#090d16]/55 backdrop-blur-[2px] transition-opacity'
+            ? 'fixed inset-0 z-[80] bg-[#090d16]/50 backdrop-blur-[2px] transition-opacity'
             : 'fixed inset-0 z-[80] bg-transparent'
         }
       />
 
-      {/* Responsive Portal Panel */}
       <div
         ref={panelRef}
         tabIndex={-1}
@@ -265,7 +266,7 @@ export function NotificationCenter({
           width: `${position.width}px`,
           maxHeight: `${position.maxHeight}px`,
         }}
-        className="fixed z-[90] flex flex-col rounded-2xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] text-[#0f2350] dark:text-[#dae2fd] shadow-2xl shadow-slate-900/18 dark:shadow-black/60 overflow-hidden outline-none animate-overlay-enter"
+        className="fixed z-[90] flex flex-col rounded-2xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] text-[#0f2350] dark:text-[#dae2fd] shadow-xl shadow-slate-900/15 dark:shadow-black/55 overflow-hidden outline-none animate-overlay-enter"
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-[#0f2350]/8 dark:border-white/8 shrink-0">
@@ -287,10 +288,11 @@ export function NotificationCenter({
                 disabled={markingAll}
                 onClick={() => void handleMarkAll()}
                 title={t('header.markAllRead')}
+                aria-label={t('header.markAllRead')}
                 className="inline-flex items-center gap-1 min-h-[36px] rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[#2563eb] dark:text-[#93c5fd] hover:bg-blue-50 dark:hover:bg-[#2563eb]/15 transition-colors disabled:opacity-50 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]"
               >
                 <CheckCheck className="h-3.5 w-3.5 shrink-0" />
-                <span className="hidden min-[380px]:inline">{t('header.markAllRead')}</span>
+                <span className="hidden min-[380px]:inline">Mark all read</span>
               </button>
             )}
 
@@ -333,7 +335,7 @@ export function NotificationCenter({
             </div>
           ) : error && notifications.length === 0 ? (
             <div className="px-5 py-7 text-center space-y-3">
-              <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400">
+              <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-rose-50 dark:bg-rose-500/15 text-rose-600 dark:text-rose-400">
                 <AlertCircle className="h-5 w-5" />
               </div>
               <div className="space-y-1">
@@ -347,7 +349,7 @@ export function NotificationCenter({
               <button
                 type="button"
                 onClick={() => void onRefresh()}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#2563eb] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#2563eb] px-4 py-2 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors cursor-pointer"
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 Try again
@@ -355,14 +357,14 @@ export function NotificationCenter({
             </div>
           ) : notifications.length === 0 ? (
             <div className="px-5 py-8 text-center">
-              <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-full bg-[#edf2f9] dark:bg-white/8 text-[#2563eb] dark:text-[#93c5fd]">
+              <div className="mx-auto mb-3 flex h-10 w-10 items-center justify-center rounded-full bg-[#edf2f9] dark:bg-white/8 text-[#2563eb] dark:text-[#93c5fd]">
                 <BellOff className="h-5 w-5" />
               </div>
               <p className="text-sm font-semibold text-[#0f2350] dark:text-white">
-                You&apos;re all caught up!
+                You&apos;re all caught up
               </p>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                You don&apos;t have any new notifications.
+                Meeting invitations, reminders, and updates will appear here.
               </p>
             </div>
           ) : (
@@ -393,73 +395,100 @@ export function NotificationCenter({
                 return (
                   <div
                     key={n.id}
-                    className={`px-4 py-3.5 transition-colors hover:bg-[#f4f7fc] dark:hover:bg-white/[0.04] ${
-                      n.isRead
-                        ? 'bg-transparent'
-                        : 'bg-blue-50/55 dark:bg-[#2563eb]/[0.11]'
+                    className={`px-4 py-3 transition-colors hover:bg-[#f4f7fc] dark:hover:bg-white/[0.04] ${
+                      n.isRead ? 'bg-transparent' : 'bg-blue-50/50 dark:bg-[#2563eb]/[0.1]'
                     }`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        if (inviteCode && onQuickJoinCode) {
-                          onQuickJoinCode(inviteCode);
-                        } else {
-                          onNavigate(meta.targetScreen);
-                        }
-                      }}
-                      className="w-full flex items-start gap-3 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] rounded-lg"
-                    >
-                      <div
-                        className={`mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${meta.iconContainerClass}`}
+                    <div className="flex items-start gap-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!n.isRead && onMarkRead) {
+                            void onMarkRead(n.id);
+                          }
+                          onClose();
+                          if (inviteCode && onQuickJoinCode) {
+                            onQuickJoinCode(inviteCode);
+                          } else {
+                            onNavigate(meta.targetScreen);
+                          }
+                        }}
+                        className="flex-1 min-w-0 flex items-start gap-3 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] rounded-lg"
                       >
-                        <Icon className="h-4 w-4" />
-                      </div>
+                        <div
+                          className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${meta.iconContainerClass}`}
+                        >
+                          <Icon className="h-4 w-4" aria-hidden="true" />
+                        </div>
 
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0 flex items-center gap-1.5">
-                            {!n.isRead && (
-                              <span
-                                aria-label="Unread"
-                                className="h-2 w-2 rounded-full bg-[#2563eb] dark:bg-[#60a5fa] shrink-0"
-                              />
-                            )}
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-start justify-between gap-2">
                             <p
-                              className={`text-xs sm:text-[13px] leading-snug truncate ${
+                              className={`text-xs sm:text-[13px] leading-snug break-words ${
                                 n.isRead
                                   ? 'font-medium text-slate-700 dark:text-slate-200'
                                   : 'font-semibold text-[#0f2350] dark:text-white'
                               }`}
                             >
+                              {!n.isRead && (
+                                <span className="sr-only">Unread: </span>
+                              )}
                               {n.title}
                             </p>
+                            <time
+                              dateTime={n.createdAt}
+                              title={fullDate}
+                              className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap shrink-0"
+                            >
+                              {relTime}
+                            </time>
                           </div>
-                          <time
-                            dateTime={n.createdAt}
-                            title={fullDate}
-                            className="text-[11px] text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap shrink-0"
-                          >
-                            {relTime}
-                          </time>
-                        </div>
 
-                        <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed break-words">
-                          {n.message}
-                        </p>
+                          <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed break-words">
+                            {n.message}
+                          </p>
+                        </div>
+                      </button>
+
+                      {/* Quick Per-Item Actions */}
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        {!n.isRead && onMarkRead && (
+                          <button
+                            type="button"
+                            onClick={() => void onMarkRead(n.id)}
+                            title="Mark as read"
+                            aria-label={`Mark "${n.title}" as read`}
+                            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-[#2563eb] dark:hover:text-[#93c5fd] hover:bg-blue-50 dark:hover:bg-[#2563eb]/15 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]"
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {onDeleteNotification && (
+                          <button
+                            type="button"
+                            onClick={() => void onDeleteNotification(n.id)}
+                            title="Dismiss notification"
+                            aria-label={`Dismiss "${n.title}"`}
+                            className="flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/15 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
                       </div>
-                    </button>
+                    </div>
 
                     {inviteCode && onQuickJoinCode && (
-                      <div className="mt-2.5 pl-12">
+                      <div className="mt-2.5 pl-11">
                         <button
                           type="button"
                           onClick={() => {
+                            if (!n.isRead && onMarkRead) {
+                              void onMarkRead(n.id);
+                            }
                             onClose();
                             onQuickJoinCode(inviteCode);
                           }}
-                          className="inline-flex items-center gap-1.5 min-h-[36px] rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-1.5 min-h-[34px] rounded-lg bg-[#2563eb] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors cursor-pointer"
                         >
                           <LogIn className="h-3.5 w-3.5 shrink-0" />
                           <span>{t('header.joinMeetingCode', { code: inviteCode })}</span>
@@ -471,6 +500,25 @@ export function NotificationCenter({
               })}
             </>
           )}
+        </div>
+
+        {/* Footer: Notification History & Preferences shortcut */}
+        <div className="border-t border-[#0f2350]/8 dark:border-white/8 px-3 py-2 bg-slate-50/70 dark:bg-[#0e162a]/80 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              onClose();
+              if (onOpenHistory) {
+                onOpenHistory();
+              } else {
+                onNavigate('settings');
+              }
+            }}
+            className="w-full min-h-[36px] inline-flex items-center justify-center gap-1.5 rounded-lg text-xs font-semibold text-[#2563eb] dark:text-[#93c5fd] hover:bg-blue-50 dark:hover:bg-[#2563eb]/15 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]"
+          >
+            <History className="h-3.5 w-3.5" />
+            Notification history &amp; preferences
+          </button>
         </div>
       </div>
     </>,

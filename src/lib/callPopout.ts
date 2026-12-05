@@ -401,8 +401,8 @@ export class CallPipManager {
     try {
       if (typeof MediaMetadata !== 'undefined') {
         ms.metadata = new MediaMetadata({
-          title: this.snapshot.meetingTitle || 'Meet-Up Call',
-          artist: `Meet-Up · ${this.snapshot.participantCount} in call`,
+          title: this.snapshot.meetingTitle || 'MeetUp Call',
+          artist: `MeetUp · ${this.snapshot.participantCount} in call`,
           album: this.snapshot.activeLabel || 'Live Meeting',
         });
       }
@@ -866,7 +866,7 @@ export class CallPipManager {
     if (!win || win.closed) return;
     const doc = win.document;
 
-    doc.title = `Meet-Up · ${this.snapshot.meetingTitle}`;
+    doc.title = `MeetUp · ${this.snapshot.meetingTitle}`;
 
     const isPresenting = Boolean(this.snapshot.isPresenting);
     const hasLiveStream = Boolean(this.getStreamVideoSignature(this.snapshot.activeStream));
@@ -959,7 +959,7 @@ export class CallPipManager {
           this.activeMode = 'document';
 
           const doc = pipWin.document;
-          doc.title = `Meet-Up · ${this.snapshot.meetingTitle}`;
+          doc.title = `MeetUp · ${this.snapshot.meetingTitle}`;
           doc.body.style.margin = '0';
           doc.body.style.background = '#090d16';
           doc.body.style.color = '#ffffff';

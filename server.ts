@@ -32,7 +32,9 @@ import {
   listUserNotifications,
   listUserRecentMeetings,
   listUserRecordings,
+  deleteNotification,
   markAllNotificationsRead,
+  markNotificationRead,
   markParticipantLeftByRoomName,
   recordParticipantJoin,
   recordParticipantLeave,
@@ -2648,6 +2650,34 @@ async function bootstrap() {
       res.json({ ok: true });
     } catch (error: unknown) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to update notifications' });
+    }
+  });
+
+  app.post('/api/notifications/:id/read', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: 'Invalid notification ID' });
+        return;
+      }
+      await markNotificationRead(req.user!.uid, id);
+      res.json({ ok: true });
+    } catch (error: unknown) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to mark notification as read' });
+    }
+  });
+
+  app.delete('/api/notifications/:id', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const id = Number(req.params.id);
+      if (!Number.isInteger(id) || id <= 0) {
+        res.status(400).json({ error: 'Invalid notification ID' });
+        return;
+      }
+      await deleteNotification(req.user!.uid, id);
+      res.json({ ok: true });
+    } catch (error: unknown) {
+      res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to delete notification' });
     }
   });
 

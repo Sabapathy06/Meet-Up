@@ -7,6 +7,7 @@ export type AppScreen =
   | 'privacy'
   | 'terms'
   | 'feedback'
+  | 'whats-new'
   | 'feature-requests'
   | 'roadmap'
   | 'release-notes'

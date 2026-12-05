@@ -2,7 +2,7 @@ import type { AppScreen } from '../types/connectmeet';
 
 export const CANONICAL_ORIGIN = 'https://meet-up.ai.studio';
 export const SITE_NAME = 'MeetUp';
-export const SITE_ALT_NAME = 'Meet-Up';
+export const SITE_ALT_NAME = 'MeetUp';
 export const OG_IMAGE_URL = `${CANONICAL_ORIGIN}/meetup-icon.png`;
 
 export type PublicPageScreen =
@@ -14,6 +14,7 @@ export type PublicPageScreen =
   | 'privacy'
   | 'terms'
   | 'feedback'
+  | 'whats-new'
   | 'feature-requests'
   | 'roadmap'
   | 'release-notes';
@@ -315,12 +316,32 @@ export const PUBLIC_ROUTES: Record<PublicPageScreen, PublicRouteMeta> = {
     sitemapPriority: '0.7',
     sitemapChangefreq: 'weekly',
   },
+  'whats-new': {
+    screen: 'whats-new',
+    path: '/whats-new',
+    canonicalUrl: `${CANONICAL_ORIGIN}/whats-new`,
+    title: "What's New – Release Notes, Roadmap & Feature Requests | MeetUp",
+    description:
+      'Explore MeetUp release notes, upcoming product roadmap milestones, and community feature requests in one unified hub.',
+    breadcrumbName: "What's New",
+    h1: "What's New in MeetUp",
+    noscriptSummary:
+      'Follow MeetUp product updates, release notes, upcoming roadmap milestones, and community feature requests.',
+    noscriptBullets: [
+      'Browse versioned release notes and recent platform improvements',
+      'Track upcoming milestones on the transparent Product Roadmap',
+      'Suggest and vote on community feature requests',
+    ],
+    sitemapPriority: '0.8',
+    sitemapChangefreq: 'weekly',
+  },
 };
 
 export const PUBLIC_ROUTE_LIST: PublicRouteMeta[] = [
   PUBLIC_ROUTES.landing,
   PUBLIC_ROUTES.features,
   PUBLIC_ROUTES.about,
+  PUBLIC_ROUTES['whats-new'],
   PUBLIC_ROUTES.roadmap,
   PUBLIC_ROUTES['feature-requests'],
   PUBLIC_ROUTES['release-notes'],

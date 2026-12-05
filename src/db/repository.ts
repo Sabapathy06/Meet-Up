@@ -87,7 +87,7 @@ export async function getOrCreateProfile(
   avatarUrl?: string | null
 ) {
   try {
-    const safeName = (fullName && fullName.trim()) || email.split('@')[0] || 'Meet-Up User';
+    const safeName = (fullName && fullName.trim()) || email.split('@')[0] || 'MeetUp User';
     const personalCode = generateMeetingCode();
 
     const [profile] = await db
@@ -507,7 +507,7 @@ export async function getMeetingByCode(code: string) {
       const ownerName =
         (personalOwner.displayName && personalOwner.displayName.trim()) ||
         personalOwner.fullName ||
-        'Meet-Up Host';
+        'MeetUp Host';
       const createdPersonal = await createMeeting({
         hostId: personalOwner.id,
         title: `${ownerName}'s Personal Room`,
@@ -1354,7 +1354,7 @@ export async function syncPendingInvitationsToNotifications(
         continue;
       }
       seenNewCodes.add(codeLower);
-      const sender = inv.senderName?.trim() || 'A Meet-Up host';
+      const sender = inv.senderName?.trim() || 'A MeetUp host';
       await db.insert(notifications).values({
         userId,
         title: `Meeting invite: ${inv.meetingTitle}`,
@@ -1390,5 +1390,32 @@ export async function markAllNotificationsRead(userId: string) {
   } catch (error) {
     console.error('Database query failed (markAllNotificationsRead):', error);
     throw new Error('Failed to update notifications.', { cause: error });
+  }
+}
+
+export async function markNotificationRead(userId: string, notificationId: number) {
+  try {
+    const [updated] = await db
+      .update(notifications)
+      .set({ isRead: true })
+      .where(and(eq(notifications.id, notificationId), eq(notifications.userId, userId)))
+      .returning();
+    return updated ?? null;
+  } catch (error) {
+    console.error('Database query failed (markNotificationRead):', error);
+    throw new Error('Failed to mark notification as read.', { cause: error });
+  }
+}
+
+export async function deleteNotification(userId: string, notificationId: number) {
+  try {
+    const deleted = await db
+      .delete(notifications)
+      .where(and(eq(notifications.id, notificationId), eq(notifications.userId, userId)))
+      .returning({ id: notifications.id });
+    return deleted.length > 0;
+  } catch (error) {
+    console.error('Database query failed (deleteNotification):', error);
+    throw new Error('Failed to delete notification.', { cause: error });
   }
 }

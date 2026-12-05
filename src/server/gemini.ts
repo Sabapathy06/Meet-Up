@@ -62,10 +62,10 @@ export async function generateMeetingSummary(input: {
 
   const response = await ai.models.generateContent({
     model: 'gemini-4-hydrogen',
-    contents: `Analyze this Meet-Up session context and produce a concise, accurate, executive meeting intelligence report strictly grounded in the provided notes, captions, and chat.\n\n${combinedContext}`,
+    contents: `Analyze this MeetUp session context and produce a concise, accurate, executive meeting intelligence report strictly grounded in the provided notes, captions, and chat.\n\n${combinedContext}`,
     config: {
       systemInstruction:
-        'You are Meet-Up AI Meeting Assistant. Extract factual summaries, key points, decisions, and concrete action items only from the supplied context without inventing details.',
+        'You are MeetUp AI Meeting Assistant. Extract factual summaries, key points, decisions, and concrete action items only from the supplied context without inventing details.',
       responseMimeType: 'application/json',
       responseSchema: {
         type: Type.OBJECT,
@@ -227,11 +227,11 @@ export type AssistantSpeedMode = 'balanced' | 'fast';
 
 const ASSISTANT_SYSTEM_INSTRUCTIONS: Record<AssistantRolePreset, string> = {
   meeting_coach:
-    'You are Meet-Up AI Assistant, a helpful, concise video-conferencing and team collaboration partner. Help users prepare for meetings, draft follow-up emails, organize talking points, and collaborate effectively. Keep responses structured, practical, and easy to scan.',
+    'You are MeetUp AI Assistant, a helpful, concise video-conferencing and team collaboration partner. Help users prepare for meetings, draft follow-up emails, organize talking points, and collaborate effectively. Keep responses structured, practical, and easy to scan.',
   agenda_planner:
-    'You are Meet-Up Agenda & Notes Planner. Your role is to turn rough topics into crisp, time-boxed meeting agendas, clear decision checklists, and owner-assigned action items. Prefer bullet points and clear time allocations.',
+    'You are MeetUp Agenda & Notes Planner. Your role is to turn rough topics into crisp, time-boxed meeting agendas, clear decision checklists, and owner-assigned action items. Prefer bullet points and clear time allocations.',
   tech_support:
-    'You are Meet-Up Quick Helper. Give fast, direct, friendly answers about running smooth video calls, sharing browser tabs with audio, managing participants, scheduling recurring meetings, and fixing mic or camera hiccups.',
+    'You are MeetUp Quick Helper. Give fast, direct, friendly answers about running smooth video calls, sharing browser tabs with audio, managing participants, scheduling recurring meetings, and fixing mic or camera hiccups.',
 };
 
 export async function sendAssistantChatMessage(input: {
@@ -317,7 +317,7 @@ export function attachGeminiLiveBridge(httpServer: HttpServer) {
   wss.on('connection', async (clientWs: WebSocket, req) => {
     const url = new URL(req.url || '/', 'http://localhost');
     const token = url.searchParams.get('token');
-    const meetingTitle = (url.searchParams.get('title') || 'Meet-Up Session').slice(0, 120);
+    const meetingTitle = (url.searchParams.get('title') || 'MeetUp Session').slice(0, 120);
     const voice = url.searchParams.get('voice') || 'Zephyr';
 
     if (!token) {
@@ -369,7 +369,7 @@ export function attachGeminiLiveBridge(httpServer: HttpServer) {
           },
           inputAudioTranscription: {},
           outputAudioTranscription: {},
-          systemInstruction: `You are Meet-Up Live Voice Co-Pilot assisting participants during the meeting "${meetingTitle}". Keep spoken replies concise, direct, and helpful (under 3 sentences unless asked for detail). Help brainstorm ideas, clarify action items, and answer questions clearly.`,
+          systemInstruction: `You are MeetUp Live Voice Co-Pilot assisting participants during the meeting "${meetingTitle}". Keep spoken replies concise, direct, and helpful (under 3 sentences unless asked for detail). Help brainstorm ideas, clarify action items, and answer questions clearly.`,
         },
         callbacks: {
           onopen: () => {

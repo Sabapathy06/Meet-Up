@@ -13,11 +13,17 @@ interface PublicPageLayoutProps {
   children: React.ReactNode;
 }
 
-const PRIMARY_NAV_ITEMS: Array<{ screen: PublicPageScreen; label: string }> = [
+const PRIMARY_NAV_ITEMS: Array<{
+  screen: PublicPageScreen;
+  label: string;
+  matchScreens?: PublicPageScreen[];
+}> = [
   { screen: 'features', label: 'Features' },
-  { screen: 'roadmap', label: 'Roadmap' },
-  { screen: 'feature-requests', label: 'Ideas' },
-  { screen: 'release-notes', label: 'Releases' },
+  {
+    screen: 'whats-new',
+    label: "What's New",
+    matchScreens: ['whats-new', 'roadmap', 'feature-requests', 'release-notes'],
+  },
   { screen: 'feedback', label: 'Feedback' },
   { screen: 'about', label: 'About' },
 ];
@@ -89,17 +95,19 @@ export function PublicPageLayout({
 
           <nav
             aria-label="Primary navigation"
-            className="hidden lg:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300"
+            className="hidden lg:flex items-center gap-7 text-sm font-medium text-slate-600 dark:text-slate-300"
           >
             {PRIMARY_NAV_ITEMS.map((item) => {
-              const isActive = activeScreen === item.screen;
+              const isActive = item.matchScreens
+                ? item.matchScreens.includes(activeScreen)
+                : activeScreen === item.screen;
               return (
                 <PublicLink
                   key={item.screen}
                   screen={item.screen}
                   onNavigate={onNavigate}
                   ariaCurrent={isActive ? 'page' : undefined}
-                  className={`transition-colors whitespace-nowrap shrink-0 ${
+                  className={`transition-colors whitespace-nowrap shrink-0 hover:underline underline-offset-4 ${
                     isActive
                       ? 'text-[#2563eb] dark:text-[#93c5fd] font-semibold'
                       : 'hover:text-[#0f2350] dark:hover:text-white'
@@ -112,7 +120,7 @@ export function PublicPageLayout({
             <button
               type="button"
               onClick={() => onNavigate(isAuthenticated ? 'dashboard' : 'login')}
-              className="hover:text-[#0f2350] dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="hover:text-[#0f2350] dark:hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {isAuthenticated ? 'Dashboard' : 'Sign in'}
             </button>
@@ -156,22 +164,24 @@ export function PublicPageLayout({
             aria-label="Mobile navigation"
             className="lg:hidden border-t border-[#0f2350]/8 dark:border-white/8 bg-white/95 dark:bg-[#0b1326]/98 px-4 sm:px-6 py-4"
           >
-            <div className="flex flex-col gap-2.5 text-sm font-medium">
+            <div className="flex flex-col gap-1 text-sm font-medium">
               <PublicLink
                 screen="landing"
                 onNavigate={onNavigate}
                 onAfterClick={() => setMobileMenuOpen(false)}
                 ariaCurrent={activeScreen === 'landing' ? 'page' : undefined}
-                className={`py-1.5 ${
+                className={`min-h-[44px] flex items-center rounded-lg px-2 ${
                   activeScreen === 'landing'
-                    ? 'text-[#2563eb] dark:text-[#93c5fd] font-semibold'
-                    : 'text-slate-700 dark:text-slate-200'
+                    ? 'text-[#2563eb] dark:text-[#93c5fd] font-semibold bg-blue-50/70 dark:bg-[#2563eb]/15'
+                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5'
                 }`}
               >
                 Home
               </PublicLink>
               {PRIMARY_NAV_ITEMS.map((item) => {
-                const isActive = activeScreen === item.screen;
+                const isActive = item.matchScreens
+                  ? item.matchScreens.includes(activeScreen)
+                  : activeScreen === item.screen;
                 return (
                   <PublicLink
                     key={item.screen}
@@ -179,10 +189,10 @@ export function PublicPageLayout({
                     onNavigate={onNavigate}
                     onAfterClick={() => setMobileMenuOpen(false)}
                     ariaCurrent={isActive ? 'page' : undefined}
-                    className={`py-1.5 ${
+                    className={`min-h-[44px] flex items-center rounded-lg px-2 ${
                       isActive
-                        ? 'text-[#2563eb] dark:text-[#93c5fd] font-semibold'
-                        : 'text-slate-700 dark:text-slate-200'
+                        ? 'text-[#2563eb] dark:text-[#93c5fd] font-semibold bg-blue-50/70 dark:bg-[#2563eb]/15'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-white/5'
                     }`}
                   >
                     {item.label}
@@ -336,6 +346,15 @@ export function PublicPageLayout({
                 Product
               </h2>
               <ul className="space-y-2.5 text-sm text-slate-600 dark:text-slate-400">
+                <li>
+                  <PublicLink
+                    screen="whats-new"
+                    onNavigate={onNavigate}
+                    className="hover:text-[#0f2350] dark:hover:text-white transition-colors"
+                  >
+                    What&apos;s New
+                  </PublicLink>
+                </li>
                 <li>
                   <PublicLink
                     screen="roadmap"

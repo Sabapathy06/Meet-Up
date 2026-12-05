@@ -54,7 +54,7 @@ export async function syncUserProfileToFirestore(profile: {
 }): Promise<void> {
   if (!canUseFirestore() || auth.currentUser?.uid !== profile.id) return;
   const ref = doc(db, 'users', profile.id);
-  const safeFullName = (profile.fullName?.trim() || 'Meet-Up User').slice(0, 80);
+  const safeFullName = (profile.fullName?.trim() || 'MeetUp User').slice(0, 80);
   const safeDisplayName = (profile.displayName?.trim() || safeFullName).slice(0, 80);
   const safeAvatarUrl = (profile.avatarUrl?.trim() || '').slice(0, 500);
   const safeDefaultAvatar = (profile.defaultAvatar?.trim() || '').slice(0, 64);
@@ -130,7 +130,7 @@ export async function ensureFirestoreRoom(meeting: MeetingRecord): Promise<void>
 
   const path = `rooms/${roomId}`;
   const ref = doc(db, 'rooms', roomId);
-  const safeTitle = (meeting.title?.trim() || 'Meet-Up Meeting').slice(0, 140);
+  const safeTitle = (meeting.title?.trim() || 'MeetUp Meeting').slice(0, 140);
   const rawCode = meeting.meetingCode?.trim() || roomId;
   const safeMeetingCode = (rawCode.length >= 3 ? rawCode : roomId).slice(0, 32);
 

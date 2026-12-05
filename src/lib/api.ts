@@ -666,6 +666,16 @@ export const api = {
   markNotificationsRead: () =>
     requestJson<{ ok: boolean }>('/api/notifications/read-all', { method: 'POST' }),
 
+  markNotificationRead: (id: number) =>
+    requestJson<{ ok: boolean }>(`/api/notifications/${encodeURIComponent(String(id))}/read`, {
+      method: 'POST',
+    }),
+
+  deleteNotification: (id: number) =>
+    requestJson<{ ok: boolean }>(`/api/notifications/${encodeURIComponent(String(id))}`, {
+      method: 'DELETE',
+    }),
+
   generateAiSummary: (body: {
     meetingId?: string;
     meetingTitle: string;

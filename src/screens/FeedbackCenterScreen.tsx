@@ -5,6 +5,7 @@ import {
   Bug,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Eye,
   Gauge,
@@ -69,7 +70,7 @@ const CATEGORY_OPTIONS: Array<{
   },
   {
     value: 'ui_ux',
-    label: 'UI/UX Improvement',
+    label: 'UI/UX Suggestion',
     hint: 'Layout, clarity, or usability',
     icon: Palette,
   },
@@ -81,7 +82,7 @@ const CATEGORY_OPTIONS: Array<{
   },
   {
     value: 'other',
-    label: 'Other Suggestions',
+    label: 'Other',
     hint: 'Anything else on your mind',
     icon: Sparkles,
   },
@@ -271,6 +272,7 @@ export function FeedbackCenterScreen({
     emailSent: boolean;
   } | null>(null);
   const [copiedRef, setCopiedRef] = useState(false);
+  const [showAdditionalDetails, setShowAdditionalDetails] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // User history state
@@ -297,9 +299,12 @@ export function FeedbackCenterScreen({
   const [deleteTarget, setDeleteTarget] = useState<FeedbackSubmissionRecord | null>(null);
 
   useEffect(() => {
-    if ((category === 'bug_report' || category === 'performance') && !deviceInfo) {
-      setIncludeDeviceInfo(true);
-      setDeviceInfo(detectDeviceSummary());
+    if (category === 'bug_report' || category === 'performance') {
+      setShowAdditionalDetails(true);
+      if (!deviceInfo) {
+        setIncludeDeviceInfo(true);
+        setDeviceInfo(detectDeviceSummary());
+      }
     }
   }, [category, deviceInfo]);
 
@@ -520,38 +525,24 @@ export function FeedbackCenterScreen({
 
   const content = (
     <div className={embeddedInWorkspace ? 'space-y-6' : 'mx-auto max-w-6xl px-4 sm:px-6 pt-10 pb-16'}>
-      {/* Header Banner */}
+      {/* Clean Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div className="max-w-2xl">
-          <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[#2563eb] dark:text-[#93c5fd] mb-2">
-            <MessageSquarePlus className="h-4 w-4" />
-            MeetUp Feedback Center
-          </div>
-          <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-[#0f2350] dark:text-white">
-            Help Shape MeetUp
+          <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#0f2350] dark:text-white">
+            Feedback &amp; Support
           </h1>
-          <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 mt-1.5 leading-relaxed">
-            Report bugs, suggest workflow improvements, or share feedback on online meetings. Every
-            submission receives a reference ID and is tracked directly by the MeetUp team.
+          <p className="text-sm text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+            Share feedback, report a bug, or suggest an improvement. Every submission receives a tracking ID.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => onNavigate('feature-requests')}
-            className="rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] px-3.5 py-2 text-xs font-semibold text-[#0f2350] dark:text-slate-200 hover:bg-[#edf2f9] dark:hover:bg-[#1e2942] transition-colors cursor-pointer"
-          >
-            Vote on Feature Requests
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigate('roadmap')}
-            className="rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] px-3.5 py-2 text-xs font-semibold text-[#0f2350] dark:text-slate-200 hover:bg-[#edf2f9] dark:hover:bg-[#1e2942] transition-colors cursor-pointer"
-          >
-            Product Roadmap
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => onNavigate('whats-new')}
+          className="min-h-[38px] inline-flex items-center justify-center rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] px-3.5 py-2 text-xs font-semibold text-[#0f2350] dark:text-slate-200 hover:bg-[#edf2f9] dark:hover:bg-[#1e2942] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          What&apos;s New &amp; Roadmap
+        </button>
       </div>
 
       {/* Navigation Tabs */}
@@ -688,12 +679,12 @@ export function FeedbackCenterScreen({
               </div>
             ) : (
               <form onSubmit={handleSubmit} className="space-y-6" noValidate>
-                {/* Category Grid */}
+                {/* Category Selector */}
                 <div>
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2.5">
-                    1. Select Category <span className="text-rose-500">*</span>
+                  <label className="block text-xs font-semibold text-[#0f2350] dark:text-slate-200 mb-2">
+                    Category <span className="text-rose-500">*</span>
                   </label>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2.5">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                     {CATEGORY_OPTIONS.map((opt) => {
                       const Icon = opt.icon;
                       const selected = category === opt.value;
@@ -702,29 +693,21 @@ export function FeedbackCenterScreen({
                           key={opt.value}
                           type="button"
                           onClick={() => setCategory(opt.value)}
-                          className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition-all cursor-pointer ${
+                          className={`min-h-[44px] flex items-center gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb] ${
                             selected
-                              ? 'border-[#2563eb] bg-blue-50/80 dark:bg-[#2563eb]/20 ring-1 ring-[#2563eb]/30'
-                              : 'border-[#0f2350]/10 dark:border-white/10 bg-white dark:bg-[#0d1527] hover:border-[#2563eb]/40'
+                              ? 'border-[#2563eb] bg-blue-50/80 dark:bg-[#2563eb]/20 text-[#1d4ed8] dark:text-white'
+                              : 'border-[#0f2350]/10 dark:border-white/10 bg-white dark:bg-[#0d1527] text-slate-700 dark:text-slate-200 hover:border-[#2563eb]/40'
                           }`}
                         >
-                          <div
-                            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-                              selected
-                                ? 'bg-[#2563eb] text-white'
-                                : 'bg-slate-100 dark:bg-white/8 text-slate-600 dark:text-slate-300'
+                          <Icon
+                            className={`h-4 w-4 shrink-0 ${
+                              selected ? 'text-[#2563eb] dark:text-[#93c5fd]' : 'text-slate-400'
                             }`}
-                          >
-                            <Icon className="h-4 w-4" />
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-[#0f2350] dark:text-white leading-tight">
-                              {opt.label}
-                            </p>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
-                              {opt.hint}
-                            </p>
-                          </div>
+                            aria-hidden="true"
+                          />
+                          <span className="text-xs font-semibold leading-tight truncate">
+                            {opt.label}
+                          </span>
                         </button>
                       );
                     })}
@@ -738,7 +721,7 @@ export function FeedbackCenterScreen({
                       htmlFor="feedback-title"
                       className="text-xs font-semibold text-[#0f2350] dark:text-slate-200"
                     >
-                      Feedback Title <span className="text-rose-500">*</span>
+                      Title <span className="text-rose-500">*</span>
                     </label>
                     <span className="text-[11px] text-slate-400 tabular-nums">{title.length}/140</span>
                   </div>
@@ -749,8 +732,8 @@ export function FeedbackCenterScreen({
                     maxLength={140}
                     value={title}
                     onChange={(e) => setTitle(e.target.value)}
-                    placeholder="Summarize your feedback, issue, or suggestion in one line"
-                    className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#0d1527] px-3.5 py-2.5 text-sm text-[#0f2350] dark:text-white placeholder:text-slate-400 focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/25"
+                    placeholder="Short summary of your feedback or issue"
+                    className="min-h-[44px] w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#0d1527] px-3.5 py-2.5 text-sm text-[#0f2350] dark:text-white placeholder:text-slate-400 focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/25"
                   />
                 </div>
 
@@ -761,7 +744,7 @@ export function FeedbackCenterScreen({
                       htmlFor="feedback-description"
                       className="text-xs font-semibold text-[#0f2350] dark:text-slate-200"
                     >
-                      Detailed Description <span className="text-rose-500">*</span>
+                      Description <span className="text-rose-500">*</span>
                     </label>
                     <span className="text-[11px] text-slate-400 tabular-nums">
                       {description.length}/4000
@@ -770,177 +753,198 @@ export function FeedbackCenterScreen({
                   <textarea
                     id="feedback-description"
                     required
-                    rows={5}
+                    rows={4}
                     maxLength={4000}
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     placeholder={
                       category === 'bug_report'
-                        ? 'Describe what happened, what you expected, and the steps to reproduce the issue...'
-                        : 'Share context, workflow details, or specific ideas that would make MeetUp better...'
+                        ? 'What happened, what did you expect, and how can we reproduce it?'
+                        : 'Share details or ideas that would make MeetUp better...'
                     }
                     className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#0d1527] px-3.5 py-2.5 text-sm text-[#0f2350] dark:text-white placeholder:text-slate-400 focus:border-[#2563eb] focus:outline-none focus:ring-2 focus:ring-[#2563eb]/25"
                   />
                 </div>
 
-                {/* Optional Rating + Screenshot */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-                  <div className="rounded-xl border border-[#0f2350]/10 dark:border-white/10 bg-slate-50/70 dark:bg-[#0b1326]/70 p-4">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="text-xs font-semibold text-[#0f2350] dark:text-slate-200">
-                        Experience Rating (Optional)
-                      </span>
-                      {rating && (
-                        <button
-                          type="button"
-                          onClick={() => setRating(null)}
-                          className="text-[11px] text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 cursor-pointer"
-                        >
-                          Clear
-                        </button>
-                      )}
-                    </div>
-                    <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Optional rating">
-                      {[1, 2, 3, 4, 5].map((star) => {
-                        const active = (hoverRating ?? rating ?? 0) >= star;
-                        return (
-                          <button
-                            key={star}
-                            type="button"
-                            onMouseEnter={() => setHoverRating(star)}
-                            onMouseLeave={() => setHoverRating(null)}
-                            onClick={() => setRating(star)}
-                            aria-label={`Rate ${star} out of 5 stars`}
-                            className="p-1 rounded-lg hover:scale-110 transition-transform cursor-pointer"
-                          >
-                            <Star
-                              className={`h-6 w-6 ${
-                                active
-                                  ? 'fill-amber-400 text-amber-400'
-                                  : 'text-slate-300 dark:text-slate-600'
-                              }`}
-                            />
-                          </button>
-                        );
-                      })}
-                      {rating && (
-                        <span className="ml-2 text-xs font-semibold text-amber-600 dark:text-amber-300">
-                          {rating}/5
+                {/* Expandable Additional Details (Optional) */}
+                <div className="border-t border-[#0f2350]/8 dark:border-white/8 pt-4">
+                  <button
+                    type="button"
+                    aria-expanded={showAdditionalDetails}
+                    onClick={() => setShowAdditionalDetails((v) => !v)}
+                    className="w-full min-h-[40px] flex items-center justify-between gap-2 rounded-xl px-2 py-1.5 text-left text-xs font-semibold text-[#0f2350] dark:text-slate-200 hover:bg-slate-100/70 dark:hover:bg-white/5 transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563eb]"
+                  >
+                    <span>
+                      Additional details (optional)
+                      {(rating || screenshotPreview || includeDeviceInfo || isAnonymous) && (
+                        <span className="ml-2 font-normal text-[#2563eb] dark:text-[#93c5fd]">
+                          · Added
                         </span>
                       )}
-                    </div>
-                  </div>
-
-                  {/* Screenshot Upload */}
-                  <div className="rounded-xl border border-[#0f2350]/10 dark:border-white/10 bg-slate-50/70 dark:bg-[#0b1326]/70 p-4">
-                    <span className="block text-xs font-semibold text-[#0f2350] dark:text-slate-200 mb-2">
-                      Screenshot / Image (Optional)
                     </span>
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/png,image/jpeg,image/webp"
-                      onChange={handleFileChange}
-                      className="hidden"
+                    <ChevronDown
+                      className={`h-4 w-4 text-slate-400 transition-transform ${
+                        showAdditionalDetails ? 'rotate-180' : ''
+                      }`}
                     />
-                    {screenshotPreview ? (
-                      <div className="flex items-center gap-3">
-                        <img
-                          src={screenshotPreview}
-                          alt="Uploaded screenshot preview"
-                          className="h-12 w-12 rounded-lg object-cover border border-[#0f2350]/12 dark:border-white/12 shrink-0"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p className="text-xs font-medium text-[#0f2350] dark:text-white truncate">
-                            {screenshotName || 'Screenshot attached'}
-                          </p>
-                          <p className="text-[11px] text-emerald-600 dark:text-emerald-400">
-                            Uploaded &amp; verified
-                          </p>
+                  </button>
+
+                  {showAdditionalDetails && (
+                    <div className="mt-4 space-y-4">
+                      {/* Optional Rating + Screenshot */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                              Rating
+                            </span>
+                            {rating && (
+                              <button
+                                type="button"
+                                onClick={() => setRating(null)}
+                                className="text-[11px] text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 cursor-pointer"
+                              >
+                                Clear
+                              </button>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-1" role="radiogroup" aria-label="Optional rating">
+                            {[1, 2, 3, 4, 5].map((star) => {
+                              const active = (hoverRating ?? rating ?? 0) >= star;
+                              return (
+                                <button
+                                  key={star}
+                                  type="button"
+                                  onMouseEnter={() => setHoverRating(star)}
+                                  onMouseLeave={() => setHoverRating(null)}
+                                  onClick={() => setRating(star)}
+                                  aria-label={`Rate ${star} out of 5 stars`}
+                                  className="h-9 w-9 flex items-center justify-center rounded-lg hover:bg-slate-100 dark:hover:bg-white/6 transition-colors cursor-pointer"
+                                >
+                                  <Star
+                                    className={`h-5 w-5 ${
+                                      active
+                                        ? 'fill-amber-400 text-amber-400'
+                                        : 'text-slate-300 dark:text-slate-600'
+                                    }`}
+                                  />
+                                </button>
+                              );
+                            })}
+                            {rating && (
+                              <span className="ml-1.5 text-xs font-semibold text-amber-600 dark:text-amber-300 tabular-nums">
+                                {rating}/5
+                              </span>
+                            )}
+                          </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={clearScreenshot}
-                          aria-label="Remove screenshot"
-                          className="p-1.5 rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/15 cursor-pointer"
-                        >
-                          <X className="h-4 w-4" />
-                        </button>
+
+                        {/* Screenshot Upload */}
+                        <div className="space-y-2">
+                          <span className="block text-xs font-medium text-slate-600 dark:text-slate-300">
+                            Screenshot (PNG, JPG, WebP · max 3 MB)
+                          </span>
+                          <input
+                            ref={fileInputRef}
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            onChange={handleFileChange}
+                            className="hidden"
+                          />
+                          {screenshotPreview ? (
+                            <div className="flex items-center gap-3 rounded-xl border border-[#0f2350]/10 dark:border-white/10 p-2">
+                              <img
+                                src={screenshotPreview}
+                                alt="Uploaded screenshot preview"
+                                className="h-10 w-10 rounded-lg object-cover shrink-0"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-medium text-[#0f2350] dark:text-white truncate">
+                                  {screenshotName || 'Screenshot attached'}
+                                </p>
+                                <p className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                                  Attached
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={clearScreenshot}
+                                aria-label="Remove screenshot"
+                                className="h-8 w-8 flex items-center justify-center rounded-lg text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/15 cursor-pointer"
+                              >
+                                <X className="h-4 w-4" />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={uploadingShot}
+                              onClick={() => fileInputRef.current?.click()}
+                              className="min-h-[40px] w-full inline-flex items-center justify-center gap-2 rounded-xl border border-dashed border-[#0f2350]/20 dark:border-white/20 bg-white dark:bg-[#0d1527] px-3 py-2 text-xs font-semibold text-[#0f2350] dark:text-slate-200 hover:border-[#2563eb] transition-colors disabled:opacity-60 cursor-pointer"
+                            >
+                              {uploadingShot ? (
+                                <>
+                                  <Loader2 className="h-4 w-4 animate-spin text-[#2563eb]" />
+                                  Uploading...
+                                </>
+                              ) : (
+                                <>
+                                  <ImagePlus className="h-4 w-4 text-[#2563eb] dark:text-[#93c5fd]" />
+                                  Attach image
+                                </>
+                              )}
+                            </button>
+                          )}
+                        </div>
                       </div>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={uploadingShot}
-                        onClick={() => fileInputRef.current?.click()}
-                        className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-dashed border-[#0f2350]/20 dark:border-white/20 bg-white dark:bg-[#131b2e] px-3 py-2.5 text-xs font-semibold text-[#0f2350] dark:text-slate-200 hover:border-[#2563eb] transition-colors disabled:opacity-60 cursor-pointer"
-                      >
-                        {uploadingShot ? (
-                          <>
-                            <Loader2 className="h-4 w-4 animate-spin text-[#2563eb]" />
-                            Uploading image...
-                          </>
-                        ) : (
-                          <>
-                            <ImagePlus className="h-4 w-4 text-[#2563eb] dark:text-[#93c5fd]" />
-                            Attach PNG, JPG, or WebP (max 3 MB)
-                          </>
+
+                      {/* Device Info & Anonymous Options */}
+                      <div className="space-y-3 pt-1">
+                        <label className="flex items-start gap-2.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={includeDeviceInfo}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setIncludeDeviceInfo(checked);
+                              if (checked && !deviceInfo) {
+                                setDeviceInfo(detectDeviceSummary());
+                              }
+                            }}
+                            className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#2563eb] focus:ring-[#2563eb]"
+                          />
+                          <span className="text-xs text-slate-700 dark:text-slate-300">
+                            Include browser &amp; device info (helps diagnose bugs)
+                          </span>
+                        </label>
+
+                        {includeDeviceInfo && (
+                          <input
+                            type="text"
+                            maxLength={320}
+                            value={deviceInfo}
+                            onChange={(e) => setDeviceInfo(e.target.value)}
+                            placeholder="Browser, OS, and viewport size"
+                            className="min-h-[38px] w-full rounded-lg border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#0d1527] px-3 py-2 text-xs text-[#0f2350] dark:text-slate-200 font-mono focus:border-[#2563eb] focus:outline-none"
+                          />
                         )}
-                      </button>
-                    )}
-                  </div>
-                </div>
 
-                {/* Device Info & Privacy Options */}
-                <div className="space-y-3 rounded-xl border border-[#0f2350]/10 dark:border-white/10 bg-slate-50/60 dark:bg-[#0b1326]/60 p-4">
-                  <label className="flex items-start gap-2.5 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={includeDeviceInfo}
-                      onChange={(e) => {
-                        const checked = e.target.checked;
-                        setIncludeDeviceInfo(checked);
-                        if (checked && !deviceInfo) {
-                          setDeviceInfo(detectDeviceSummary());
-                        }
-                      }}
-                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#2563eb] focus:ring-[#2563eb]"
-                    />
-                    <span className="text-xs text-slate-700 dark:text-slate-300">
-                      <strong className="font-semibold text-[#0f2350] dark:text-white">
-                        Include browser &amp; device info
-                      </strong>{' '}
-                      (optional — helpful for diagnosing bug reports and performance issues)
-                    </span>
-                  </label>
-
-                  {includeDeviceInfo && (
-                    <input
-                      type="text"
-                      maxLength={320}
-                      value={deviceInfo}
-                      onChange={(e) => setDeviceInfo(e.target.value)}
-                      placeholder="Browser, OS, and viewport size"
-                      className="w-full rounded-lg border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#0d1527] px-3 py-2 text-xs text-[#0f2350] dark:text-slate-200 font-mono focus:border-[#2563eb] focus:outline-none"
-                    />
+                        <label className="flex items-start gap-2.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={!isAuthenticated ? true : isAnonymous}
+                            disabled={!isAuthenticated}
+                            onChange={(e) => setIsAnonymous(e.target.checked)}
+                            className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#2563eb] focus:ring-[#2563eb] disabled:opacity-60"
+                          />
+                          <span className="text-xs text-slate-700 dark:text-slate-300">
+                            Submit anonymously{' '}
+                            {!isAuthenticated && '(required while signed out)'}
+                          </span>
+                        </label>
+                      </div>
+                    </div>
                   )}
-
-                  <label className="flex items-start gap-2.5 cursor-pointer pt-1">
-                    <input
-                      type="checkbox"
-                      checked={!isAuthenticated ? true : isAnonymous}
-                      disabled={!isAuthenticated}
-                      onChange={(e) => setIsAnonymous(e.target.checked)}
-                      className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#2563eb] focus:ring-[#2563eb] disabled:opacity-60"
-                    />
-                    <span className="text-xs text-slate-700 dark:text-slate-300">
-                      <strong className="font-semibold text-[#0f2350] dark:text-white">
-                        Submit anonymously
-                      </strong>{' '}
-                      {isAuthenticated
-                        ? '(your name and email will not be stored or attached to this report)'
-                        : '(you are browsing signed out, so this submission will be recorded anonymously)'}
-                    </span>
-                  </label>
                 </div>
 
                 {formError && (
