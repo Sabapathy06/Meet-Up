@@ -91,6 +91,7 @@ export interface RemoteScreenAudioEntry {
 export interface LiveKitRemoteParticipant {
   userId: string;
   displayName: string;
+  isFounder?: boolean;
   isMuted: boolean;
   cameraEnabled: boolean;
   isScreenSharing: boolean;
@@ -1546,6 +1547,16 @@ export async function connectLiveKitRoom(opts: {
   let lastScreenAudioSig = '';
   let lastRemoteParticipantsSig = '';
 
+  const parseParticipantIsFounder = (rawMetadata?: string | null): boolean => {
+    if (!rawMetadata || typeof rawMetadata !== 'string') return false;
+    try {
+      const parsed = JSON.parse(rawMetadata) as { isFounder?: unknown };
+      return parsed?.isFounder === true;
+    } catch {
+      return false;
+    }
+  };
+
   const emitRemoteParticipants = () => {
     if (!opts.onRemoteParticipantsChange) return;
     const members: LiveKitRemoteParticipant[] = [];
@@ -1562,6 +1573,7 @@ export async function connectLiveKitRoom(opts: {
       members.push({
         userId: participant.identity,
         displayName: (participant.name || '').trim() || 'Participant',
+        isFounder: parseParticipantIsFounder(participant.metadata),
         isMuted: !participant.isMicrophoneEnabled,
         cameraEnabled: cameraActuallyLive,
         isScreenSharing: participant.isScreenShareEnabled,
@@ -1573,7 +1585,7 @@ export async function connectLiveKitRoom(opts: {
     const sig = members
       .map(
         (m) =>
-          `${m.userId}:${m.displayName}:${m.isMuted ? 1 : 0}:${m.cameraEnabled ? 1 : 0}:${m.isScreenSharing ? 1 : 0}:${m.connectionQuality || ''}`
+          `${m.userId}:${m.displayName}:${m.isFounder ? 1 : 0}:${m.isMuted ? 1 : 0}:${m.cameraEnabled ? 1 : 0}:${m.isScreenSharing ? 1 : 0}:${m.connectionQuality || ''}`
       )
       .sort()
       .join('|');

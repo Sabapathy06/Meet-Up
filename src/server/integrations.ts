@@ -73,12 +73,23 @@ export function getIntegrationsStatus() {
   };
 }
 
+export function parseLiveKitFounderMetadata(raw?: string | null): boolean {
+  if (!raw || typeof raw !== 'string') return false;
+  try {
+    const parsed = JSON.parse(raw) as { isFounder?: unknown };
+    return parsed?.isFounder === true;
+  } catch {
+    return false;
+  }
+}
+
 // LiveKit token minting
 export async function mintLiveKitToken(input: {
   roomName: string;
   identity: string;
   name: string;
   isHostOrCoHost: boolean;
+  isFounder?: boolean;
   canPublish?: boolean;
 }) {
   const url = process.env.LIVEKIT_URL;
@@ -94,9 +105,11 @@ export async function mintLiveKitToken(input: {
     };
   }
 
+  const verifiedFounder = input.isFounder === true;
   const at = new AccessToken(apiKey, apiSecret, {
     identity: input.identity,
     name: input.name,
+    metadata: JSON.stringify({ isFounder: verifiedFounder }),
     ttl: '4h',
   });
 
@@ -106,6 +119,7 @@ export async function mintLiveKitToken(input: {
     canPublish: input.canPublish ?? true,
     canSubscribe: true,
     canPublishData: true,
+    canUpdateOwnMetadata: false,
     roomAdmin: input.isHostOrCoHost,
   });
 
@@ -181,6 +195,7 @@ export async function muteLiveKitParticipantTrack(
 export interface LiveKitServerParticipantDetail {
   identity: string;
   name: string;
+  isFounder: boolean;
   joinedAt?: number;
 }
 
@@ -200,6 +215,7 @@ export async function listLiveKitParticipantDetails(
       .map((p) => ({
         identity: p.identity,
         name: (p.name || '').trim() || 'Participant',
+        isFounder: parseLiveKitFounderMetadata(p.metadata),
         joinedAt: p.joinedAt ? Number(p.joinedAt) * 1000 : undefined,
       }));
   } catch {

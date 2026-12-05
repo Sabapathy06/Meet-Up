@@ -388,6 +388,7 @@ export function PreJoinLobbyScreen({
         passcode: passcode.trim() || undefined,
         historyId: res.historyId,
         role: res.role,
+        isFounder: Boolean(res.isFounder),
         livekit: res.livekit,
       });
     } catch (err) {

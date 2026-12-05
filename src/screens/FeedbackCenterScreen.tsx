@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { FounderBadge } from '../components/FounderBadge';
 import { PublicPageLayout } from '../components/PublicPageLayout';
 import { useApp } from '../context/AppContext';
 import { api } from '../lib/api';
@@ -38,6 +39,7 @@ import type {
 
 interface FeedbackCenterScreenProps {
   embeddedInWorkspace?: boolean;
+  initialTab?: 'submit' | 'mine' | 'admin';
   onNavigate: (screen: AppScreen) => void;
 }
 
@@ -231,12 +233,23 @@ function AuthenticatedScreenshotPreview({ url }: { url: string }) {
 
 export function FeedbackCenterScreen({
   embeddedInWorkspace = false,
+  initialTab = 'submit',
   onNavigate,
 }: FeedbackCenterScreenProps) {
-  const { firebaseUser, isAdmin, pushToast } = useApp();
+  const { firebaseUser, isAdmin, isFounder, pushToast } = useApp();
   const isAuthenticated = Boolean(firebaseUser);
 
-  const [activeTab, setActiveTab] = useState<'submit' | 'mine' | 'admin'>('submit');
+  const [activeTab, setActiveTab] = useState<'submit' | 'mine' | 'admin'>(() =>
+    initialTab === 'admin' && isAdmin ? 'admin' : initialTab === 'mine' && isAuthenticated ? 'mine' : 'submit'
+  );
+
+  useEffect(() => {
+    if (initialTab === 'admin' && isAdmin) {
+      setActiveTab('admin');
+    } else if (!isAdmin && activeTab === 'admin') {
+      setActiveTab('submit');
+    }
+  }, [initialTab, isAdmin, activeTab]);
 
   // Form state
   const [category, setCategory] = useState<FeedbackCategory>('general');
@@ -1471,30 +1484,33 @@ export function FeedbackCenterScreen({
                       </select>
                     </div>
 
-                    <div>
-                      <label
-                        htmlFor="admin-internal-notes"
-                        className="block text-xs font-semibold text-[#0f2350] dark:text-slate-200 mb-1.5"
-                      >
-                        Internal Admin Notes (Private — never shown to users)
-                      </label>
+                    <div className="rounded-xl border border-amber-400/25 bg-amber-50/40 dark:bg-amber-500/8 p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                        <label
+                          htmlFor="admin-internal-notes"
+                          className="block text-xs font-semibold text-[#0f2350] dark:text-slate-200"
+                        >
+                          Internal Admin Note (Private — Administrators Only)
+                        </label>
+                        {isFounder && <FounderBadge variant="profile" size="xs" label="Private" />}
+                      </div>
                       <textarea
                         id="admin-internal-notes"
                         rows={2}
                         maxLength={3000}
                         value={editInternalNotes}
                         onChange={(e) => setEditInternalNotes(e.target.value)}
-                        placeholder="Add triage notes, root cause observations, or release target..."
+                        placeholder="Add private triage notes, root cause observations, or release target (never visible to users)..."
                         className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#0d1527] px-3.5 py-2 text-xs sm:text-sm text-[#0f2350] dark:text-white"
                       />
                     </div>
 
-                    <div>
+                    <div className="rounded-xl border border-blue-400/25 bg-blue-50/40 dark:bg-[#2563eb]/10 p-3.5">
                       <label
                         htmlFor="admin-public-reply"
                         className="block text-xs font-semibold text-[#0f2350] dark:text-slate-200 mb-1.5"
                       >
-                        Response to User (Optional — visible in user’s My Submissions)
+                        Public Response to Submitter (Visible only to submitter &amp; administrators)
                       </label>
                       <textarea
                         id="admin-public-reply"
@@ -1502,7 +1518,7 @@ export function FeedbackCenterScreen({
                         maxLength={3000}
                         value={editAdminResponse}
                         onChange={(e) => setEditAdminResponse(e.target.value)}
-                        placeholder="Write a helpful status update or resolution message..."
+                        placeholder="Write a helpful status update or resolution message for the user..."
                         className="w-full rounded-xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#0d1527] px-3.5 py-2 text-xs sm:text-sm text-[#0f2350] dark:text-white"
                       />
                     </div>

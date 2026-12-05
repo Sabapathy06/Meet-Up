@@ -9,6 +9,7 @@ import {
   CheckCircle2,
   Clock,
   Copy,
+  Crown,
   Download,
   Edit3,
   Film,
@@ -42,6 +43,7 @@ import {
 import { AdminEmailPanel } from '../components/AdminEmailPanel';
 import { ConnectMeetLogo, formatDuration } from '../components/BrandLogo';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { AdminActiveBadge, FounderBadge } from '../components/FounderBadge';
 import {
   DEFAULT_AVATAR_PRESETS,
   ParticipantAvatar,
@@ -966,6 +968,7 @@ export function SettingsScreen({
     profile,
     settings,
     isAdmin,
+    isFounder,
     firebaseUser,
     theme,
     setTheme,
@@ -1455,6 +1458,21 @@ export function SettingsScreen({
               </div>
             </button>
           )}
+          {(isAdmin || isFounder) && onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('founder-center')}
+              className="min-h-[40px] flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-left transition-colors cursor-pointer shrink-0 lg:w-full text-amber-800 dark:text-amber-200 hover:bg-amber-500/10"
+            >
+              <Crown className="h-4 w-4 shrink-0 text-amber-500 dark:text-amber-400" />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold whitespace-nowrap">Founder Control Center</p>
+                <p className="hidden lg:block text-[11px] truncate text-slate-500 dark:text-slate-400">
+                  Admin hub & platform controls
+                </p>
+              </div>
+            </button>
+          )}
           {onNavigate && (
             <button
               type="button"
@@ -1490,9 +1508,13 @@ export function SettingsScreen({
               <User className="h-5 w-5" />
             </div>
             <div>
-              <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
-                Profile
-              </h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
+                  Profile
+                </h3>
+                {isFounder && <FounderBadge variant="admin" size="xs" label="MeetUp Founder" />}
+                {isAdmin && <AdminActiveBadge />}
+              </div>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Manage how your name, photo, and avatar appear when your camera is off in meetings.
               </p>
@@ -1998,9 +2020,15 @@ export function SettingsScreen({
         {activeSection === 'account' && (
           <section className="rounded-2xl surface-card overflow-hidden">
             <div className="border-b border-slate-200/80 dark:border-white/8 px-6 py-5">
-              <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
-                Account & Security
-              </h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-display text-base font-semibold text-[#0f2350] dark:text-white">
+                  Account & Security
+                </h3>
+                {isFounder && (
+                  <FounderBadge variant="admin" size="xs" label="Founder & Administrator" />
+                )}
+                {isAdmin && <AdminActiveBadge />}
+              </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
                 Review your authentication method, personal meeting room link, and active session.
               </p>

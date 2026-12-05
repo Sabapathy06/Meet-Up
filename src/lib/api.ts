@@ -5,6 +5,7 @@ import type {
   AdminEmailLogsResponse,
   AdminEmailSendResult,
   AdminFeedbackMetrics,
+  AdminOverviewResponse,
   CreatorProfileData,
   FeatureRequestCategory,
   FeatureRequestRecord,
@@ -113,9 +114,12 @@ export const api = {
   getConfigStatus: () => requestJson<IntegrationsStatus>('/api/config/status', {}, false),
 
   getProfile: () =>
-    requestJson<{ profile: UserProfile | null; settings: UserSettings | null; isAdmin?: boolean }>(
-      '/api/profile'
-    ),
+    requestJson<{
+      profile: UserProfile | null;
+      settings: UserSettings | null;
+      isAdmin?: boolean;
+      isFounder?: boolean;
+    }>('/api/profile'),
 
   updateProfile: (body: {
     fullName?: string;
@@ -223,6 +227,7 @@ export const api = {
     requestJson<{
       meeting: MeetingRecord;
       role: 'host' | 'co_host' | 'participant';
+      isFounder?: boolean;
       historyId: number;
       livekit: {
         configured: boolean;
@@ -373,6 +378,7 @@ export const api = {
         avatarUrl?: string | null;
         defaultAvatar?: string | null;
         role: 'host' | 'co_host' | 'participant';
+        isFounder?: boolean;
         isMuted: boolean;
         cameraEnabled: boolean;
         isScreenSharing: boolean;
@@ -693,6 +699,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  getAdminOverview: () => requestJson<AdminOverviewResponse>('/api/admin/overview'),
 
   getAdminEmailStatus: () => requestJson<AdminEmailConfigStatus>('/api/admin/email/status'),
 

@@ -2,7 +2,9 @@ import { Resend } from 'resend';
 
 export const OFFICIAL_SENDER_DISPLAY_NAME = 'MeetUp';
 export const DEFAULT_TESTING_FROM_EMAIL = `${OFFICIAL_SENDER_DISPLAY_NAME} <onboarding@resend.dev>`;
-const DEFAULT_OWNER_ADMIN_EMAIL = 'sabapathysiva2006@gmail.com';
+export const FOUNDER_NAME = 'Sabapathy S S';
+export const FOUNDER_EMAIL = 'sabapathysiva2006@gmail.com';
+const DEFAULT_OWNER_ADMIN_EMAIL = FOUNDER_EMAIL;
 
 const EMAIL_RE =
   /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
@@ -485,6 +487,11 @@ export function getAuthorizedAdminEmails(): string[] {
     .map((e) => e.trim().toLowerCase())
     .filter((e) => isValidEmailAddress(e));
   return Array.from(new Set([DEFAULT_OWNER_ADMIN_EMAIL.toLowerCase(), ...configured]));
+}
+
+export function isFounderEmail(email?: string | null): boolean {
+  if (!email) return false;
+  return email.trim().toLowerCase() === FOUNDER_EMAIL.toLowerCase();
 }
 
 export function isAdminEmail(email?: string | null): boolean {

@@ -83,6 +83,11 @@ const MeetingEndedScreen = lazy(() =>
     default: m.MeetingEndedScreen,
   }))
 );
+const FounderControlCenterScreen = lazy(() =>
+  import('./screens/FounderControlCenterScreen').then((m) => ({
+    default: m.FounderControlCenterScreen,
+  }))
+);
 
 function ScreenLoadingFallback({ fullScreen = false }: { fullScreen?: boolean }) {
   return (
@@ -108,6 +113,7 @@ const PROTECTED_SCREENS = new Set<AppScreen>([
   'history',
   'recordings',
   'settings',
+  'founder-center',
   'meeting-ended',
 ]);
 
@@ -163,7 +169,7 @@ function ToastContainer() {
 }
 
 function ConnectMeetRouter() {
-  const { firebaseUser, authLoading, pushToast, t } = useApp();
+  const { firebaseUser, authLoading, isAdmin, isFounder, pushToast, t } = useApp();
   const [screen, setScreen] = useState<AppScreen>(getInitialScreenFromUrl);
   const [pendingJoinCode, setPendingJoinCode] = useState<string>('');
   const [refreshLeaveNotice, setRefreshLeaveNotice] = useState<{ title?: string } | null>(null);
@@ -238,13 +244,19 @@ function ConnectMeetRouter() {
       setScreen('dashboard');
     } else if (!firebaseUser && PROTECTED_SCREENS.has(screen)) {
       setScreen('login');
+    } else if (firebaseUser && screen === 'founder-center' && !isAdmin && !isFounder) {
+      setScreen('dashboard');
     }
-  }, [firebaseUser, authLoading, pendingJoinCode, refreshLeaveNotice, screen, pushToast]);
+  }, [firebaseUser, authLoading, isAdmin, isFounder, pendingJoinCode, refreshLeaveNotice, screen, pushToast]);
 
   const navigate = useCallback(
     (next: AppScreen) => {
       if (!firebaseUser && PROTECTED_SCREENS.has(next)) {
         setScreen('login');
+        return;
+      }
+      if (next === 'founder-center' && !isAdmin && !isFounder) {
+        setScreen('dashboard');
         return;
       }
       setScreen(next);
@@ -256,7 +268,7 @@ function ConnectMeetRouter() {
         window.scrollTo({ top: 0, behavior: 'auto' });
       }
     },
-    [firebaseUser]
+    [firebaseUser, isAdmin, isFounder]
   );
 
   const handleQuickJoinCode = (code: string) => {
@@ -381,6 +393,7 @@ function ConnectMeetRouter() {
     'feature-requests': 'Feature Requests',
     roadmap: 'Product Roadmap',
     'release-notes': 'Release Notes',
+    'founder-center': 'Founder Control Center',
   };
 
   const handleSignedOut = () => {
@@ -442,6 +455,9 @@ function ConnectMeetRouter() {
             {screen === 'roadmap' && <RoadmapScreen embeddedInWorkspace onNavigate={navigate} />}
             {screen === 'release-notes' && (
               <ReleaseNotesScreen embeddedInWorkspace onNavigate={navigate} />
+            )}
+            {screen === 'founder-center' && (isAdmin || isFounder) && (
+              <FounderControlCenterScreen onNavigate={navigate} />
             )}
           </Suspense>
         </WorkspaceLayout>

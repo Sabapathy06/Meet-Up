@@ -6,17 +6,31 @@ import { and, desc, eq, gte, sql } from 'drizzle-orm';
 import { db } from '../db/index.ts';
 import {
   creatorProfileConfig,
+  emailLogs,
   featureRequests,
   featureRequestVotes,
   feedbackSubmissions,
+  meetings,
   notifications,
+  profiles,
   releaseNotes,
   roadmapItems,
+  scheduledMeetings,
 } from '../db/schema.ts';
 import { getOrCreateProfile, getProfileWithSettings } from '../db/repository.ts';
-import { optionalAuth, requireAdmin, requireAuth, type AuthRequest } from '../middleware/auth.ts';
-import { checkRateLimit } from './integrations.ts';
-import { isAdminEmail } from './email/resend.ts';
+import {
+  isVerifiedAdmin,
+  isVerifiedFounder,
+  optionalAuth,
+  requireAdmin,
+  requireAuth,
+  type AuthRequest,
+} from '../middleware/auth.ts';
+import { checkRateLimit, getIntegrationsStatus } from './integrations.ts';
+import {
+  FOUNDER_NAME,
+  getResendConfigSummary,
+} from './email/resend.ts';
 import {
   sendFeedbackConfirmationEmail,
   sendFeedbackStatusUpdateEmail,
@@ -94,11 +108,11 @@ const SAFE_UPLOAD_FILENAME = /^[a-zA-Z0-9_-]+\.(jpg|png|webp)$/;
 
 const DEFAULT_CREATOR_PROFILE = {
   id: 'primary',
-  fullName: 'Sabapathy S S',
-  designation: 'Creator & Developer of MeetUp',
+  fullName: FOUNDER_NAME,
+  designation: 'Founder & Creator of MeetUp',
   photoUrl: null as string | null,
   shortBio:
-    'Creator and developer behind MeetUp, focused on building fast, accessible browser-based video conferencing and real-time collaboration tools.',
+    'Founder and creator behind MeetUp, focused on building fast, accessible browser-based video conferencing and real-time collaboration tools.',
   technicalInterests: [
     'Real-Time Video & WebRTC',
     'AI-Assisted Collaboration',
@@ -433,7 +447,141 @@ async function ensureProductHubDefaults(): Promise<void> {
   return defaultsSeedPromise;
 }
 
-export function registerProductHubRoutes(app: Express): void {
+export interface ProductHubRouteDeps {
+  getActiveSessionsSummary?: () => {
+    activeParticipantCount: number;
+    activeRoomCount: number;
+  };
+}
+
+export function registerProductHubRoutes(app: Express, deps: ProductHubRouteDeps = {}): void {
+  // -------------------------------------------------------------------------
+  // 0. FOUNDER & ADMINISTRATOR CONTROL CENTER OVERVIEW (STRICTLY requireAdmin)
+  // -------------------------------------------------------------------------
+  app.get('/api/admin/overview', requireAdmin, async (req: AuthRequest, res) => {
+    try {
+      await ensureProductHubDefaults();
+
+      const [
+        [usersRow],
+        [meetingsRow],
+        [activeMeetingsRow],
+        [scheduledRow],
+        [feedbackTotalRow],
+        [feedbackNewRow],
+        [pendingBugsRow],
+        [featureReqRow],
+        [featureVotesRow],
+        [roadmapRow],
+        [releaseNotesRow],
+        [emailsTotalRow],
+        [emailsDeliveredRow],
+        [emailsFailedRow],
+        recentFeedback,
+      ] = await Promise.all([
+        db.select({ count: sql<number>`count(*)::int` }).from(profiles),
+        db.select({ count: sql<number>`count(*)::int` }).from(meetings),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(meetings)
+          .where(eq(meetings.status, 'active')),
+        db.select({ count: sql<number>`count(*)::int` }).from(scheduledMeetings),
+        db.select({ count: sql<number>`count(*)::int` }).from(feedbackSubmissions),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(feedbackSubmissions)
+          .where(eq(feedbackSubmissions.status, 'submitted')),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(feedbackSubmissions)
+          .where(
+            and(
+              eq(feedbackSubmissions.category, 'bug_report'),
+              sql`${feedbackSubmissions.status} NOT IN ('resolved', 'closed')`
+            )
+          ),
+        db.select({ count: sql<number>`count(*)::int` }).from(featureRequests),
+        db.select({ count: sql<number>`count(*)::int` }).from(featureRequestVotes),
+        db.select({ count: sql<number>`count(*)::int` }).from(roadmapItems),
+        db.select({ count: sql<number>`count(*)::int` }).from(releaseNotes),
+        db.select({ count: sql<number>`count(*)::int` }).from(emailLogs),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(emailLogs)
+          .where(sql`${emailLogs.status} IN ('delivered', 'sent', 'accepted')`),
+        db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(emailLogs)
+          .where(sql`${emailLogs.status} IN ('failed', 'bounced', 'complained', 'suppressed')`),
+        db
+          .select({
+            id: feedbackSubmissions.id,
+            referenceId: feedbackSubmissions.referenceId,
+            title: feedbackSubmissions.title,
+            category: feedbackSubmissions.category,
+            status: feedbackSubmissions.status,
+            isImportant: feedbackSubmissions.isImportant,
+            createdAt: feedbackSubmissions.createdAt,
+          })
+          .from(feedbackSubmissions)
+          .orderBy(desc(feedbackSubmissions.createdAt))
+          .limit(5),
+      ]);
+
+      const liveSessions = deps.getActiveSessionsSummary
+        ? deps.getActiveSessionsSummary()
+        : { activeParticipantCount: 0, activeRoomCount: 0 };
+      const integrations = getIntegrationsStatus();
+      const resendSummary = getResendConfigSummary();
+
+      res.json({
+        generatedAt: new Date().toISOString(),
+        viewer: {
+          isFounder: isVerifiedFounder(req.user),
+          isAdmin: isVerifiedAdmin(req.user),
+        },
+        metrics: {
+          totalUsers: Number(usersRow?.count || 0),
+          activeParticipantsNow: liveSessions.activeParticipantCount,
+          activeRoomsNow: liveSessions.activeRoomCount,
+          totalMeetings: Number(meetingsRow?.count || 0),
+          activeMeetingsInDb: Number(activeMeetingsRow?.count || 0),
+          scheduledMeetings: Number(scheduledRow?.count || 0),
+          totalFeedback: Number(feedbackTotalRow?.count || 0),
+          newFeedback: Number(feedbackNewRow?.count || 0),
+          pendingBugReports: Number(pendingBugsRow?.count || 0),
+          totalFeatureRequests: Number(featureReqRow?.count || 0),
+          totalFeatureVotes: Number(featureVotesRow?.count || 0),
+          roadmapItems: Number(roadmapRow?.count || 0),
+          releaseNotes: Number(releaseNotesRow?.count || 0),
+          emailsTotal: Number(emailsTotalRow?.count || 0),
+          emailsDeliveredOrAccepted: Number(emailsDeliveredRow?.count || 0),
+          emailsFailed: Number(emailsFailedRow?.count || 0),
+        },
+        health: {
+          database: 'connected',
+          livekitConfigured: Boolean(integrations.livekit?.configured),
+          geminiConfigured: Boolean(integrations.gemini?.configured),
+          resendConfigured: resendSummary.configured,
+          resendMode: resendSummary.mode,
+          webhookSecretConfigured: resendSummary.webhookSecretConfigured,
+        },
+        recentFeedback: recentFeedback.map((item) => ({
+          id: item.id,
+          referenceId: item.referenceId,
+          title: item.title,
+          category: item.category,
+          status: item.status,
+          isImportant: item.isImportant,
+          createdAt: item.createdAt.toISOString(),
+        })),
+      });
+    } catch (error: unknown) {
+      console.error('[ProductHub] Failed to build admin overview:', error);
+      res.status(500).json({ error: 'Failed to load Founder Control Center overview.' });
+    }
+  });
+
   // -------------------------------------------------------------------------
   // 1. FEEDBACK SCREENSHOT UPLOAD & AUTHORIZED RETRIEVAL
   // -------------------------------------------------------------------------
@@ -500,7 +648,7 @@ export function registerProductHubRoutes(app: Express): void {
         return;
       }
       const screenshotPath = `/api/uploads/feedback/${filename}`;
-      const isAdmin = isAdminEmail(req.user?.email);
+      const isAdmin = isVerifiedAdmin(req.user);
 
       if (!isAdmin) {
         const [owned] = await db

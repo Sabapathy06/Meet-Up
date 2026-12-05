@@ -53,6 +53,7 @@ import {
 import type { Room as LiveKitRoom } from 'livekit-client';
 import { formatDuration } from '../components/BrandLogo';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { FounderBadge } from '../components/FounderBadge';
 import { MeetingActivitiesPanel } from '../components/MeetingActivitiesPanel';
 import { ParticipantAvatar } from '../components/ParticipantAvatar';
 import { VisualEffectsPanel } from '../components/VisualEffectsPanel';
@@ -144,6 +145,7 @@ interface ServerSessionParticipant {
   avatarUrl?: string | null;
   defaultAvatar?: string | null;
   role: 'host' | 'co_host' | 'participant';
+  isFounder?: boolean;
   isMuted: boolean;
   cameraEnabled: boolean;
   isScreenSharing: boolean;
@@ -253,6 +255,7 @@ const StreamVideoTile = React.memo(function StreamVideoTile({
   avatarUrl,
   defaultAvatar,
   role,
+  isFounder,
   isMuted,
   cameraEnabled,
   isPresenting,
@@ -277,6 +280,7 @@ const StreamVideoTile = React.memo(function StreamVideoTile({
   avatarUrl?: string | null;
   defaultAvatar?: string | null;
   role?: string;
+  isFounder?: boolean;
   isMuted: boolean;
   cameraEnabled: boolean;
   isPresenting?: boolean;
@@ -600,7 +604,8 @@ const StreamVideoTile = React.memo(function StreamVideoTile({
           <span className="truncate">
             {isScreenShare ? `${displayName} (Presenting)` : displayName}
           </span>
-          {role === 'host' && <Crown className="h-3 w-3 text-amber-400 shrink-0" />}
+          {isFounder && <FounderBadge variant="meeting" size="xs" />}
+          {role === 'host' && !isFounder && <Crown className="h-3 w-3 text-amber-400 shrink-0" />}
         </div>
       </div>
     </div>
@@ -613,9 +618,10 @@ export function ActiveMeetingScreen({
   onMinimizedChange,
   onMeetingEnded,
 }: ActiveMeetingScreenProps) {
-  const { firebaseUser, profile, settings, pushToast, refreshNotifications } = useApp();
+  const { firebaseUser, profile, settings, isFounder, pushToast, refreshNotifications } = useApp();
   const userId = firebaseUser!.uid;
   const roomId = joinConfig.meeting.roomName;
+  const isVerifiedLocalFounder = Boolean(isFounder || joinConfig.isFounder);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const joinedAtRef = useRef<number>(Date.now());
@@ -3424,6 +3430,7 @@ export function ActiveMeetingScreen({
       avatarUrl: resolvedSelfAvatar,
       defaultAvatar: resolvedSelfDefaultAvatar,
       role: isHost ? 'host' : isCoHost ? 'co_host' : 'participant',
+      isFounder: isVerifiedLocalFounder,
       isMuted: !micEnabled,
       cameraEnabled,
       isScreenSharing: Boolean(screenStream),
@@ -3459,6 +3466,7 @@ export function ActiveMeetingScreen({
         avatarUrl: sp.avatarUrl || undefined,
         defaultAvatar: sp.defaultAvatar || undefined,
         role,
+        isFounder: Boolean(sp.isFounder),
         isMuted: sp.isMuted,
         cameraEnabled: sp.cameraEnabled,
         isScreenSharing: sp.isScreenSharing,
@@ -3495,6 +3503,7 @@ export function ActiveMeetingScreen({
         avatarUrl: existing?.avatarUrl,
         defaultAvatar: existing?.defaultAvatar,
         role,
+        isFounder: Boolean(lk.isFounder || existing?.isFounder),
         isMuted: lk.isMuted,
         cameraEnabled: lk.cameraEnabled,
         isScreenSharing: lk.isScreenSharing,
@@ -3575,6 +3584,8 @@ export function ActiveMeetingScreen({
         avatarUrl: p.avatarUrl || existing?.avatarUrl,
         defaultAvatar: p.defaultAvatar || existing?.defaultAvatar,
         role,
+        // STRICT anti-spoofing: never accept isFounder from client-writable Firestore presence
+        isFounder: Boolean(lk?.isFounder || existing?.isFounder),
         // Prefer LiveKit's real-time track state when the peer is actively connected in LiveKit
         isMuted: lk ? lk.isMuted : p.isMuted,
         cameraEnabled: lk ? lk.cameraEnabled : p.cameraEnabled,
@@ -3708,6 +3719,7 @@ export function ActiveMeetingScreen({
       avatarUrl: selfMember?.avatarUrl || null,
       defaultAvatar: selfMember?.defaultAvatar || null,
       role: isHost ? 'host' : isCoHost ? 'co_host' : 'participant',
+      isFounder: Boolean(selfMember?.isFounder || isVerifiedLocalFounder),
       stream: localStream,
       isMuted: !micEnabled,
       cameraEnabled,
@@ -3729,6 +3741,7 @@ export function ActiveMeetingScreen({
         avatarUrl: p.avatarUrl || null,
         defaultAvatar: p.defaultAvatar || null,
         role: p.role,
+        isFounder: Boolean(p.isFounder),
         stream: remote?.stream || null,
         isMuted: p.isMuted,
         // STRICT: Respect real-time cameraEnabled state (never force true from a stale frozen video track)
@@ -3752,6 +3765,7 @@ export function ActiveMeetingScreen({
     joinConfig.displayName,
     isHost,
     isCoHost,
+    isVerifiedLocalFounder,
     localStream,
     micEnabled,
     cameraEnabled,
@@ -3772,6 +3786,7 @@ export function ActiveMeetingScreen({
         userId,
         isLocal: true,
         displayName: joinConfig.displayName,
+        isFounder: isVerifiedLocalFounder,
         stream: screenStream,
       };
     }
@@ -3783,6 +3798,7 @@ export function ActiveMeetingScreen({
         userId: remoteScreen.userId,
         isLocal: false,
         displayName: peer?.displayName || knownPeersRef.current.get(remoteScreen.userId) || 'Presenter',
+        isFounder: Boolean(peer?.isFounder),
         stream: remoteScreen.stream,
       };
     }
@@ -3797,13 +3813,14 @@ export function ActiveMeetingScreen({
             userId: fallbackPresenter.userId,
             isLocal: false,
             displayName: fallbackPresenter.displayName,
+            isFounder: Boolean(fallbackPresenter.isFounder),
             stream: fallbackStream.stream,
           };
         }
       }
     }
     return null;
-  }, [screenStream, userId, joinConfig.displayName, remoteStreams, allMembers]);
+  }, [screenStream, userId, joinConfig.displayName, isVerifiedLocalFounder, remoteStreams, allMembers]);
 
   const activeRemoteScreenHasAudio = useMemo(() => {
     if (!activeScreenTile || activeScreenTile.isLocal) return false;
@@ -4743,6 +4760,7 @@ export function ActiveMeetingScreen({
                       <span className="font-semibold text-white truncate">
                         {activeScreenTile.displayName} is presenting
                       </span>
+                      {activeScreenTile.isFounder && <FounderBadge variant="meeting" size="xs" />}
                       <span className="text-white/25 hidden sm:inline" aria-hidden="true">
                         ·
                       </span>
@@ -4815,6 +4833,7 @@ export function ActiveMeetingScreen({
                     stream={activeScreenTile.stream}
                     muted
                     displayName={activeScreenTile.displayName}
+                    isFounder={activeScreenTile.isFounder}
                     isMuted={false}
                     cameraEnabled
                     isActiveSpeaker={false}
@@ -4840,6 +4859,7 @@ export function ActiveMeetingScreen({
                         avatarUrl={tile.avatarUrl}
                         defaultAvatar={tile.defaultAvatar}
                         role={tile.role}
+                        isFounder={tile.isFounder}
                         isMuted={tile.isMuted}
                         cameraEnabled={tile.cameraEnabled}
                         isPresenting={tile.isPresenting}
@@ -4870,6 +4890,7 @@ export function ActiveMeetingScreen({
                   avatarUrl={spotlightTile.avatarUrl}
                   defaultAvatar={spotlightTile.defaultAvatar}
                   role={spotlightTile.role}
+                  isFounder={spotlightTile.isFounder}
                   isMuted={spotlightTile.isMuted}
                   cameraEnabled={spotlightTile.cameraEnabled}
                   isPresenting={spotlightTile.isPresenting}
@@ -4898,6 +4919,7 @@ export function ActiveMeetingScreen({
                           avatarUrl={tile.avatarUrl}
                           defaultAvatar={tile.defaultAvatar}
                           role={tile.role}
+                          isFounder={tile.isFounder}
                           isMuted={tile.isMuted}
                           cameraEnabled={tile.cameraEnabled}
                           isPresenting={tile.isPresenting}
@@ -4929,6 +4951,7 @@ export function ActiveMeetingScreen({
                   avatarUrl={tile.avatarUrl}
                   defaultAvatar={tile.defaultAvatar}
                   role={tile.role}
+                  isFounder={tile.isFounder}
                   isMuted={tile.isMuted}
                   cameraEnabled={tile.cameraEnabled}
                   isPresenting={tile.isPresenting}
@@ -5275,6 +5298,7 @@ export function ActiveMeetingScreen({
                                   <span className="truncate">
                                     {p.displayName} {p.userId === userId ? '(You)' : ''}
                                   </span>
+                                  {p.isFounder && <FounderBadge variant="profile" size="xs" label="FOUNDER" />}
                                   {p.handRaised && (
                                     <Hand className="h-3.5 w-3.5 text-[#2563eb] shrink-0" />
                                   )}

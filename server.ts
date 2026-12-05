@@ -46,7 +46,13 @@ import {
   updateScheduledMeeting,
   updateUserSettings,
 } from './src/db/repository.ts';
-import { AuthRequest, requireAdmin, requireAuth } from './src/middleware/auth.ts';
+import {
+  AuthRequest,
+  isVerifiedAdmin,
+  isVerifiedFounder,
+  requireAdmin,
+  requireAuth,
+} from './src/middleware/auth.ts';
 import {
   attachGeminiLiveBridge,
   generateMeetingSummary,
@@ -68,7 +74,6 @@ import {
 } from './src/server/email/emailService.ts';
 import {
   getResendConfigSummary,
-  isAdminEmail,
   isValidEmailAddress,
   verifyResendWebhookSignature,
 } from './src/server/email/resend.ts';
@@ -244,6 +249,7 @@ interface ActiveSessionRecord {
   userId: string;
   displayName: string;
   role: 'host' | 'co_host' | 'participant';
+  isFounder: boolean;
   isMuted: boolean;
   cameraEnabled: boolean;
   isScreenSharing: boolean;
@@ -626,7 +632,8 @@ async function bootstrap() {
       const data = await getProfileWithSettings(uid);
       res.json({
         ...data,
-        isAdmin: isAdminEmail(req.user!.email),
+        isAdmin: isVerifiedAdmin(req.user),
+        isFounder: isVerifiedFounder(req.user),
       });
     } catch (error: unknown) {
       res.status(500).json({ error: error instanceof Error ? error.message : 'Failed to load profile' });
@@ -953,11 +960,14 @@ async function bootstrap() {
         cameraEnabled: cameraEnabled !== false,
       });
 
+      const isFounder = isVerifiedFounder(req.user);
+
       const livekit = await mintLiveKitToken({
         roomName: meeting.roomName,
         identity: uid,
         name: safeDisplayName,
         isHostOrCoHost: isHost,
+        isFounder,
       });
 
       const now = Date.now();
@@ -969,6 +979,7 @@ async function bootstrap() {
         userId: uid,
         displayName: safeDisplayName,
         role: isHost ? 'host' : 'participant',
+        isFounder,
         isMuted: Boolean(isMuted),
         cameraEnabled: cameraEnabled !== false,
         isScreenSharing: false,
@@ -993,6 +1004,7 @@ async function bootstrap() {
           status: meeting.status,
         },
         role: isHost ? 'host' : 'participant',
+        isFounder,
         historyId: joinRecord.historyId,
         livekit,
       });
@@ -1229,9 +1241,11 @@ async function bootstrap() {
             ? isScreenSharing
             : undefined;
 
+      const verifiedFounder = isVerifiedFounder(req.user);
       const existing = activeSessions.get(key);
       if (existing) {
         existing.lastHeartbeatAt = now;
+        existing.isFounder = verifiedFounder;
         if (typeof displayName === 'string' && displayName.trim()) {
           existing.displayName = displayName.trim().slice(0, 80);
         }
@@ -1257,6 +1271,7 @@ async function bootstrap() {
           userId: uid,
           displayName: (displayName || req.user!.name || 'Participant').trim().slice(0, 80),
           role: meeting.hostId === uid ? 'host' : 'participant',
+          isFounder: verifiedFounder,
           isMuted: effectiveIsMuted !== undefined ? effectiveIsMuted : Boolean(isMuted),
           cameraEnabled:
             effectiveCameraEnabled !== undefined ? effectiveCameraEnabled : cameraEnabled !== false,
@@ -1298,6 +1313,7 @@ async function bootstrap() {
           userId: string;
           displayName: string;
           role: 'host' | 'co_host' | 'participant';
+          isFounder: boolean;
           isMuted: boolean;
           cameraEnabled: boolean;
           isScreenSharing: boolean;
@@ -1322,6 +1338,7 @@ async function bootstrap() {
                 ? session.displayName
                 : lk.name) || 'Participant',
             role: lk.identity === meeting.hostId ? 'host' : session?.role || 'participant',
+            isFounder: Boolean(lk.isFounder || session?.isFounder),
             isMuted: session ? session.isMuted : false,
             cameraEnabled: session ? session.cameraEnabled : true,
             isScreenSharing: session ? session.isScreenSharing : false,
@@ -1341,6 +1358,7 @@ async function bootstrap() {
               userId: session.userId,
               displayName: session.displayName,
               role: session.userId === meeting.hostId ? 'host' : session.role,
+              isFounder: Boolean(session.isFounder),
               isMuted: session.isMuted,
               cameraEnabled: session.cameraEnabled,
               isScreenSharing: session.isScreenSharing,
@@ -1360,6 +1378,7 @@ async function bootstrap() {
               userId: session.userId,
               displayName: session.displayName,
               role: session.userId === meeting.hostId ? 'host' : session.role,
+              isFounder: Boolean(session.isFounder),
               isMuted: session.isMuted,
               cameraEnabled: session.cameraEnabled,
               isScreenSharing: session.isScreenSharing,
@@ -1381,6 +1400,7 @@ async function bootstrap() {
               userId: row.userId,
               displayName: row.displayName,
               role: row.userId === meeting.hostId ? 'host' : row.role,
+              isFounder: false,
               isMuted: row.isMuted,
               cameraEnabled: row.cameraEnabled,
               isScreenSharing: false,
@@ -2908,8 +2928,24 @@ async function bootstrap() {
     }
   });
 
-  // Feedback Center, Admin Feedback Management, Feature Requests & Voting, Roadmap, Release Notes, Creator Profile
-  registerProductHubRoutes(app);
+  // Feedback Center, Admin Feedback Management, Feature Requests & Voting, Roadmap, Release Notes, Creator Profile & Founder Overview
+  registerProductHubRoutes(app, {
+    getActiveSessionsSummary: () => {
+      const now = Date.now();
+      const activeRoomIds = new Set<string>();
+      let activeParticipantCount = 0;
+      for (const session of activeSessions.values()) {
+        if (now - session.lastHeartbeatAt <= STALE_SESSION_TIMEOUT_MS) {
+          activeParticipantCount += 1;
+          activeRoomIds.add(session.meetingId);
+        }
+      }
+      return {
+        activeParticipantCount,
+        activeRoomCount: activeRoomIds.size,
+      };
+    },
+  });
 
   // Explicitly serve /robots.txt and /sitemap.xml with proper MIME types before SPA routing
   const resolveStaticRootFile = (filename: string): string | null => {

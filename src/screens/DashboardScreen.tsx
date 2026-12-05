@@ -6,18 +6,22 @@ import {
   Check,
   Clock,
   Copy,
+  Crown,
   Film,
   KeyRound,
   Link2,
   Loader2,
+  MessageSquarePlus,
   Play,
   Plus,
   RefreshCw,
   Sparkles,
   UserCheck,
   Video,
+  X,
 } from 'lucide-react';
 import { formatDuration } from '../components/BrandLogo';
+import { AdminActiveBadge, FounderBadge } from '../components/FounderBadge';
 import { useApp } from '../context/AppContext';
 import { api } from '../lib/api';
 import { ensureFirestoreRoom } from '../lib/roomRealtime';
@@ -40,7 +44,17 @@ export function DashboardScreen({
   onEnterLobby,
   onQuickJoinCode,
 }: DashboardScreenProps) {
-  const { profile, settings, firebaseUser, pushToast, t } = useApp();
+  const {
+    profile,
+    settings,
+    firebaseUser,
+    isAdmin,
+    isFounder,
+    founderWelcomeDismissed,
+    dismissFounderWelcome,
+    pushToast,
+    t,
+  } = useApp();
   const [schedules, setSchedules] = useState<ScheduledMeetingRecord[]>([]);
   const [history, setHistory] = useState<MeetingHistoryRecord[]>([]);
   const [recentMeetings, setRecentMeetings] = useState<MeetingRecord[]>([]);
@@ -189,9 +203,14 @@ export function DashboardScreen({
               day: 'numeric',
             })}
           </p>
-          <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0f2350] dark:text-white tracking-tight break-words">
-            {t('dashboard.welcomeBack', { name: displayName.split(' ')[0] })}
-          </h2>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#0f2350] dark:text-white tracking-tight break-words">
+              {isFounder
+                ? 'Welcome back, Sabapathy!'
+                : t('dashboard.welcomeBack', { name: displayName.split(' ')[0] })}
+            </h2>
+            {isFounder && <FounderBadge variant="profile" size="sm" />}
+          </div>
           {!loading && !loadError && (
             <p className="text-xs text-slate-600 dark:text-slate-400 tabular-nums leading-relaxed">
               {upcomingSchedules.length} upcoming · {history.length} past{' '}
@@ -205,6 +224,90 @@ export function DashboardScreen({
           {nowTime.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}
         </div>
       </div>
+
+      {/* Personalized Founder Welcome Banner (dismissible for session; never shown to ordinary users) */}
+      {isFounder && !founderWelcomeDismissed && (
+        <section
+          aria-label="Founder welcome"
+          className="relative rounded-2xl border border-amber-400/35 bg-gradient-to-r from-amber-50/90 via-white to-blue-50/80 dark:from-[#1b1f36] dark:via-[#121a30] dark:to-[#0f172a] p-5 sm:p-6 shadow-sm"
+        >
+          <button
+            type="button"
+            onClick={dismissFounderWelcome}
+            aria-label="Dismiss welcome card"
+            className="absolute top-3.5 right-3.5 flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
+
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pr-8">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-amber-500/15 border border-amber-400/35 text-amber-600 dark:text-amber-300">
+                <Crown className="h-5 w-5" />
+              </div>
+              <div className="space-y-1.5 min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <FounderBadge
+                    variant="admin"
+                    size="sm"
+                    label="MeetUp Founder & Administrator"
+                  />
+                  <AdminActiveBadge />
+                </div>
+                <p className="font-display text-base sm:text-lg font-bold text-[#0f2350] dark:text-white">
+                  Welcome back, Sabapathy!
+                </p>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                  You&apos;re signed in as the Founder &amp; Administrator of MeetUp. Full platform
+                  management, feedback triage, and your verified meeting Founder badge are active.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => onNavigate('founder-center')}
+                className="inline-flex items-center gap-1.5 rounded-full bg-[#2563eb] px-4 py-2.5 text-xs font-semibold text-white shadow-sm shadow-blue-600/25 hover:bg-[#1d4ed8] transition-colors cursor-pointer"
+              >
+                <Crown className="h-3.5 w-3.5 text-amber-300" />
+                Open Founder Control Center
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('feedback')}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#0f2350]/14 dark:border-white/15 bg-white dark:bg-[#131b2e] px-3.5 py-2.5 text-xs font-semibold text-[#0f2350] dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-white/8 transition-colors cursor-pointer"
+              >
+                <MessageSquarePlus className="h-3.5 w-3.5 text-[#2563eb] dark:text-[#93c5fd]" />
+                Feedback Queue
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Compact Control Center quick bar when Founder dismissed welcome card */}
+      {(isFounder || isAdmin) && founderWelcomeDismissed && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-400/25 bg-amber-50/50 dark:bg-amber-500/8 px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <FounderBadge
+              variant="admin"
+              size="sm"
+              label={isFounder ? 'MeetUp Founder & Administrator' : 'MeetUp Administrator'}
+            />
+            <AdminActiveBadge />
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('founder-center')}
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#2563eb] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1d4ed8] transition-colors cursor-pointer"
+          >
+            Founder Control Center
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Error Recovery Banner */}
       {loadError && (

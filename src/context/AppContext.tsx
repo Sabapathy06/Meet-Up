@@ -42,6 +42,9 @@ interface AppContextValue {
   profile: UserProfile | null;
   settings: UserSettings | null;
   isAdmin: boolean;
+  isFounder: boolean;
+  founderWelcomeDismissed: boolean;
+  dismissFounderWelcome: () => void;
   integrations: IntegrationsStatus | null;
   notifications: NotificationRecord[];
   notificationsLoading: boolean;
@@ -76,6 +79,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [settings, setSettings] = useState<UserSettings | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [isFounder, setIsFounder] = useState(false);
+  const [founderWelcomeDismissed, setFounderWelcomeDismissed] = useState(false);
   const [integrations, setIntegrations] = useState<IntegrationsStatus | null>(null);
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
   const [notificationsLoading, setNotificationsLoading] = useState(false);
@@ -195,6 +200,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const dismissFounderWelcome = useCallback(() => {
+    setFounderWelcomeDismissed(true);
+  }, []);
+
   const refreshProfile = useCallback(async () => {
     if (!auth.currentUser) return;
     try {
@@ -202,6 +211,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       setProfile(data.profile);
       setSettings(data.settings);
       setIsAdmin(Boolean(data.isAdmin));
+      setIsFounder(Boolean(data.isFounder));
       if (data.profile) {
         syncUserProfileToFirestore(data.profile).catch(() => {});
       }
@@ -215,6 +225,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         applyLanguageCode(normalizedLang);
       }
     } catch (error) {
+      setIsAdmin(false);
+      setIsFounder(false);
       console.error('Profile sync error:', error);
     }
   }, [applyLanguageCode, applyThemeClass]);
@@ -279,6 +291,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
+      // Immediately clear previous account's privilege flags before hydrating the next user
+      setIsAdmin(false);
+      setIsFounder(false);
+      setFounderWelcomeDismissed(false);
       setFirebaseUser(user);
       if (user) {
         seenNotificationIdsRef.current.clear();
@@ -290,7 +306,6 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         notificationsInitializedRef.current = false;
         setProfile(null);
         setSettings(null);
-        setIsAdmin(false);
         setNotifications([]);
         setNotificationsError(null);
         setNotificationsLoading(false);
@@ -413,6 +428,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setProfile(null);
     setSettings(null);
     setIsAdmin(false);
+    setIsFounder(false);
+    setFounderWelcomeDismissed(false);
     setNotifications([]);
     setNotificationsError(null);
     setNotificationsLoading(false);
@@ -427,6 +444,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         profile,
         settings,
         isAdmin,
+        isFounder,
+        founderWelcomeDismissed,
+        dismissFounderWelcome,
         integrations,
         notifications,
         notificationsLoading,

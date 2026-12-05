@@ -6,6 +6,7 @@ import {
   ChevronDown,
   Clock,
   Compass,
+  Crown,
   Film,
   Home,
   Info,
@@ -23,6 +24,7 @@ import {
   X,
 } from 'lucide-react';
 import { ConnectMeetLogo } from './BrandLogo';
+import { FounderBadge } from './FounderBadge';
 import { GeminiChatDrawer } from './GeminiChatDrawer';
 import { NotificationCenter } from './NotificationCenter';
 import { ParticipantAvatar } from './ParticipantAvatar';
@@ -76,6 +78,8 @@ export function WorkspaceLayout({
   const {
     profile,
     firebaseUser,
+    isAdmin,
+    isFounder,
     theme,
     toggleTheme,
     t,
@@ -255,6 +259,26 @@ export function WorkspaceLayout({
               })}
             </div>
           </div>
+
+          {(isAdmin || isFounder) && (
+            <div className="pt-4 mt-4 border-t border-[#0f2350]/8 dark:border-white/8">
+              <p className="px-3.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-300/80">
+                Administration
+              </p>
+              <button
+                type="button"
+                onClick={() => handleNav('founder-center')}
+                className={`w-full flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-[13px] transition-all whitespace-nowrap cursor-pointer ${
+                  activeScreen === 'founder-center'
+                    ? 'bg-amber-50 text-amber-900 font-semibold ring-1 ring-amber-400/40 dark:bg-amber-500/20 dark:text-amber-200 dark:ring-amber-400/30'
+                    : 'font-medium text-slate-700 dark:text-slate-200 hover:bg-amber-50/60 dark:hover:bg-amber-500/10'
+                }`}
+              >
+                <Crown className="h-4 w-4 shrink-0 text-amber-500 dark:text-amber-300" />
+                <span className="truncate">Founder Control Center</span>
+              </button>
+            </div>
+          )}
         </nav>
 
         <div className="border-t border-[#0f2350]/8 dark:border-white/8 p-4 shrink-0">
@@ -271,9 +295,12 @@ export function WorkspaceLayout({
               size="md"
             />
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-[#0f2350] dark:text-white truncate">
-                {displayName}
-              </p>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <p className="text-sm font-semibold text-[#0f2350] dark:text-white truncate">
+                  {displayName}
+                </p>
+                {isFounder && <FounderBadge variant="profile" size="xs" />}
+              </div>
               <p className="text-xs text-slate-500 dark:text-slate-400 truncate">{email}</p>
             </div>
           </button>
@@ -355,6 +382,26 @@ export function WorkspaceLayout({
                     })}
                   </div>
                 </div>
+
+                {(isAdmin || isFounder) && (
+                  <div className="pt-3 mt-3 border-t border-[#0f2350]/8 dark:border-white/8">
+                    <p className="px-3.5 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-300/80">
+                      Administration
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => handleNav('founder-center')}
+                      className={`w-full min-h-[42px] flex items-center gap-3 rounded-xl px-3.5 py-2 text-sm transition-colors cursor-pointer ${
+                        activeScreen === 'founder-center'
+                          ? 'bg-amber-50 text-amber-900 font-semibold ring-1 ring-amber-400/40 dark:bg-amber-500/20 dark:text-amber-200'
+                          : 'font-medium text-slate-700 dark:text-slate-200 hover:bg-amber-50/60 dark:hover:bg-amber-500/10'
+                      }`}
+                    >
+                      <Crown className="h-4 w-4 shrink-0 text-amber-500 dark:text-amber-300" />
+                      <span className="truncate">Founder Control Center</span>
+                    </button>
+                  </div>
+                )}
               </nav>
               <div className="border-t border-[#0f2350]/8 dark:border-white/8 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shrink-0">
                 <button
@@ -370,9 +417,12 @@ export function WorkspaceLayout({
                     size="sm"
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="text-xs font-semibold text-[#0f2350] dark:text-white truncate">
-                      {displayName}
-                    </p>
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <p className="text-xs font-semibold text-[#0f2350] dark:text-white truncate">
+                        {displayName}
+                      </p>
+                      {isFounder && <FounderBadge variant="profile" size="xs" />}
+                    </div>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{email}</p>
                   </div>
                 </button>
@@ -558,9 +608,12 @@ export function WorkspaceLayout({
               className="fixed z-[90] rounded-2xl border border-[#0f2350]/12 dark:border-white/12 bg-white dark:bg-[#131b2e] shadow-2xl shadow-slate-900/18 dark:shadow-black/60 overflow-hidden animate-overlay-enter"
             >
               <div className="px-4 py-3 border-b border-[#0f2350]/8 dark:border-white/8">
-                <p className="text-xs font-semibold text-[#0f2350] dark:text-white truncate">
-                  {displayName}
-                </p>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <p className="text-xs font-semibold text-[#0f2350] dark:text-white truncate">
+                    {displayName}
+                  </p>
+                  {isFounder && <FounderBadge variant="profile" size="xs" />}
+                </div>
                 {profile?.username && (
                   <p className="text-[11px] font-mono text-[#2563eb] dark:text-[#b4c5ff] truncate mt-0.5">
                     @{profile.username}
@@ -569,8 +622,24 @@ export function WorkspaceLayout({
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
                   {email}
                 </p>
+                {isFounder && (
+                  <p className="text-[10px] font-semibold text-amber-700 dark:text-amber-300 mt-1">
+                    Founder &amp; Administrator
+                  </p>
+                )}
               </div>
               <div className="p-1.5 space-y-0.5">
+                {(isAdmin || isFounder) && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => handleNav('founder-center')}
+                    className="w-full min-h-[40px] flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold text-amber-800 dark:text-amber-200 hover:bg-amber-50 dark:hover:bg-amber-500/15 transition-colors cursor-pointer"
+                  >
+                    <Crown className="h-3.5 w-3.5 text-amber-500 dark:text-amber-300" />
+                    Founder Control Center
+                  </button>
+                )}
                 <button
                   type="button"
                   role="menuitem"

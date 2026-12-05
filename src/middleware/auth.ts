@@ -1,10 +1,28 @@
 import { Request, Response, NextFunction } from 'express';
 import { DecodedIdToken } from 'firebase-admin/auth';
 import { adminAuth } from '../lib/firebase-admin.ts';
-import { isAdminEmail } from '../server/email/resend.ts';
+import { isAdminEmail, isFounderEmail } from '../server/email/resend.ts';
 
 export interface AuthRequest extends Request {
   user?: DecodedIdToken;
+}
+
+/**
+ * Strictly verifies that a decoded Firebase ID token belongs to the authorized Founder
+ * with a verified email address. Never trusts displayName, client claims, or unverified emails.
+ */
+export function isVerifiedFounder(user?: Pick<DecodedIdToken, 'email' | 'email_verified'> | null): boolean {
+  if (!user || user.email_verified !== true) return false;
+  return isFounderEmail(user.email);
+}
+
+/**
+ * Strictly verifies that a decoded Firebase ID token belongs to an authorized Administrator
+ * (including the Founder) with a verified email address.
+ */
+export function isVerifiedAdmin(user?: Pick<DecodedIdToken, 'email' | 'email_verified'> | null): boolean {
+  if (!user || user.email_verified !== true) return false;
+  return isAdminEmail(user.email);
 }
 
 export const requireAuth = async (
@@ -53,10 +71,9 @@ export const requireAdmin = async (
   next: NextFunction
 ) => {
   await requireAuth(req, res, () => {
-    const email = req.user?.email;
-    if (!isAdminEmail(email)) {
+    if (!isVerifiedAdmin(req.user)) {
       res.status(403).json({
-        error: 'Forbidden: Administrator access is required.',
+        error: 'Forbidden: Verified administrator access is required.',
       });
       return;
     }

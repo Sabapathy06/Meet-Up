@@ -21,6 +21,7 @@ export type AppScreen =
   | 'history'
   | 'recordings'
   | 'settings'
+  | 'founder-center'
   | 'meeting-ended';
 
 export interface UserProfile {
@@ -255,6 +256,7 @@ export interface LobbyJoinConfig {
   passcode?: string;
   historyId?: number;
   role: 'host' | 'co_host' | 'participant';
+  isFounder?: boolean;
   livekit?: {
     configured: boolean;
     mode: 'livekit' | 'webrtc-fallback';
@@ -284,6 +286,7 @@ export interface RoomPresence {
   avatarUrl?: string;
   defaultAvatar?: string;
   role: 'host' | 'co_host' | 'participant';
+  isFounder?: boolean;
   isMuted: boolean;
   cameraEnabled: boolean;
   isScreenSharing: boolean;
@@ -587,4 +590,47 @@ export interface CreatorProfileData {
   portfolioUrl: string;
   linkedinUrl: string;
   updatedAt: string;
+}
+
+export interface AdminOverviewResponse {
+  generatedAt: string;
+  viewer: {
+    isFounder: boolean;
+    isAdmin: boolean;
+  };
+  metrics: {
+    totalUsers: number;
+    activeParticipantsNow: number;
+    activeRoomsNow: number;
+    totalMeetings: number;
+    activeMeetingsInDb: number;
+    scheduledMeetings: number;
+    totalFeedback: number;
+    newFeedback: number;
+    pendingBugReports: number;
+    totalFeatureRequests: number;
+    totalFeatureVotes: number;
+    roadmapItems: number;
+    releaseNotes: number;
+    emailsTotal: number;
+    emailsDeliveredOrAccepted: number;
+    emailsFailed: number;
+  };
+  health: {
+    database: string;
+    livekitConfigured: boolean;
+    geminiConfigured: boolean;
+    resendConfigured: boolean;
+    resendMode: 'unconfigured' | 'testing' | 'production';
+    webhookSecretConfigured: boolean;
+  };
+  recentFeedback: Array<{
+    id: string;
+    referenceId: string;
+    title: string;
+    category: FeedbackCategory;
+    status: FeedbackStatus;
+    isImportant: boolean;
+    createdAt: string;
+  }>;
 }

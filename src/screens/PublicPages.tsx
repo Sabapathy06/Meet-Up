@@ -31,6 +31,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
+import { FounderBadge } from '../components/FounderBadge';
 import { PublicLink, PublicPageLayout } from '../components/PublicPageLayout';
 import { useApp } from '../context/AppContext';
 import { api } from '../lib/api';
@@ -281,10 +282,10 @@ export function FeaturesPage({ isAuthenticated, onNavigate }: PublicPageProps) {
 /* -------------------------------------------------------------------------- */
 const FALLBACK_CREATOR: CreatorProfileData = {
   fullName: 'Sabapathy S S',
-  designation: 'Creator & Developer of MeetUp',
+  designation: 'Founder & Creator of MeetUp',
   photoUrl: null,
   shortBio:
-    'Creator and developer behind MeetUp, focused on building fast, accessible browser-based video conferencing and real-time collaboration tools.',
+    'Founder and creator behind MeetUp, focused on building fast, accessible browser-based video conferencing and real-time collaboration tools.',
   technicalInterests: [
     'Real-Time Video & WebRTC',
     'AI-Assisted Collaboration',
@@ -651,7 +652,10 @@ export function AboutPage({ isAuthenticated, onNavigate }: PublicPageProps) {
                 <h3 className="font-display text-2xl font-bold text-[#0f2350] dark:text-white">
                   {creator.fullName}
                 </h3>
-                <p className="text-sm font-medium text-[#2563eb] dark:text-[#93c5fd] mt-1">
+                <div className="mt-2 flex flex-wrap items-center justify-center lg:justify-start gap-2">
+                  <FounderBadge variant="profile" size="sm" label="Founder & Creator" />
+                </div>
+                <p className="text-sm font-medium text-[#2563eb] dark:text-[#93c5fd] mt-1.5">
                   {creator.designation}
                 </p>
 
